@@ -239,17 +239,22 @@ _REQUIREMENTS: dict[str, tuple[str, ...]] = {
 }
 
 # 満たさない条件 → 断る理由。どれも待てば直る（qgis_puppeteer.waiting.RETRYABLE_ERRORS）
-_BLOCKED: dict[str, tuple[str, str]] = {
+# hint は人の操作で直す道だけ。set_value は勧めない（ADR-0007 D10）
+_BLOCKED: dict[str, tuple[str, str, str | None]] = {
     "visible": (
         "widget_not_visible",
         "the widget is not shown (another tab, a hidden panel or window); a person cannot reach it",
+        "open the tab or panel that holds it as a person would, "
+        'or wait with qgis_wait_for(until="actionable")',
     ),
     "not_covered": (
         "widget_covered",
         "a modal dialog is open over the widget; a person would have to close it first",
+        "answer or close the dialog in covered_by first (a dialog handler can answer it), "
+        'or wait with qgis_wait_for(until="actionable")',
     ),
-    "enabled": ("widget_disabled", "the widget is disabled"),
-    "editable": ("widget_readonly", "the widget is read-only"),
+    "enabled": ("widget_disabled", "the widget is disabled", None),
+    "editable": ("widget_readonly", "the widget is read-only", None),
 }
 
 
@@ -298,13 +303,15 @@ def _blocked(widget: Any, operation: str) -> dict | None:
     for name in _REQUIREMENTS[operation]:
         if state[name]:
             continue
-        code, message = _BLOCKED[name]
+        code, message, hint = _BLOCKED[name]
         error: dict[str, Any] = {
             "success": False,
             "error": code,
             "message": message,
             "widget": _widget_summary(widget),
         }
+        if hint is not None:
+            error["hint"] = hint
         if name == "not_covered":
             modal = QApplication.activeModalWidget()
             if modal is not None:
@@ -2699,8 +2706,9 @@ def _widget_is_writable(widget: Any) -> bool:
 
     QAction も該当しないので True。
 
-    True は「fill() 経路で OK」、False は「readOnly なので setText/setValue で
-    弾かれる」を意味する。
+    False なら値の操作は ``widget_readonly`` で断る。Qt の setter（``setText`` /
+    ``setValue``）は readOnly の欄にも値を入れる（no-op ではない）ので、人が打てない欄は
+    こちらで断る。``set_value`` も同じ（ADR-0007 D5）。
     """
     if hasattr(widget, "isReadOnly"):
         try:

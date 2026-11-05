@@ -941,13 +941,25 @@ Locator の操作は、これを **`WidgetOperationError`** にする（`error` 
 `qgis_close_widget` は tool error にする。戻り値を見なくても、押せていない・入っていない・
 閉じていないことに気付ける。
 
+「発生 RPC」の set は値の操作（`fill` / `select` / `check` / `uncheck` / `set_value`）。
+「Locator での扱い」の「待つ」は、操作の前に待つうえ、Worker が操作の直前に断っても
+timeout まで試し直す（待てば直る理由、`qgis_puppeteer.waiting.RETRYABLE_ERRORS`）。
+それ以外はすぐ `WidgetOperationError` になる。
+
 | `error` コード | 発生 RPC | 意味 | Locator での扱い |
 |---|---|---|---|
 | `widget_not_found` | すべて | scope 内に該当 widget が無い | 現れるのを待って poll を継続、timeout で `WidgetNotActionableError` |
 | `selector_ambiguous` | すべて | 複数マッチ + `index` 未指定（strict mode） | poll を続けず即 `SelectorAmbiguousError` |
-| `widget_disabled` | すべて | `widget.isEnabled() == False` | poll で待機。timeout 内に enabled になれば成功 |
-| `widget_readonly` | set のみ | `isReadOnly() == True` の input への書き込み | `fill()` は `editable=True` を auto-wait |
-| `widget_not_clickable` | click のみ | `QAbstractButton` / `QAction` / `click()` 持ちのいずれでもない | `WidgetOperationError` |
+| `widget_not_visible` | `set_value` 以外 | 見えていない（別のタブ・隠れたパネルや窓）。人には触れない | 待つ |
+| `widget_covered` | `set_value` 以外 | モーダルの窓が開いていて、その裏にある（`covered_by` に窓） | 待つ |
+| `widget_disabled` | すべて | `widget.isEnabled() == False` | 待つ |
+| `widget_readonly` | set のみ | `isReadOnly() == True` の欄。Qt の setter は読み取り専用の欄にも値を入れるが、人は打てないので断る | 待つ |
+| `item_disabled` / `item_hidden` | set のみ | 選ぶ項目・タブが無効 / 隠れている（`set_value` は隠れた項目を選べる） | 待つ |
+| `wrong_method` | `fill` / `select` / `check` / `uncheck` | 操作と部品が合わない（`fill` をチェックボックスに、など。`hint` に合うメソッド） | `WidgetOperationError` |
+| `no_user_path` | `fill` / `select` / `check` / `uncheck` | 人の道が無い部品・値（`QgsCheckableComboBox`、リンク表示の `QgsFileWidget`、表示の書式で表せない日付）。前提を作るなら `set_value` | `WidgetOperationError` |
+| `user_path_failed` | `fill` / `select` / `check` / `uncheck` | 人の道のあとの状態が合わない（一覧が開かない、Return で項目が変わらない など、下位クラスが Qt の元のクラスと違う動きをする）。setter に黙って切り替えない | `WidgetOperationError` |
+| `input_not_acceptable` | `fill` / `blur` | 欄を離れるとき、validator が「途中」と見る文字が入っている（確定の合図が出ない） | `WidgetOperationError` |
+| `widget_not_clickable` | click のみ | `QWidget` でも `QAction` でもない、または `QAction` に `kind` が `"left"` 以外 | `WidgetOperationError` |
 | `invalid_argument` | click のみ | `kind` が `"left"` / `"double"` / `"right"` のどれでもない | `WidgetOperationError` |
 | `widget_not_closable` | close のみ | 窓の中の widget でない、または QGIS のメインウィンドウ（閉じると QGIS が終わる） | `WidgetOperationError` |
 | `combo_item_not_found` | set のみ | `QComboBox` に該当テキストが無い（`available` に候補） | `WidgetOperationError` |
@@ -959,18 +971,18 @@ Locator の操作は、これを **`WidgetOperationError`** にする（`error` 
 | `unsupported_widget_type` | set のみ | 値設定に未対応の widget クラス | `WidgetOperationError` |
 | `set_value_failed` | set のみ | setter 内部で例外（`message` フィールドに詳細） | `WidgetOperationError` |
 | `row_not_found` / `row_ambiguous` | set / click | 表・ツリーのセルの文字に当たる行が無い / 複数ある（`rows` に番号）。`column` で絞るか `row` で指す | `WidgetOperationError` |
-| `row_hidden` | set / click | `setRowHidden` で隠した行を `row` で指した | `WidgetOperationError` |
+| `row_hidden` | set / click | `setRowHidden` で隠した行を `row` で指した（`set_value` は選べる） | 待つ |
 | `row_collapsed` | set / click | 子の行の上の段が畳まれていて、ツリーが段を開けない（`itemsExpandable` が False） | `WidgetOperationError` |
 | `column_not_found` | set / click | `column` の見出しの名前か番号が無い（`available` に見出し） | `WidgetOperationError` |
 | `column_ambiguous` | set / click | `column` の見出しの名前に当たる列が複数ある。列の番号で指す | `WidgetOperationError` |
 | `no_model` | set / click | View に model が未設定 | `WidgetOperationError` |
 | `cell_needs_a_view` | set / click | 表・ツリー・リストでない widget に `cell` を付けた | `WidgetOperationError` |
 | `no_visible_column` | click のみ | `cell` の行に、見えている列が 1 つも無い | `WidgetOperationError` |
-| `cell_disabled` | set / click | `cell` で指した項目が無効（押しても Qt が黙って無視する） | `WidgetOperationError` |
+| `cell_disabled` | set / click | `cell` で指した項目が無効（押しても Qt が黙って無視する） | 待つ |
 | `cell_not_checkable` | set のみ | `cell` のセルに、人が押せるチェックの欄が無い（`ItemIsUserCheckable` が無いか、チェックの値が無い。`check_state` に今の値）。チェックのある列を `column` で指す | `WidgetOperationError` |
 | `column_hidden` | set のみ | `cell` でチェックを付け外す列が隠れている | `WidgetOperationError` |
 | `click_missed` | click のみ | 送る位置が指したセルに当たらない（セルが画面に出ない、別の行に当たる） | `WidgetOperationError` |
-| `point_covered` | click のみ | マウスのイベントで押す（`kind` が `"left"` 以外か `cell` 付き）位置が、別の widget に覆われている（`covered_by` に覆っている widget） | `WidgetOperationError` |
+| `point_covered` | click / set | マウスのイベントで押す（`kind` が `"left"` 以外か `cell` 付き、`click()` を持たない部品、タブ・行・行のチェックの `select` / `check`）位置が、別の widget に覆われている（`covered_by` に覆っている widget） | 待つ |
 
 `wait=False` で積んだ click の、送る時点の失敗（`click_missed` / `point_covered` /
 `row_gone`）は、戻り値ではなく `qgis_get_recent_exceptions` に残る。
@@ -1000,8 +1012,9 @@ Locator の操作は、これを **`WidgetOperationError`** にする（`error` 
   整形後のものにするか、その欄だけ `verify=False` を付ける。どの部品が値を直すかの
   一覧は持たない（部品の増減や版ごとの違いに追われるため）。ホストの部品の知識は
   利用側の conftest に置く
-- `QLineEdit.setText` は validator を通さない。validator がある欄は、入った文字が
-  受け付けられる形か（`acceptable_input`）を添える
+- `set_value` の `QLineEdit.setText` は validator を通さない。validator がある欄は、
+  入った文字が受け付けられる形か（`acceptable_input`）を添える。`fill` は人と同じく
+  `insert` で打つので validator が効く（受け付けない文字は入らず、`value_not_applied`）
 
 #### 表の行（`QTableWidget` / `QTableView` / ツリー / リスト）
 
@@ -1013,9 +1026,13 @@ Locator の操作は、これを **`WidgetOperationError`** にする（`error` 
   `{"row": ..., "text": ...}` のように両方は書けない
 - 列を指さずに番号で指すと、表・ツリーは画面の並びで最初に見えている列、リストは
   表示している列（`setModelColumn`）を使う
-- **行全体が選ばれる**（`QTableView.selectRow()` 相当。`selectionBehavior` に
-  関わらず）。`currentChanged` と `selectionChanged` が人の操作と同じ形で出るので、
-  行の選択で動くホストの処理（選んだ行の地物に地図を移す、など）が進む
+- `select` は人と同じく、行のセルの位置にマウスを押す（`click(cell=...)` と同じ道。
+  畳まれた段は開く）。`currentChanged` / `selectionChanged` / `clicked` が人が押したとき
+  と同じく出るので、行の選択で動くホストの処理（選んだ行の地物に地図を移す、など）が
+  進む。押したあと、その行が選ばれていることを確かめる。複数選択の表で、もう選ばれて
+  いる行は押さない（押すと外れるため）
+- `set_value` は選択モデルに行全体を入れる（`QTableView.selectRow()` 相当。
+  `selectionBehavior` に関わらず）。`clicked` は出ない
 - 行の番号は**今、画面に並んでいる順**（並べ替えた `QTableWidget` なら並べ替え後の
   行。`QTableView` に代理のモデルがあれば代理のモデルの行）
 - `setRowHidden` で隠した行は、文字の候補から外す。番号で指せば `row_hidden`
@@ -1070,12 +1087,16 @@ expect(layers).not_.to_be_checked(cell={"path": ["道路", "国道"]})
   （`ItemIsUserCheckable` があり、チェックの値がある）、列が見えている。押せなければ
   `cell_disabled` / `cell_not_checkable` / `column_hidden`。凡例の付け外しを許さない
   レイヤツリー（`AllowLegendChangeState` の無いモデル）の分類も `cell_not_checkable`
-- モデルの `setData(..., CheckStateRole)`（チェックの欄を押したときに delegate が呼ぶ
-  のと同じ）で入れるので、`itemChanged` / `dataChanged` も、凡例の分類の表示の
-  切り替えも人の操作と同じく起きる。行は選ばない
+- `check` / `uncheck` は人と同じく、チェックの印の位置にマウスを押す（delegate が
+  モデルの `setData(..., CheckStateRole)` を呼ぶ）。`itemChanged` / `dataChanged` /
+  `clicked` も、凡例の分類の表示の切り替えも人が押したときと同じく起きる。印の位置が
+  ほかの widget に覆われていれば `point_covered`
+- `set_value(True, cell=...)` はモデルの `setData` を直接呼ぶ（`itemChanged` /
+  `dataChanged` は出るが、`clicked` は出ず、行も選ばない）
 - 値は `"checked"` / `"unchecked"` / `"partial"` の文字で返る（`prior_value` /
   `value_after`）。入れたあとに読み直し、頼んだ状態でなければ `value_not_applied`
-  （`verify=False` で比べない）。モデルが `setData` を断れば `set_value_failed`
+  （`verify=False` で比べない）。押しても状態が変わらなければ `value_not_applied`、
+  `set_value` でモデルが `setData` を断れば `set_value_failed`
 - 子が全部付いていない auto tristate の親は `"partial"`。親を付けると子も付くかは
   モデルの決まりどおり
 - `expect(...).to_be_checked(cell=...)` は `"checked"` で満たし、`not_` は
@@ -1187,20 +1208,115 @@ qgis.locator({"scope": "popup", "class": "QAction", "text": "削除"}).click()
 
 ### 操作系メソッド（auto-wait 内蔵）
 
-| メソッド | 用途 | 待機条件 |
-|---|---|---|
-| `click()` | クリック。`kind="right"` で右クリック、`cell=` で表の行のセル | actionable |
-| `dblclick()` | ダブルクリック（`cell=` で表の行のセル） | actionable |
-| `fill(value)` | LineEdit / TextEdit / SpinBox 等への書き込み | actionable + **editable** |
-| `select(value)` | ComboBox / Tab / List の選択 | actionable |
-| `check()` | CheckBox / RadioButton を True に。`cell=` で表・ツリーの行のチェック | actionable |
-| `uncheck()` | 同 False に | actionable |
-| `close()` | その widget の窓を、× を押したときと同じく閉じる | actionable |
-| `read_rows()` | 表・ツリー・リストの行を上限なしに読む（下の「表の行を全部読む」） | visible |
+操作は 3 つの段に分かれる（ADR-0007）。
 
-`read_rows()` 以外は `wait=False` を受ける。押すと確認を `exec()` で出す操作を、待たずに
-QGIS 側へ積んですぐ返す（[Dialog handler](#dialog-handler) の「確認を出す操作は
+- **人の操作**：人と同じ道で操作する。アプリは人が操作したときと同じに反応する
+  （`textEdited` / `activated` / `clicked`、欄を離れたときの `editingFinished` など）。
+  試したい振る舞いと、AI が人の代わりに操作するときはこれ
+- **生の入力**：特別なキーやマウスの扱いを試すときに、Qt の入力イベントをそのまま送る
+- **前提作り**：テストの前提の値をプログラムから入れる。人の操作の合図は出ず、アプリは
+  人が操作したときのようには反応しない
+
+| 段 | メソッド | 用途 | 待つ条件 |
+|---|---|---|---|
+| 人の操作 | `click()` | クリック（コンボは一覧を開く。`click()` を持たない部品は中心にマウス） | 見える・覆われていない・有効 |
+| 人の操作 | `fill(value, commit=True)` | 入力欄に打ち、欄を離れる（下の「入力欄に打つ」） | 見える・覆われていない・有効・読み取り専用でない |
+| 人の操作 | `select(value)` | ComboBox / Tab / List / 表・ツリーの行を選ぶ | 同上 |
+| 人の操作 | `check()` / `uncheck()` | CheckBox / RadioButton を付ける / 外す。`cell=` で表・ツリーの行のチェック | 同上 |
+| 人の操作 | `blur()` | 欄を離れる（`fill(commit=False)` のあと） | 在るだけ |
+| 人の操作 | `close()` | その widget の窓を、× を押したときと同じく閉じる | 見える・覆われていない・有効 |
+| 生の入力 | `click(kind=..., cell=...)` / `dblclick()` | 右クリック・ダブルクリック・表の行のセル | 見える・覆われていない・有効 |
+| 生の入力 | `press(key)` / `press_sequentially(text)` | この部品を押してからキーを送る（下の「キーを押す」） | 見える・覆われていない・有効 |
+| 前提作り | `set_value(value)` | プログラムから値を入れる（人が入れられない値、見えていないタブの欄など） | 有効・読み取り専用でない（見えるかは待たない） |
+| 読み取り | `read_rows()` | 表・ツリー・リストの行を上限なしに読む（下の「表の行を全部読む」） | 見える |
+
+待つ条件は、Worker が操作の直前に確かめる条件と同じ（Worker も満たさなければ断る）。
+`read_rows()` と `blur()` 以外は `wait=False` を受ける。押すと確認を `exec()` で出す操作を、
+待たずに QGIS 側へ積んですぐ返す（[Dialog handler](#dialog-handler) の「確認を出す操作は
 `wait=False` と組み合わせる」）。
+
+MCP のツールは Locator のメソッドと 1 対 1（記録した MCP の操作を pytest に書き起こすとき、
+名前をそのまま置き換えればよい）:
+
+| Locator | MCP |
+|---|---|
+| `click()` / `dblclick()` | `qgis_click_widget`（`kind` / `cell`） |
+| `fill()` / `select()` / `check()` / `uncheck()` / `blur()` | `qgis_fill` / `qgis_select` / `qgis_check` / `qgis_uncheck` / `qgis_blur` |
+| `press(key)` / `press_sequentially(text)` | `qgis_press_key`（`target` に selector、`key` / `text`） |
+| `set_value()` | `qgis_set_value` |
+| `close()` | `qgis_close_widget` |
+| `read_rows()` | `qgis_read_rows` |
+
+#### 入力欄に打つ（`fill` / `commit` / `blur`）
+
+```python
+name = qgis.locator({"object_name": "nameEdit"})
+name.fill("大通り")                       # 打って、欄を離れる（editingFinished が出る）
+name.fill("大", commit=False)             # 欄に残る（補完の一覧を見る）
+expect(qgis.locator({"scope": "popup", "text": "大通り"})).to_be_visible()
+name.press("Enter")                       # Enter で確定する
+```
+
+- `fill` は人と同じく、窓をアクティブにして欄を押し、全体を選んで打ち（`insert`）、
+  **欄を離れる**：補完の一覧を閉じてから `clearFocus()`。`textEdited` も、欄を離れた
+  ときの `editingFinished` も出る。`keyboardTracking` が off のスピンボックスにも値が入る
+- 欄を離れるとき、validator が「途中」と見る文字（入力マスクが埋まっていない など）
+  なら `input_not_acceptable`（確定の合図が出ていないため）
+- スピンボックスは `textFromValue(value)`、日付・時刻は欄の表示の書式の文字で打つ。
+  表示の書式で表せない日付は `no_user_path`（前提を作るなら `set_value`）
+- `commit=False` は「入らない」ではなく、**欄に残る**。補完の候補を見る、`press("Enter")`
+  で確定する、などに使う。読み直すのは欄の文字（スピンボックス・日付は中の欄の文字）
+- 欄に残ったあと離れるには `blur()`（MCP は `qgis_blur`）。補完の一覧を閉じて
+  `clearFocus()` し、途中の文字なら `input_not_acceptable`。フォーカスがその部品の中に
+  無ければ何もしない
+- 確定に Return は使わない（`QLineEdit` は Return を親へ流すので、ダイアログの既定の
+  ボタンが押される）。Return で確定したいなら `press("Enter")` と書く
+- インラインの補完（打つと続きが補われる）は `insert` では補われない。1 文字ずつ
+  キーで打つ `press_sequentially(text)` なら補われる
+- 入れたあとはフォーカスのある部品が無くなる。`press_key(target="focus")`（MCP の
+  `qgis_press_key`）は、フォーカスのある部品が無いと `no_focus_widget` で断る（キャンバス
+  へは送らない）。欄に打つなら `Locator.press` か `target` に selector を渡す
+
+#### キーを押す（`press` / `press_sequentially`）
+
+- `press(key, modifiers=None)` は 1 つのキーを押して離す。`key` は Qt のキーの名前
+  （`"Enter"` / `"Escape"` / `"Tab"` / `"F2"` など）か 1 文字、`modifiers` は
+  `["ctrl", "shift"]` など。`press_sequentially(text)` は 1 文字ずつ押す
+- 人と同じく、まずこの部品を押して窓をアクティブにし、フォーカスを移してから、
+  フォーカスのある部品（この部品の中）にキーを送る。押したあともフォーカスは残る
+- 地図のキャンバスへのキーは `qgis.canvas()` の `press_key` / `type_text`
+  （[キャンバスの操作](#map-canvas-input)）
+
+#### 表のセルを編集する
+
+QGIS の属性テーブルのように、セルをダブルクリックして編集する表は、`dblclick(cell=...)`
+でエディタを開き、エディタ（`QLineEdit` など）に `fill` する。欄を離れるとエディタが
+確定する:
+
+```python
+table = qgis.locator({"object_name": "attributeTable"})
+table.dblclick(cell={"text": "大通り", "column": "名前"})
+table.locator({"class": "QLineEdit"}).fill("大通り東")  # 離れると確定する
+```
+
+#### 窓とフォーカス（`active_window`）
+
+人の道は、人が窓を押してから操作するのと同じく、Qt の中で対象の窓をアクティブにし、
+フォーカスを移す。
+
+- `fill`（`commit=True`）/ `select` / `check` / `uncheck` / `blur` は、操作のあとで前の
+  アクティブな窓とフォーカスへ戻す（人が QGIS で打っている横で AI が操作しても、人の
+  打鍵の行き先を崩さないため）。操作の間にモーダルやポップアップが開いたら戻さない
+- `click` / `dblclick` / `press` / `press_sequentially` / `fill(commit=False)` は戻さない。
+  人がクリックしたあとと同じく、操作した窓と部品にフォーカスが残る
+- このため、selector の `scope="active_window"` と snapshot の `active_window` は、最後に
+  `click` / `press` などで操作した窓を指す（`fill` / `select` などでは変わらない）
+- 結果の `active_window`（`click` / `press`）、`activated_window` / `window_restored`
+  （`fill` など）に、アクティブにした窓と戻したかどうかが入る
+- QGIS が前に出ていれば、OS の前面の窓も操作した窓へ移る（人が押したのと同じ）。
+  前に出ていなければ OS の前面は変わらない
+- 人が QGIS で打っている最中に操作すると、人の打ちかけの欄が確定する（`editingFinished`）。
+  `click` / `press` などのあとは、人の打鍵が操作した部品へ入ることがある
 
 #### 窓を閉じる（`close()`）
 
@@ -1266,8 +1382,9 @@ qgis.locator({"scope": "popup", "class": "QAction", "text": "削除"}).click()
 - **enabled**: `widget.isEnabled()` == True
 - **not_covered**: モーダルに被われていない
 
-`fill()` のみ追加で `editable=True`（`isReadOnly()` == False）を要求。
-読み取り専用フィールドが解除されるまで待つ用途。
+値の操作（`fill` / `select` / `check` / `uncheck` / `set_value`）は、さらに
+`editable=True`（`isReadOnly()` == False）を要求する。`set_value` は visible と
+not_covered を要求しない。どの操作が何を待つかは上の表のとおり。
 
 timeout を超えると `WidgetNotActionableError`。strict mode で複数マッチ
 した場合は poll を続けず即座に `SelectorAmbiguousError` を上げる。
@@ -1286,8 +1403,7 @@ timeout を超えると `WidgetNotActionableError`。strict mode で複数マッ
 qgis.locator({"object_name": "slidePanel"}, stable=True).click()
 ```
 
-- 効くのは `click` / `dblclick` / `fill` / `select` / `check` / `uncheck` / `close`。
-  `read_rows()` は見えるまでだけ待つ
+- 効くのは `read_rows()` 以外の操作。`read_rows()` は見えるまでだけ待つ
 - 確かめる往復が 1 回（250ms）増えるので、既定は `False`
 - `locator(...).locator(...)` でつないだ子も同じ設定を引き継ぐ
 - 見るのは親に対する位置なので、窓ごと動くアニメーションは待たない
@@ -1396,7 +1512,7 @@ expect(table).to_have_row_count(2500)            # 行の数を待つ
 
 - `qgis_snapshot_ui` / `snapshot()`：`text` を返さず `"masked": true` を付ける。長さも出さない
 - `get_text()` / `get_value()`：`None`
-- click / set_value / actionability の結果に入る widget の要約にも `text` は入らない
+- click / 値の操作 / actionability の結果に入る widget の要約にも `text` は入らない
 - selector の `text` は、パスワード欄の中身とは一致しない
 - 値の操作（`qgis_fill` / `qgis_set_value` など）は入れられる。戻り値の `prior_value` / `value_after` は `null`、`masked` は `true`（`value_not_applied` で失敗しても、頼んだ値と入った値は返さない）
 - 入れた値（`value`）は、pytest の `actions.jsonl` と MCP の操作記録では `"***"` に置き換える
@@ -1602,7 +1718,8 @@ with qgis.dialog_handler({"title": "削除の確認"}, button="Yes"):
 - `wait=False` を受けるもの: `click_widget` / `fill` / `select` / `check` / `uncheck` / `set_value` / `close_widget` /
   `select_features` / `set_canvas_extent` / `canvas_mouse` / `press_key`
   （pytest のクライアント・MCP とも）と、Locator の `click` / `dblclick` / `fill` /
-  `select` / `check` / `uncheck` / `close`、`qgis.canvas()` の操作
+  `select` / `check` / `uncheck` / `set_value` / `press` / `press_sequentially` / `close`、
+  `qgis.canvas()` の操作
 - widget が見つからない・無効・読み取り専用などは、その場で確かめて返す。
   積んだ処理の中での失敗（候補に無い値など）は戻り値ではなく
   `qgis_get_recent_exceptions` に残る
@@ -2826,6 +2943,7 @@ QGIS が複数あると `instance_ambiguous`）。
 | UI（[Selector](#selector-リファレンス)） | `qgis_snapshot_ui` | UI の widget ツリーを JSON で返す |
 | | `qgis_click_widget` | widget をクリックする |
 | | `qgis_fill` / `qgis_select` / `qgis_check` / `qgis_uncheck` | 人の代わりに値を入れる・選ぶ・チェックを付け外す（`cell` で表・ツリーの行のチェック）。Locator の同名のメソッドと 1 対 1 |
+| | `qgis_blur` | 欄を離れる（`qgis_fill(commit=false)` のあと） |
 | | `qgis_set_value` | プログラムから値を入れる（前提を作るとき専用。アプリは人が操作したときのようには反応しない） |
 | | `qgis_read_rows` | 表・ツリー・リストの行を読む（snapshot の 100 行の上限なし。`cell` で 1 つのセル） |
 | | `qgis_close_widget` | widget の窓を、人が × を押したときと同じく閉じる |
@@ -2871,6 +2989,7 @@ QGIS を操作するメソッドは `instance=` で宛先の QGIS を選べる�
 | UI（[Locator API](#locator-api)） | `locator(selector)` | widget を指す `Locator` を作る。ふだんの UI 操作はこちら |
 | | `snapshot_ui()` | UI の widget ツリー |
 | | `click_widget(selector)` / `fill(selector, value)` / `select` / `check` / `uncheck` / `set_value` | クリックする / 値を入れる（Locator と同じ名前） |
+| | `blur(selector)` | 欄を離れる |
 | | `read_rows(selector)` | 表・ツリー・リストの行を読む（[表の行を全部読む](#表の行を全部読むread_rows)） |
 | | `close_widget(selector)` | widget の窓を × と同じく閉じる |
 | | `check_actionability(selector)` | 操作できる状態か（見えているか、有効か、覆われていないか…）を読む |
@@ -2881,7 +3000,7 @@ QGIS を操作するメソッドは `instance=` で宛先の QGIS を選べる�
 | | `dialog_handler(predicate, ...)` | `with` の間だけ handler を登録する |
 | | `unregister_dialog_handler(name)` / `list_dialog_handlers()` | 名前で外す / 一覧 |
 | キャンバス（[操作](#map-canvas-input)） | `canvas(selector=None, *, crs=None)` | キャンバスを操作する道具（`Canvas`）。ふだんのマウスとキーの操作はこちら |
-| | `canvas_mouse(action, point)` / `press_key(key)` | マウスの操作 / キーを直接送る |
+| | `canvas_mouse(action, point)` / `press_key(key, *, target)` | マウスの操作 / キーを送る（`target` は `"canvas"`（既定）/ `"focus"` / selector） |
 | | `get_canvas_extent()` / `set_canvas_extent(xmin, ymin, xmax, ymax)` | キャンバスの範囲を読む / 決める |
 | 画像 | `screenshot()` | キャンバスに今映っている画像を保存する |
 | | `render_map(...)` | 条件を決めて地図を PNG に描く（[画像スナップショット](#map-image-snapshot)） |
@@ -3318,14 +3437,15 @@ Locator の操作は見つかるまで待つので、時間切れの `WidgetNotA
 **症状**: 値の操作（`fill` / `set_value` など）で `error: "widget_readonly"`（pytest のクライアントでは
 `WidgetOperationError`）
 
-**原因**: readOnly な input に書き込もうとした。
+**原因**: readOnly な input に書き込もうとした。Qt の setter（`setText` など）は
+readOnly の欄にも値を入れるが、人は打てないので Worker が断る（`set_value` も同じ）。
 
 **対処**:
 
 1. UI で readOnly になる条件を確認（前段の checkbox 等）
 2. `fill()` の前に readOnly を解除する操作を入れる
-3. Locator の `fill()` は auto-wait で `editable=True` を待つので、解除が
-   遅れる程度なら timeout 内に通る
+3. Locator の値の操作（`fill()` / `set_value()` など）は auto-wait で `editable=True` を
+   待つので、解除が遅れる程度なら timeout 内に通る
 
 ### `value_not_applied`
 

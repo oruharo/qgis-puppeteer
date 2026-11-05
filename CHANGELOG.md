@@ -10,13 +10,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **A register timeout names PYTHONFAULTHANDLER when QGIS wrote nothing to
   stderr.** When QGIS starts without a stderr (for example, a launcher .bat
-  that runs it with `start`, which gives a GUI program no standard handles) and `PYTHONFAULTHANDLER` or `PYTHONDEVMODE` is set to a
-  non-empty value, even `0`, the Python in QGIS cannot enable faulthandler and
-  fails to start, so the Worker never registers. `WorkerRegisterTimeout` now
-  says so when it sees that variable in the environment given to QGIS and no
-  stderr line, and how to give QGIS an empty value from
-  `pytest_qgis_before_spawn`. The user guide's Troubleshooting has the causes
-  and the fixes.
+  that runs it with `start`, which gives a GUI program no standard handles)
+  and `PYTHONFAULTHANDLER` or `PYTHONDEVMODE` is set to a non-empty value,
+  even `0`, the Python in QGIS cannot enable faulthandler and fails to start,
+  so the Worker never registers. `WorkerRegisterTimeout` now says so when it
+  sees that variable in the environment given to QGIS and no stderr line, and
+  how to give QGIS an empty value from `pytest_qgis_before_spawn`. The user
+  guide's Troubleshooting has the causes and the fixes.
 
 - **pytest warns when the Hub or QGIS runs another qgis-puppeteer.** The
   pytest plugin compared only the source fingerprint of the plugin in QGIS,
@@ -654,6 +654,54 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   fires too late to capture import-time lines and would silently under-report.
 
 ### Changed (breaking)
+
+- **UI input goes the way a person does, in three layers (ADR-0007).**
+  `fill` / `select` / `check` / `uncheck` called the widgets' setters, so a
+  value went in but the app did not react as it does to a person: no
+  `textEdited`, no `activated`, no `editingFinished` when the field is left.
+  They now take a person's path, and the setter path has a name of its own:
+  - **Person operations** (`fill` / `select` / `check` / `uncheck` / `blur`,
+    and a left `click()`): the Worker makes the window active in Qt, moves
+    the focus as a click would, and goes through Qt's public handling.
+    `fill` selects all, types with `insert` and leaves the field (closes the
+    completer popup, then `clearFocus()`); spin boxes and dates are typed in
+    their display form. `select` opens a combo's list and picks the item, or
+    presses the tab or the row with the mouse; `check` clicks a check box
+    until it is in the wanted state, or presses a row's check indicator.
+    `fill`, `select`, `check`, `uncheck` and `blur` give the active window
+    and the focus back afterwards; `click` and `press` leave them on the
+    widget, as a person's click does, so `scope="active_window"` means the
+    window last clicked or typed into.
+  - **Raw input**: `click(kind=, cell=)` / `dblclick`, and the new
+    `Locator.press(key)` / `Locator.press_sequentially(text)`, which click
+    into the widget first and send keys to the focus widget inside it.
+  - **Setup**: `set_value` (`qgis_set_value`) keeps the setter path, for
+    preconditions. It does not check that the widget is shown or uncovered.
+  - `qgis_set_widget_value` / `set_widget_value()` are gone: use
+    `qgis_fill` / `qgis_select` / `qgis_check` / `qgis_uncheck` (one per
+    Locator method) to act as a person, and `qgis_set_value` / `set_value()`
+    to set up. `qgis_canvas_key` / `canvas_key()` are now `qgis_press_key` /
+    `press_key()`; with a selector target they click into the widget first,
+    and `target="focus"` with no focus widget is refused as
+    `no_focus_widget` instead of going to the canvas.
+  - New: `fill(commit=False)` stays in the field, `blur()` / `qgis_blur`
+    leaves it. A `click()` on a combo box opens its list; a widget without
+    `click()` is pressed with the mouse at its center instead of being
+    refused.
+  - The Worker refuses what a person could not do, for MCP calls too:
+    `widget_not_visible`, `widget_covered`, `item_disabled`, `item_hidden`
+    (worth waiting for, so the Locator retries them like `widget_disabled`),
+    and `wrong_method`, `no_user_path` (no person's path, for example a
+    `QgsCheckableComboBox` or a date the display format cannot show; use
+    `set_value`), `user_path_failed`, `input_not_acceptable` (the field
+    holds intermediate input when it is left). `click()` now also checks
+    that the widget is shown and not covered.
+  - In your tests: where `fill` / `select` / `check` put a precondition in
+    place (a hidden tab's field, a value a person could not enter), use
+    `set_value`. Where a value change opens a confirmation through the app's
+    reaction, pass `wait=False` and answer it with a dialog handler. Keys
+    meant for a field after `fill` go through `Locator.press`, not
+    `press_key(target="focus")`.
 
 - **The Hub listens on a port the OS picks, and everyone finds it through the
   Hub file.** The Hub listened on 9876 unless told otherwise, so a second Hub

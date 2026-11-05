@@ -149,7 +149,8 @@ pytest 自身が 1 つの QGIS 内で動くため、「QGIS-A を subject にす
 - 非同期/同期どちらのインターフェースも用意（`pytest-asyncio` で async、デフォルト同期版も）
 - 便利メソッドの提供：
   - `click_widget(selector)`
-  - `set_widget_value(selector, value)`
+  - `fill(selector, value)` / `select` / `check` / `uncheck`（人の操作）、`set_value(selector, value)`
+    （前提作り）。当初の `set_widget_value` を ADR-0007 で分けた
   - `snapshot_ui()` → 現在の UI ツリー
   - `list_layers()`
   - `execute_python(code)`
@@ -175,8 +176,8 @@ async def test_login_flow(qgis):
     await qgis.wait_for_modal(title_contains="ログイン", timeout=5)
 
     # モーダル内操作（exec_() 中でも動く）
-    await qgis.set_widget_value({"object_name": "username_input", "scope": "modal"}, "haruo")
-    await qgis.set_widget_value({"object_name": "password_input", "scope": "modal"}, "aaa")
+    await qgis.fill({"object_name": "username_input", "scope": "modal"}, "haruo")
+    await qgis.fill({"object_name": "password_input", "scope": "modal"}, "aaa")
     await qgis.click_widget({"object_name": "login_button", "scope": "modal"})
 
     # モーダルクローズ待ち
@@ -356,7 +357,12 @@ def test_multi_instance(qgis_a, qgis_b):
 
 ### 8. Selector 仕様
 
-`qgis_click_widget` / `qgis_set_widget_value` が受け取る selector dict は `qgis_puppeteer/qgis_tools/ui_tools.py::_find_widget` で解決される。現状の仕様と E2E 向けに追加する拡張を以下に定める。
+`qgis_click_widget` / `qgis_fill` などの UI 操作が受け取る selector dict は `qgis_puppeteer/qgis_tools/ui_tools.py::_find_widget` で解決される。現状の仕様と E2E 向けに追加する拡張を以下に定める。
+
+> **2026-11-05 注（ADR-0007 D2.3）**: 操作の前提（見える・覆われていない・有効など、§8.3）は
+> Locator が待つだけでなく、Worker も操作の直前に同じ関数（`_blocked`）で確かめて、満たさなければ
+> 断る。MCP から直接呼んだときも、人が触れない部品には触れないため。Locator は、断られた理由が
+> 待てば直るもの（`qgis_puppeteer.waiting.RETRYABLE_ERRORS`）なら timeout まで試し直す。
 
 #### 8.1 現状仕様
 
@@ -389,7 +395,7 @@ def test_multi_instance(qgis_a, qgis_b):
 `reason="selector_ambiguous"` を返す。silent に先頭を採用していた旧挙動は
 objectName 衝突を発見不能にする落とし穴で、対応として既定で fail する。
 
-- `click_widget` / `set_widget_value`: `error="selector_ambiguous"` を返す
+- `click_widget` / `fill` などの UI 操作: `error="selector_ambiguous"` を返す
   （`error="widget_not_found"` とは別コード）
 - `check_actionability`: `exists=False` + `diagnostics.reason="selector_ambiguous"`
 - Locator (`pytest-qgis-puppeteer`): auto-wait 中に検出すると **timeout を待たず即時 abort**
@@ -426,7 +432,7 @@ no-match 時の診断情報拡張：
 
 #### 8.3 操作系 API の auto-wait 内蔵（Playwright 流）
 
-Client 側の操作系 API（`click_widget`, `set_widget_value`, Locator メソッド群）は **既定で auto-wait を内蔵**する。ユーザーが `wait_for_widget` を明示的に呼ばなくても操作が flaky にならない設計にする。
+Locator の操作メソッド群は **既定で auto-wait を内蔵**する。ユーザーが `wait_for_widget` を明示的に呼ばなくても操作が flaky にならない設計にする。クライアントの操作メソッド（`click_widget` / `fill` など）は待たずに 1 回送るだけで、待つのは Locator（当初は両方に内蔵する案だった）。どの操作がどの項目を待つかは ADR-0007 D5 と user-guide の表にある。
 
 操作実行前の actionability checks（既定 timeout=5s）:
 
@@ -441,7 +447,7 @@ Client 側の操作系 API（`click_widget`, `set_widget_value`, Locator メソ�
 いずれか満たさない場合は polling を続け、timeout で `widget_not_actionable` エラー。
 
 > **2026-10-21 注（#23）**: actionable になったあとの操作そのものの失敗も、黙って
-> 返さないようにした。`click_widget` / `set_widget_value`（と Locator の操作）は
+> 返さないようにした。`click_widget` / 値の操作（と Locator の操作）は
 > `success: false` を `WidgetOperationError` にし、MCP は tool error にする。逃げ道の
 > 引数は付けない（失敗を見落とさないことが目的なので、確かめたいテストは例外を
 > 捕まえる）。値の設定は、入れる前に範囲外の番号（`index_out_of_range`）と形の違う値
@@ -457,13 +463,16 @@ Client 側の操作系 API（`click_widget`, `set_widget_value`, Locator メソ�
 > できるので、派生も含めて全部比べ、値を自分で直す欄は利用側が `verify=False` を
 > 付ける。ホストの部品の知識はライブラリではなく利用側に置く。
 
-> **2026-10-23 注（#24）**: 表の行の操作は、signal を直接出すのではなく、人の操作と
-> 同じ経路で行う。行の選択は選択モデルに `ClearAndSelect | Rows` で（`setCurrentIndex`
+> **2026-10-23 注（#24）**: 表の行の操作は、signal を直接出すのではなく、Qt の公開の
+> 経路で行う。行の選択は選択モデルに `ClearAndSelect | Rows` で（`setCurrentIndex`
 > だけだと `selectionBehavior` によってはセル 1 つの選択になる）、ダブルクリックと
 > 右クリックは Qt のマウスのイベントを viewport のセルの位置に送る（右クリックは
 > `QContextMenuEvent` も。`sendEvent` では Qt が contextMenu を合成しない）。ホストが
 > `currentChanged` → `doubleClicked` の順で動く前提を崩さないため。修飾キー付きの
 > クリック（複数行の選択）は、この経路に `modifiers` を足せば通る形にしてある。
+>
+> **2026-11-05 追記（ADR-0007）**: 選択モデルに入れる道は人の操作ではなく、前提作りの段
+> （`set_value`）の道になった。`select` は人と同じく行の位置にマウスを押す（D3）。
 
 > **2026-10-23 注（#26）**: 地図のキャンバスへの操作も同じ考えで、マップツールが
 > 受け取るイベントを人の操作と同じ形で送る（`QgsMapCanvas` の viewport に
@@ -743,15 +752,24 @@ await expect(login_btn).to_be_visible()  # web-first assertion
 
 #### 11.2 提供メソッド
 
-| メソッド | 用途 |
-|---|---|
-| `click()` | auto-wait + click |
-| `fill(value)` | 入力系（LineEdit / TextEdit / SpinBox 等） |
-| `select(value)` | ComboBox / List / Tab |
-| `check() / uncheck()` | CheckBox / RadioButton |
-| `get_text() / get_value()` | 現在値取得 |
-| `is_visible() / is_enabled() / exists()` | 即時状態チェック（wait なし） |
-| `snapshot()` | 配下のウィジェットツリー取得 |
+ADR-0007 D1 の 3 つの段に分ける。人の操作の段は人と同じ道を通り、アプリが人の操作と
+同じに反応する。生の入力の段は Qt の入力イベントをそのまま送る。前提作りの段はプログラムから
+値を入れ、アプリは人の操作のようには反応しない。
+
+| 段 | メソッド | 用途 |
+|---|---|---|
+| 人の操作 | `click()` / `dblclick()` | 押す（コンボは一覧を開く、`click()` を持たない部品は中心にマウス） |
+| 人の操作 | `fill(value, commit=True)` | 入力欄に打ち、欄を離れて確定する（LineEdit / TextEdit / SpinBox / 日付など） |
+| 人の操作 | `select(value)` | ComboBox / List / Table / Tree の行 / Tab |
+| 人の操作 | `check() / uncheck()` | CheckBox / RadioButton / 行のチェック（cell 付き） |
+| 人の操作 | `blur()` | 欄を離れる（`fill(commit=False)` のあと） |
+| 人の操作 | `close()` | 窓を閉じる |
+| 生の入力 | `press(key)` / `press_sequentially(text)` | この部品を押してからキーを送る |
+| 生の入力 | `click(kind=..., cell=...)` | 右クリック・ダブルクリック・セルの位置へのマウス |
+| 前提作り | `set_value(value)` | プログラムから値を入れる（人が入れられない値・見えないタブの欄など） |
+| 読み取り | `get_text() / get_value()` / `read_rows()` / `count()` | 現在値・表の中身・数 |
+| 読み取り | `is_visible() / is_enabled() / exists()` | 即時状態チェック（wait なし） |
+| 読み取り | `snapshot()` | 配下のウィジェットツリー取得 |
 
 ### 12. Web-first assertions（dev で実装済み）
 
@@ -863,7 +881,7 @@ outputs/diagnostics/test_login_20260430-093000/
 > 1. **action は積んで行う。** tick の中で `accept()` などをその場で呼ぶと、ホストが
 >    上書きした `reject()` の中で確認を `exec()` で出したとき tick が止まる。action
 >    は `QTimer.singleShot(0, ...)` で積み、積んだ処理の失敗は recent_exceptions に
->    残す。同じ理由で、`qgis_click_widget` / `qgis_set_widget_value` /
+>    残す。同じ理由で、`qgis_click_widget` / 値の操作（当時の `qgis_set_widget_value`） /
 >    `qgis_select_features` / `qgis_set_canvas_extent` に `wait`（既定 True）を足した。
 >    `wait=False` は操作を積んですぐ返す。押すと確認を出すボタンは、これと
 >    dialog handler を組み合わせる。
@@ -1150,13 +1168,13 @@ pytest と Qt アプリが同一プロセスである前提で設計されてい
 
 `QSignalSpy` や `QTest.mouseClick` は PyQt5 標準の機能であり、pytest-qt に依存せず単独で利用可能です。**Worker 側ハンドラの実装内部では自由に利用できます**。
 
-現状の `click_widget` は `widget.click()` を直接呼んでいますが、より厳密なイベントシミュレーションが必要になった場合は `QTest.mouseClick(widget, Qt.LeftButton)` への置き換えも選択肢です。
+当初は「`click_widget` は `widget.click()` を直接呼ぶ。より厳密なイベントシミュレーションが必要になったら `QTest.mouseClick` に置き換える」としていた。これは ADR-0007 の人の操作の段で置き換わった。`QTest` ではなく、Qt 自身の公開の処理（`click()`、`QLineEdit.insert`、コンボの一覧、マウスのイベントなど）を、人と同じく窓をアクティブにしてフォーカスを移してから通す。
 
 #### 19.3 pytest-qt 本体の機能は限定的
 
 pytest-qt が提供する主要機能は以下の 5 種で、いずれも単純なラッパーです。必要が生じれば Worker 側ハンドラとして同等機能を個別実装できるため、フレームワークとしての代替品を用意する必要性は低いです。
 
-- `qtbot.mouseClick` / `keyClicks` → `click_widget` / `set_widget_value` で代替済み
+- `qtbot.mouseClick` / `keyClicks` → ADR-0007 の人の操作の段（`click` / `fill` / `select` / `check` など）と生の入力の段（`press` / `press_sequentially`）で代替済み（当初は `set_widget_value` で代替済みとしたが、これは `textEdited` などの人の操作の合図を出さなかった）
 - `qtbot.waitSignal` → 下記 §19.4 で個別ハンドラ化可能
 - `qtbot.waitUntil` → web-first assertions（§12）で代替
 - `qtbot.waitExposed` → auto-wait（§8.3）で代替
@@ -1175,7 +1193,7 @@ pytest-qt が提供する主要機能は以下の 5 種で、いずれも単純�
   ) -> dict:
       ...
   ```
-- **厳密なイベントシミュレーション**（`test.click_strict` 等）：`QTest.mouseClick` / `QTest.keyClicks` ベースの操作ハンドラ
+- ~~**厳密なイベントシミュレーション**（`test.click_strict` 等）：`QTest.mouseClick` / `QTest.keyClicks` ベースの操作ハンドラ~~ — ADR-0007 の人の操作の段で置き換えた（§19.2）
 - **シグナル発火回数の検証**（`test.signal_spy_*`）：テスト中に指定シグナルが何回発火したかを記録・取得
 
 #### 19.5 E2E 側の依存関係
@@ -1438,7 +1456,7 @@ input を救う用途）。`placeholder` は LineEdit/TextEdit の `placeholderT
 
 → §8.1「Strict mode」を参照。`_find_widget` で複数マッチ + `index` 未指定 →
 `selector_ambiguous`、Locator 側で early-fail（`SelectorAmbiguousError`）。
-`click_widget` / `set_widget_value` のエラーコードも分離。
+`click_widget` / 値の操作のエラーコードも分離。
 
 ### ~~Auto-wait `stable` チェック（§8.3）~~ ✅ 実装済
 
@@ -1452,9 +1470,11 @@ actionable が崩れた瞬間に stable の積み上げは reset される。普
 
 `qgis_check_actionability` の判定軸:
 
-- **`editable`** ✅: `widget.isReadOnly()` 判定。`set_widget_value` 側に
-  `widget_readonly` guard も追加。Locator の `fill()` のみが auto-wait で
-  `editable=True` を要求（`click()` / `select()` / `check()` は要求しない）
+- **`editable`** ✅: `widget.isReadOnly()` 判定。値の操作の側に
+  `widget_readonly` guard も追加（Qt の setter は読み取り専用でも値を入れるので、
+  人が打てない欄はこちらで断る）。auto-wait で `editable=True` を要求するのは
+  値の操作（`fill()` / `select()` / `check()` / `uncheck()` / `set_value()`）で、
+  `click()` / `press()` は要求しない
 - **`receives_events`（hit-test ベース occlusion 検出）**: 未実装。
   `app.widgetAt(globalPos)` で「クリック座標で実際に最前面にいる widget」を
   確認。QToolBar / QSplitter などモーダル以外で物理的に覆われるケースを拾える。
@@ -1495,7 +1515,7 @@ remote 対応 + 異種 Client 混在が必要になった時点で Hub→Worker 
 ### Worker 側 Test ハンドラ追加（§19.4）
 
 - `test.wait_for_signal`（QSignalSpy 利用）
-- `test.click_strict`（QTest.mouseClick / keyClicks 利用）
+- ~~`test.click_strict`（QTest.mouseClick / keyClicks 利用）~~ — ADR-0007 の人の操作の段で置き換えた
 - `test.signal_spy_*`（シグナル発火回数の検証）
 
 ### ~~Dialog handler（グローバル auto-respond）~~ — 実装済み

@@ -22,7 +22,7 @@ QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 QtGui = pytest.importorskip("qgis.PyQt.QtGui")
 
 from qgis_puppeteer.qgis_tools import exception_recorder  # noqa: E402
-from qgis_puppeteer.qgis_tools.ui_tools import blur, fill  # noqa: E402
+from qgis_puppeteer.qgis_tools.ui_tools import blur, click_widget, fill  # noqa: E402
 from qgis_puppeteer.waiting import RETRYABLE_ERRORS  # noqa: E402
 
 QApplication = QtWidgets.QApplication
@@ -277,3 +277,24 @@ def test_a_password_field_is_typed_but_the_value_is_masked(host: Any) -> None:
     assert result["masked"] is True
     assert result["value_after"] is None
     assert edit.text() == "s3cret"
+
+
+def test_a_table_cell_is_edited_by_double_click_and_fill(host: Any) -> None:
+    """表のセルは dblclick(cell=) でエディタを開き、エディタに fill する（ADR-0007 D3）。
+
+    fill が欄を離れると、delegate がエディタの値をモデルへ確定する。
+    """
+    table = _add(host, QtWidgets.QTableWidget(1, 1), "table")
+    table.setItem(0, 0, QtWidgets.QTableWidgetItem("大通り"))
+    changed = _record(table.itemChanged)
+    QApplication.setActiveWindow(None)
+    QApplication.processEvents()
+
+    opened = click_widget(_sel("table"), kind="double", cell={"row": 0})
+    assert opened["success"] is True, opened
+    editor = {"class": "QLineEdit", "root_object_name": "host"}
+    result = fill(editor, "大通り東")
+
+    assert result["success"] is True, result
+    assert table.item(0, 0).text() == "大通り東"
+    assert len(changed) == 1
