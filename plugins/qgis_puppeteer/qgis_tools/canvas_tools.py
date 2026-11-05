@@ -197,8 +197,8 @@ def canvas_mouse(params: dict, iface: Any = None) -> dict:  # noqa: C901 - 引�
     return result
 
 
-def canvas_key(params: dict, iface: Any = None) -> dict:
-    """``qgis_canvas_key`` ハンドラ。
+def press_key(params: dict, iface: Any = None) -> dict:
+    """``qgis_press_key`` ハンドラ（ADR-0007 D6 の生の入力の段）。
 
     params:
         - ``key``: キーの名前（Qt の ``Qt.Key_<名前>`` の ``<名前>``。``"Escape"`` /
@@ -210,7 +210,9 @@ def canvas_key(params: dict, iface: Any = None) -> dict:
           ``"release"``（押しっぱなし。QGIS のスペースキーを押している間のパンなど）
         - ``modifiers``: ``canvas_mouse`` と同じ
         - ``target``: 送り先。``"canvas"``（既定）/ ``"focus"``（フォーカスのある widget。
-          無ければキャンバス）/ selector dict
+          無ければ ``no_focus_widget`` で断る。キャンバスへは回さない）/ selector dict
+          （人と同じく、その部品を押して窓をアクティブにし、フォーカスを移してから打つ。
+          キーはフォーカスのある部品が受ける）
         - ``canvas``: ``target="canvas"`` のときのキャンバスの selector
         - ``wait``: ``canvas_mouse`` と同じ
     """
@@ -242,8 +244,13 @@ def canvas_key(params: dict, iface: Any = None) -> dict:
     if error is not None:
         return error
 
-    def send() -> None:
+    def send() -> dict | None:
         receiver = target() if callable(target) else target
+        if receiver is None:
+            return _no_focus_widget()  # 積んだあとでフォーカスが外れた
+        if isinstance(target_spec, dict):
+            ui_tools.focus_like_a_click(receiver)
+            receiver = _focus_within(receiver)
         for key, key_text, key_modifiers in strokes:
             if action in ("tap", "press"):
                 QApplication.sendEvent(
@@ -253,6 +260,7 @@ def canvas_key(params: dict, iface: Any = None) -> dict:
                 QApplication.sendEvent(
                     receiver, QKeyEvent(QEvent.KeyRelease, key, key_modifiers, key_text)
                 )
+        return None
 
     receiver_now = target() if callable(target) else target
     result: dict[str, Any] = {
@@ -267,11 +275,41 @@ def canvas_key(params: dict, iface: Any = None) -> dict:
     if canvas is not None:
         result["map_tool"] = _map_tool_name(canvas)
     if not params.get("wait", True):
-        queued.run_later(send, what="qgis_canvas_key", target=receiver_now)
+        queued.run_later(send, what="qgis_press_key", target=receiver_now)
         result["queued"] = True
         return result
-    send()
+    failed = send()
+    if failed is not None:
+        return failed
+    if isinstance(target_spec, dict):
+        # 人の道で窓をアクティブにした。press は戻さない（ADR-0007 D8）
+        active = QApplication.activeWindow()
+        if active is not None:
+            result["active_window"] = {
+                **ui_tools._widget_summary(active),
+                "title": active.windowTitle(),
+            }
     return result
+
+
+def _focus_within(widget: Any) -> Any:
+    """押したあとにキーを受ける部品：フォーカスが ``widget`` の中にあればその部品。
+
+    フォーカスを受けない部品（``NoFocus``）なら ``widget`` 自身に送る（これまでどおり）。
+    """
+    focus = QApplication.focusWidget()
+    if focus is not None and (focus is widget or widget.isAncestorOf(focus)):
+        return focus
+    return widget
+
+
+def _no_focus_widget() -> dict:
+    return {
+        "success": False,
+        "error": "no_focus_widget",
+        "message": "no widget has the keyboard focus",
+        "hint": 'pass target="canvas" to send keys to the map canvas, or a selector',
+    }
 
 
 # ============================================================
@@ -475,25 +513,20 @@ def _send_mouse(
 
 
 def _resolve_key_target(spec: Any, canvas_selector: Any, iface: Any) -> tuple[Any, dict | None]:
-    """キーの送り先。``"focus"`` は送る時点のフォーカスで決めるので関数を返す。"""
+    """キーの送り先。``"focus"`` は送る時点のフォーカスで決めるので関数を返す。
+
+    ``"focus"`` でフォーカスのある部品が無ければ ``no_focus_widget``（ADR-0007 D4）。
+    これまではキャンバスへ回したが、``fill`` のあとはフォーカスが無いので、欄に送った
+    つもりのキーが黙ってキャンバスのマップツールに届いていた。
+    """
     if spec == "canvas":
         return _resolve_canvas(canvas_selector, iface)
     if spec == "focus":
-        canvas = None
-        if canvas_selector is not None or iface is not None:
-            canvas, error = _resolve_canvas(canvas_selector, iface)
-            if error is not None and canvas_selector is not None:
-                return None, error  # 指したキャンバスが無いことを、そのまま知らせる
-
-        def focused() -> Any:
-            widget = QApplication.focusWidget()
-            return widget if widget is not None else canvas
-
-        if focused() is None:
-            return None, {"success": False, "error": "no_focus_widget"}
-        return focused, None
+        if QApplication.focusWidget() is None:
+            return None, _no_focus_widget()
+        return QApplication.focusWidget, None
     if isinstance(spec, dict):
-        widget, error = ui_tools._resolve_actionable_widget(spec, operation="key")
+        widget, error = ui_tools._resolve_actionable_widget(spec, operation="press")
         if error is not None:
             return None, error
         return widget, None

@@ -162,7 +162,7 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
 
     # キャンバスへのマウスとキー（#26）。引数は params のまま渡す
     handlers["qgis_canvas_mouse"] = lambda params: canvas_tools.canvas_mouse(params, iface)
-    handlers["qgis_canvas_key"] = lambda params: canvas_tools.canvas_key(params, iface)
+    handlers["qgis_press_key"] = lambda params: canvas_tools.press_key(params, iface)
 
     # ------------------------------------------------------------
     # UI Tools（iface 不要：QApplication をグローバル探索）

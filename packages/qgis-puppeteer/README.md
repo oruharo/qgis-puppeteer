@@ -70,7 +70,7 @@ async with AutomationClient() as client:
 | Category | Commands |
 |---|---|
 | Layers | `qgis_list_layers`, `qgis_get_layer_info` |
-| Canvas | `qgis_get_canvas_extent`, `qgis_set_canvas_extent`, `qgis_canvas_mouse`, `qgis_canvas_key` (mouse and key input the map tool receives) |
+| Canvas | `qgis_get_canvas_extent`, `qgis_set_canvas_extent`, `qgis_canvas_mouse`, `qgis_press_key` (mouse and key input the map tool receives) |
 | Selection | `qgis_select_features`, `qgis_get_selected_features` |
 | UI | `qgis_snapshot_ui`, `qgis_click_widget`, `qgis_fill`, `qgis_select`, `qgis_check`, `qgis_uncheck`, `qgis_set_value` (preconditions only; the app does not react as to a person), `qgis_read_rows`, `qgis_close_widget`, `qgis_check_actionability` (whether a widget can be acted on now) |
 | Dialogs | `qgis_register_dialog_handler`, `qgis_unregister_dialog_handler`, `qgis_list_dialog_handlers`, `qgis_clear_dialog_handlers` — answer modal dialogs automatically |

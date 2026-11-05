@@ -899,8 +899,9 @@ def build_gateway(
             "enabled, a text to appear), call qgis_wait_for instead of calling "
             "qgis_snapshot_ui again and again.\n"
             "- Map tools (digitizing, moving, selecting) are driven with qgis_canvas_mouse and "
-            "qgis_canvas_key, in map coordinates of the canvas CRS; read the range with "
-            "qgis_get_canvas_extent first.\n"
+            "qgis_press_key, in map coordinates of the canvas CRS; read the range with "
+            "qgis_get_canvas_extent first. qgis_press_key with a selector clicks into that "
+            "widget first, as a person would, and types there.\n"
             "- A click or value change that opens a confirmation (QMessageBox.question and "
             "the like) does not return until the confirmation closes, and times out. Pass "
             "wait=false so it returns at once, and answer the confirmation with "
@@ -1509,10 +1510,8 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             present=_present_widget_result,
         )
 
-    @mcp.tool(
-        title="キャンバスなどにキーを送る", annotations=_MUTATE_ARBITRARY, structured_output=False
-    )
-    async def qgis_canvas_key(
+    @mcp.tool(title="キーを押す", annotations=_MUTATE_ARBITRARY, structured_output=False)
+    async def qgis_press_key(
         ctx: Context,
         key: str | None = None,
         text: str | None = None,
@@ -1530,7 +1529,9 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         （回転のツールの角度の欄に "90" を打つ、など）。key と text はどちらか一方。
         action="press" / "release" で押しっぱなしにできる（QGIS のスペースキーを
         押している間のパンなど）。target は "canvas"（既定）/ "focus"（フォーカスの
-        ある widget）/ selector。
+        ある widget。無ければ no_focus_widget で、キャンバスへは回さない。qgis_fill の
+        あとはフォーカスが無い）/ selector（人と同じく、その部品を押してフォーカスを
+        移してから打つ。qgis_fill(commit=false) のあとの Enter などはこれ）。
         """
         params: dict[str, Any] = {}
         for name, value in (
@@ -1547,7 +1548,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             params["target"] = target
         return await _call(
             ctx,
-            "qgis_canvas_key",
+            "qgis_press_key",
             _with_wait(params, wait),
             instance=instance,
             present=_present_widget_result,
@@ -1590,7 +1591,15 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         ctx: Context,
         selector: SelectorArg,
         operation: Literal[
-            "click", "close", "fill", "select", "check", "uncheck", "set_value"
+            "click",
+            "close",
+            "fill",
+            "select",
+            "check",
+            "uncheck",
+            "set_value",
+            "blur",
+            "press",
         ] = "click",
         instance: InstanceArg = None,
     ) -> str | CallToolResult:
@@ -1838,7 +1847,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         人が欄を押して打ち、欄を離れたのと同じ合図が出る（確定の editingFinished も）。
         途中の入力（validator が受け付けない形）は input_not_acceptable、表示の書式で
         打てない日付は no_user_path。commit=false は欄に残る（補完の候補を見る、
-        qgis_canvas_key で Enter を押すなど）。離れるには qgis_blur。操作のあと、元の
+        qgis_press_key で Enter を押すなど）。離れるには qgis_blur。操作のあと、元の
         アクティブな窓とフォーカスへ戻す（人が QGIS で打っていた欄へ打鍵が戻る）。
 
         wait=false は値を入れる処理を積んですぐ返す（値の変更で確認が出る場合。

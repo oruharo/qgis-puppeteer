@@ -129,6 +129,26 @@ class _FakeClient:
         self.calls.append(("qgis_blur", {"selector": selector}, instance))
         return self._take("qgis_blur")
 
+    def press_key(
+        self,
+        key: str | None = None,
+        *,
+        text: str | None = None,
+        modifiers: Any = None,
+        target: Any = "canvas",
+        wait: bool = True,
+        instance: str | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"target": target}
+        if key is not None:
+            params["key"] = key
+        if text is not None:
+            params["text"] = text
+        if modifiers:
+            params["modifiers"] = list(modifiers)
+        self.calls.append(("qgis_press_key", params, instance))
+        return self._take("qgis_press_key")
+
     def snapshot_ui(
         self,
         *,
@@ -718,6 +738,26 @@ class TestAutoWaitVariants:
         ]
         checks = [c[1].get("operation") for c in client.calls if c[0] == "qgis_check_actionability"]
         assert checks == ["fill", "blur"]
+
+    def test_press_and_press_sequentially_send_keys_to_this_widget(self) -> None:
+        """ADR-0007 D6: 送り先はこの部品（Worker が押してフォーカスを移してから打つ）。"""
+        client = _FakeClient(
+            {
+                "qgis_check_actionability": [self._ok_check(), self._ok_check()],
+                "qgis_press_key": [{"success": True}, {"success": True}],
+            }
+        )
+        loc = Locator(client, {"object_name": "name_input"})
+        loc.press("Enter", modifiers=["ctrl"])
+        loc.press_sequentially("ab")
+        sent = [c[1] for c in client.calls if c[0] == "qgis_press_key"]
+        target = {"object_name": "name_input"}
+        assert sent == [
+            {"target": target, "key": "Enter", "modifiers": ["ctrl"]},
+            {"target": target, "text": "ab"},
+        ]
+        checks = [c[1].get("operation") for c in client.calls if c[0] == "qgis_check_actionability"]
+        assert checks == ["press", "press"]
 
     def test_select_calls_qgis_select(self) -> None:
         client = _FakeClient(

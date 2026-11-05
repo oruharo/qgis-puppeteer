@@ -1514,7 +1514,7 @@ class E2EAutomationClient:
         _raise_for_widget_result("qgis_canvas_mouse", result)
         return result
 
-    def canvas_key(
+    def press_key(
         self,
         key: str | None = None,
         *,
@@ -1526,7 +1526,7 @@ class E2EAutomationClient:
         wait: bool = True,
         instance: str | None = None,
     ) -> dict[str, Any]:
-        """`qgis_canvas_key` を呼ぶ（#26）。ふだんは :meth:`canvas` の道具から使う。
+        """`qgis_press_key` を呼ぶ（#26）。ふだんは :meth:`canvas` の道具から使う。
 
         Raises:
             WidgetOperationError: 送れなかった（知らないキー、送り先が無い、など）。
@@ -1544,8 +1544,8 @@ class E2EAutomationClient:
             params["target"] = target
         if canvas is not None:
             params["canvas"] = canvas
-        result = self.call("qgis_canvas_key", _with_wait(params, wait), instance=instance)
-        _raise_for_widget_result("qgis_canvas_key", result)
+        result = self.call("qgis_press_key", _with_wait(params, wait), instance=instance)
+        _raise_for_widget_result("qgis_press_key", result)
         return result
 
     def canvas(

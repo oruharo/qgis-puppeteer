@@ -1600,7 +1600,7 @@ with qgis.dialog_handler({"title": "削除の確認"}, button="Yes"):
 ```
 
 - `wait=False` を受けるもの: `click_widget` / `fill` / `select` / `check` / `uncheck` / `set_value` / `close_widget` /
-  `select_features` / `set_canvas_extent` / `canvas_mouse` / `canvas_key`
+  `select_features` / `set_canvas_extent` / `canvas_mouse` / `press_key`
   （pytest のクライアント・MCP とも）と、Locator の `click` / `dblclick` / `fill` /
   `select` / `check` / `uncheck` / `close`、`qgis.canvas()` の操作
 - widget が見つからない・無効・読み取り専用などは、その場で確かめて返す。
@@ -1927,7 +1927,7 @@ qgis.locator({"title": form["title"], "scope": "any"}).locator(
 
 ### MCP
 
-`qgis_canvas_mouse` / `qgis_canvas_key` で同じことができる。エージェントは
+`qgis_canvas_mouse` / `qgis_press_key` で同じことができる。エージェントは
 `qgis_get_canvas_extent` で範囲を見てから座標を決める。
 
 ---
@@ -2820,7 +2820,7 @@ QGIS が複数あると `instance_ambiguous`）。
 | | `qgis_get_selected_features` | 選択中のフィーチャの属性（最大 `limit` 件） |
 | キャンバス（[操作](#map-canvas-input)） | `qgis_get_canvas_extent` / `qgis_set_canvas_extent` | キャンバスの範囲を読む / 決める |
 | | `qgis_canvas_mouse` | キャンバスにマウスの操作を送る（マップツールが受ける） |
-| | `qgis_canvas_key` | キャンバスなどにキーを送る |
+| | `qgis_press_key` | キーを押す（キャンバスや部品へ） |
 | 画像 | `qgis_screenshot` | キャンバスに今映っている画像を保存する |
 | | `qgis_render_map` | 範囲・CRS・サイズ・DPI・レイヤを決めて地図を PNG に描く（[画像スナップショット](#map-image-snapshot)） |
 | UI（[Selector](#selector-リファレンス)） | `qgis_snapshot_ui` | UI の widget ツリーを JSON で返す |
@@ -2881,7 +2881,7 @@ QGIS を操作するメソッドは `instance=` で宛先の QGIS を選べる�
 | | `dialog_handler(predicate, ...)` | `with` の間だけ handler を登録する |
 | | `unregister_dialog_handler(name)` / `list_dialog_handlers()` | 名前で外す / 一覧 |
 | キャンバス（[操作](#map-canvas-input)） | `canvas(selector=None, *, crs=None)` | キャンバスを操作する道具（`Canvas`）。ふだんのマウスとキーの操作はこちら |
-| | `canvas_mouse(action, point)` / `canvas_key(key)` | マウスの操作 / キーを直接送る |
+| | `canvas_mouse(action, point)` / `press_key(key)` | マウスの操作 / キーを直接送る |
 | | `get_canvas_extent()` / `set_canvas_extent(xmin, ymin, xmax, ymax)` | キャンバスの範囲を読む / 決める |
 | 画像 | `screenshot()` | キャンバスに今映っている画像を保存する |
 | | `render_map(...)` | 条件を決めて地図を PNG に描く（[画像スナップショット](#map-image-snapshot)） |

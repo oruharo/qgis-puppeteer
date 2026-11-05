@@ -85,7 +85,7 @@ def _install_fake_tools() -> dict[str, Any]:
 
     canvas_tools = types.ModuleType("qgis_puppeteer.qgis_tools.canvas_tools")
     canvas_tools.canvas_mouse = _CallRecorder({"success": True})
-    canvas_tools.canvas_key = _CallRecorder({"success": True})
+    canvas_tools.press_key = _CallRecorder({"success": True})
 
     render_tools = types.ModuleType("qgis_puppeteer.qgis_tools.render_tools")
     render_tools.render_map = _CallRecorder({"success": True, "path": "/tmp/r.png"})
@@ -402,9 +402,9 @@ class TestUiHandlers:
         mouse = {"action": "drag", "points": [[0, 0], [1, 1]], "wait": False}
         key = {"key": "Escape"}
         handlers["qgis_canvas_mouse"](mouse)
-        handlers["qgis_canvas_key"](key)
+        handlers["qgis_press_key"](key)
         assert fake_tools["canvas"].canvas_mouse.calls[0] == ((mouse, iface), {})
-        assert fake_tools["canvas"].canvas_key.calls[0] == ((key, iface), {})
+        assert fake_tools["canvas"].press_key.calls[0] == ((key, iface), {})
 
     def test_click_widget_forwards_selector(self, fake_tools: dict[str, Any]) -> None:
         build_handlers = _import_build_handlers()
@@ -657,7 +657,7 @@ class TestHandlerInventory:
             "qgis_get_canvas_extent",
             "qgis_set_canvas_extent",
             "qgis_canvas_mouse",
-            "qgis_canvas_key",
+            "qgis_press_key",
             "qgis_get_leftover_state",
             # ui
             "qgis_snapshot_ui",

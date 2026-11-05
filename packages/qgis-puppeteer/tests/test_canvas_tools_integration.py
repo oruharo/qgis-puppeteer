@@ -22,7 +22,7 @@ from qgis.core import QgsCoordinateReferenceSystem, QgsRectangle
 from qgis.gui import QgsMapCanvas, QgsMapTool
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import QLineEdit, QVBoxLayout, QWidget
-from qgis_puppeteer.qgis_tools.canvas_tools import canvas_key, canvas_mouse
+from qgis_puppeteer.qgis_tools.canvas_tools import press_key, canvas_mouse
 
 BUTTONS = {int(Qt.LeftButton): "left", int(Qt.RightButton): "right", int(Qt.MiddleButton): "middle"}
 
@@ -132,9 +132,7 @@ R["moved"] = {"result": moved, "log": list(tool.log),
               "recorded": [r["message"] for r in exception_recorder.get_recent()]}
 canvas.setExtent(QgsRectangle(0, 0, 400, 300))
 _app.processEvents()
-R["typed"] = run(canvas_key, {"text": "aB\\n"})
-NOPE = {"object_name": "nope"}
-R["focus_bad_canvas"] = run(canvas_key, {"text": "x", "target": "focus", "canvas": NOPE})
+R["typed"] = run(press_key, {"text": "aB\\n"})
 
 # キャンバスの上端に重なる帯（メッセージバーのような、キャンバスの上に重なる子）
 from qgis.PyQt.QtWidgets import QLabel
@@ -161,19 +159,28 @@ R["covered_later"] = {"result": queued_cover, "log": list(tool.log),
 band.hide()
 _app.processEvents()
 
-R["key"] = run(canvas_key, {"key": "Escape"})
-R["key_shift"] = run(canvas_key, {"key": "Backspace", "modifiers": ["shift"]})
+R["key"] = run(press_key, {"key": "Escape"})
+R["key_shift"] = run(press_key, {"key": "Backspace", "modifiers": ["shift"]})
 # Space の離しはキャンバスが自分で受ける（パンの終わり）ので、マップツールに渡る文字で
-R["key_press_only"] = run(canvas_key, {"key": "x", "action": "press"})
-R["key_release_only"] = run(canvas_key, {"key": "x", "action": "release"})
-R["key_char"] = run(canvas_key, {"key": "a"})
-R["text_focus"] = run(canvas_key, {"text": "90", "target": "focus"})
+R["key_press_only"] = run(press_key, {"key": "x", "action": "press"})
+R["key_release_only"] = run(press_key, {"key": "x", "action": "release"})
+R["key_char"] = run(press_key, {"key": "a"})
+# フォーカスのある部品が無ければ断る（キャンバスへは回さない、ADR-0007 D4）
+focused = _app.focusWidget()
+if focused is not None:
+    focused.clearFocus()
+R["text_no_focus"] = run(press_key, {"text": "90", "target": "focus"})
+_app.setActiveWindow(host)
+canvas.setFocus()
+R["text_focus"] = run(press_key, {"text": "90", "target": "focus"})
+_app.setActiveWindow(None)
 ANGLE = {"object_name": "angle", "root_object_name": "host"}
-R["text_selector"] = run(canvas_key, {"text": "45.5", "target": ANGLE})
+R["text_selector"] = run(press_key, {"text": "45.5", "target": ANGLE})
 R["edit_text"] = edit.text()
-R["bad_key"] = run(canvas_key, {"key": "NoSuchKey"})
-R["both"] = run(canvas_key, {"key": "Escape", "text": "x"})
-R["text_press"] = run(canvas_key, {"text": "x", "action": "press"})
+R["edit_focused"] = _app.focusWidget() is edit
+R["bad_key"] = run(press_key, {"key": "NoSuchKey"})
+R["both"] = run(press_key, {"key": "Escape", "text": "x"})
+R["text_press"] = run(press_key, {"text": "x", "action": "press"})
 RESULT = R
 """
 
@@ -278,11 +285,19 @@ def test_keys_reach_the_map_tool(r: dict[str, Any]) -> None:
 
 
 def test_text_is_typed_key_by_key(r: dict[str, Any]) -> None:
-    # フォーカスのある widget が無ければキャンバスへ
     typed = [e[2] for e in r["text_focus"]["log"] if e[0] == "key_press"]
     assert typed == ["9", "0"]
     assert r["text_selector"]["result"]["keys"] == 4
     assert r["edit_text"] == "45.5"
+    # selector なら、人と同じくその部品を押してフォーカスを移してから打つ（ADR-0007 D6）
+    assert r["edit_focused"] is True
+    assert r["text_selector"]["result"]["active_window"]["object_name"] == "host"
+
+
+def test_focus_without_a_focus_widget_is_refused(r: dict[str, Any]) -> None:
+    """fill のあとはフォーカスが無い。キーが黙ってマップツールに届いていた。"""
+    assert r["text_no_focus"]["result"]["error"] == "no_focus_widget"
+    assert r["text_no_focus"]["log"] == []
 
 
 def test_a_covered_point_is_not_clicked(r: dict[str, Any]) -> None:
@@ -310,7 +325,6 @@ def test_reviewed_edges(r: dict[str, Any]) -> None:
     assert r["moved"]["result"]["queued"] is True
     assert r["moved"]["log"] == []
     assert any("point_outside_canvas" in m for m in r["moved"]["recorded"])
-    assert r["focus_bad_canvas"]["result"]["error"] == "canvas_not_found"
 
 
 def test_typing_sends_return_for_a_newline_and_shift_for_capitals(r: dict[str, Any]) -> None:

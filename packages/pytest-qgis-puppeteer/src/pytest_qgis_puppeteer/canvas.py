@@ -190,7 +190,7 @@ class Canvas:
         ``action="press"`` / ``"release"`` で押しっぱなし。``target`` は ``"canvas"`` /
         ``"focus"`` / selector。
         """
-        return self._client.canvas_key(
+        return self._client.press_key(
             key,
             action=action,
             modifiers=modifiers,
@@ -212,7 +212,7 @@ class Canvas:
         キーのイベントでしか入らない欄（マップツールがキャンバスの上に出す数値の欄
         など）用。普通の入力欄には ``Locator.fill()`` の方が確か。
         """
-        return self._client.canvas_key(
+        return self._client.press_key(
             text=text,
             target=target,
             canvas=self._selector,

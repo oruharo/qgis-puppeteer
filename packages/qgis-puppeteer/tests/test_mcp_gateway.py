@@ -772,7 +772,7 @@ class TestMcpGatewayToolInventory:
             "qgis_get_canvas_extent",
             "qgis_set_canvas_extent",
             "qgis_canvas_mouse",
-            "qgis_canvas_key",
+            "qgis_press_key",
             "qgis_get_leftover_state",
             # ui
             "qgis_snapshot_ui",
@@ -1891,7 +1891,7 @@ class TestMcpGatewayToolDescriptors:
             "qgis_close_widget",  # closeEvent で何が起きるかは窓次第（#34）
             # 地図のマップツールが何をするかは呼び出し次第（#26）
             "qgis_canvas_mouse",
-            "qgis_canvas_key",
+            "qgis_press_key",
         }
 
     def test_only_set_value_is_idempotent_among_the_value_tools(self) -> None:

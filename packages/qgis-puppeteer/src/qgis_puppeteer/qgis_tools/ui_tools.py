@@ -233,7 +233,8 @@ _REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "set_value": ("enabled", "editable"),
     # 欄を離れるだけ。フォーカスがその中に無ければ何もしない（ADR-0007 D4）
     "blur": (),
-    "key": ("enabled",),
+    # キーを押す：人がその部品を押してから打つのと同じ（ADR-0007 D6）
+    "press": ("visible", "not_covered", "enabled"),
     "read": (),
 }
 

@@ -267,9 +267,9 @@ class TestCommandWiring:
             ("qgis_canvas_mouse", {"action": "double", "point": [1, 2], "modifiers": ["shift"]}),
             ("qgis_canvas_mouse", {"action": "drag", "points": [[0, 0], [5, 5]], "steps": 2}),
             ("qgis_canvas_mouse", {"action": "wheel", "point": [1, 2], "delta": -2}),
-            ("qgis_canvas_key", {"key": "Escape"}),
-            ("qgis_canvas_key", {"key": "Space", "action": "press"}),
-            ("qgis_canvas_key", {"text": "90", "target": "focus"}),
+            ("qgis_press_key", {"key": "Escape"}),
+            ("qgis_press_key", {"key": "Space", "action": "press"}),
+            ("qgis_press_key", {"text": "90", "target": "focus"}),
         ]
 
     def test_canvas_passes_its_selector_and_crs(self) -> None:

@@ -50,7 +50,7 @@ from qgis_puppeteer.waiting import RETRYABLE_ERRORS, count_from_check, count_sel
 from pytest_qgis_puppeteer.automation_client import WidgetOperationError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from pytest_qgis_puppeteer.automation_client import E2EAutomationClient
 
@@ -340,6 +340,58 @@ class Locator:
             ),
             timeout_s=timeout_s,
             operation="fill",
+        )
+
+    def press(
+        self,
+        key: str,
+        *,
+        modifiers: Sequence[str] | None = None,
+        timeout_s: float | None = None,
+        wait: bool = True,
+    ) -> dict[str, Any]:
+        """この部品でキーを押す（ADR-0007 D6 の生の入力の段。Playwright の ``press``）。
+
+        人と同じく、まずこの部品を押して窓をアクティブにし、フォーカスを移してから、
+        フォーカスのある部品にキーを送る（press と release）。見えて、モーダルに覆われず、
+        有効になるまで待つ。``key`` は Qt のキーの名前（``"Enter"`` / ``"Escape"`` /
+        ``"Tab"`` / ``"F2"`` など）か 1 文字、``modifiers`` は ``["ctrl", "shift"]`` など::
+
+            field.fill("draft", commit=False)
+            field.press("Enter")  # 欄に残ってから Enter で確定する
+
+        押したあともフォーカスはこの部品に残る（人がキーを押したあとと同じ）。
+        """
+        return self._act(
+            lambda: self._client.press_key(
+                key,
+                modifiers=modifiers,
+                target=self._effective_selector(),
+                wait=wait,
+                instance=self._instance,
+            ),
+            timeout_s=timeout_s,
+            operation="press",
+        )
+
+    def press_sequentially(
+        self, text: str, *, timeout_s: float | None = None, wait: bool = True
+    ) -> dict[str, Any]:
+        """この部品に、1 文字ずつキーで打つ（Playwright の ``press_sequentially``）。
+
+        押し方と待つ条件は :meth:`press` と同じ。キーのイベントでしか動かない処理
+        （インラインの補完、打つたびに絞り込む一覧など）を試すとき用。値を入れるだけ
+        なら :meth:`fill` の方が確か（欄を離れて確定もする）。
+        """
+        return self._act(
+            lambda: self._client.press_key(
+                text=text,
+                target=self._effective_selector(),
+                wait=wait,
+                instance=self._instance,
+            ),
+            timeout_s=timeout_s,
+            operation="press",
         )
 
     def blur(self, *, timeout_s: float | None = None) -> dict[str, Any]:
