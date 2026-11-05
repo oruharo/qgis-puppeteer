@@ -97,3 +97,4 @@
 - [ADR-0004: Inline QGIS Spawn Helper](architecture/0004-inline-qgis-spawn-helper.md)
 - [ADR-0005: Label のライフサイクルと安定 identity](architecture/0005-label-lifecycle-and-stable-identity.md)
 - [ADR-0006: Hub につなぐ相手の確かめ方・版の確かめ合い・別の機械からの接続](architecture/0006-hub-authentication-and-remote-clients.md)
+- [ADR-0007: 値の入れ方を「人の操作」と「状況作り」に分ける](architecture/0007-user-input-and-setup.md)
