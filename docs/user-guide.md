@@ -829,7 +829,7 @@ QGIS を起こす launcher はすぐ終わるので、`taskkill /T` でも QGIS 
 
 ## Selector リファレンス
 
-`qgis_click_widget` / `qgis_set_widget_value` / Locator が受け取る
+`qgis_click_widget` / 値の操作（`qgis_fill` など）/ Locator が受け取る
 selector dict の全キー。複数キー指定は AND セマンティクス。
 
 ### マッチキー
@@ -932,12 +932,12 @@ result = qgis.call("qgis_check_actionability", {
 `expect()` の `to_be_visible()` / `to_be_enabled()` も同 RPC を再利用しており、
 selector ambiguous は即時 abort される。MCP では同じ名前のツール `qgis_check_actionability` で読める。
 
-### `qgis_click_widget` / `qgis_set_widget_value` / `qgis_close_widget` のエラーコード
+### `qgis_click_widget` / 値の操作（`qgis_fill` / `qgis_select` / `qgis_check` / `qgis_uncheck` / `qgis_set_value`）/ `qgis_close_widget` のエラーコード
 
 Worker は失敗時に `{"success": false, "error": "<code>", ...}` を返す。pytest の
-`E2EAutomationClient.click_widget()` / `set_widget_value()` / `close_widget()` と
+`E2EAutomationClient.click_widget()` / 値の操作（`fill()` / `select()` / `check()` / `uncheck()` / `set_value()`）/ `close_widget()` と
 Locator の操作は、これを **`WidgetOperationError`** にする（`error` に code、`widget` に
-対象の要約、`result` に戻り値全体）。MCP の `qgis_click_widget` / `qgis_set_widget_value` /
+対象の要約、`result` に戻り値全体）。MCP の `qgis_click_widget` / 値の操作 /
 `qgis_close_widget` は tool error にする。戻り値を見なくても、押せていない・入っていない・
 閉じていないことに気付ける。
 
@@ -975,7 +975,7 @@ Locator の操作は、これを **`WidgetOperationError`** にする（`error` 
 `wait=False` で積んだ click の、送る時点の失敗（`click_missed` / `point_covered` /
 `row_gone`）は、戻り値ではなく `qgis_get_recent_exceptions` に残る。
 
-### 値の形と、入ったあとの確かめ（`qgis_set_widget_value`）
+### 値の形と、入ったあとの確かめ（`qgis_fill` / `qgis_select` / `qgis_check` / `qgis_uncheck` / `qgis_set_value`）
 
 | widget | 渡す値 |
 |---|---|
@@ -1049,7 +1049,7 @@ Locator の操作は、これを **`WidgetOperationError`** にする（`error` 
 
 表・ツリー・リストの行のチェック（`QTreeWidgetItem.setCheckState` のチェック、QGIS の
 レイヤツリーのレイヤや凡例の分類の表示）は、`check()` / `uncheck()` に `cell` を渡して
-付け外す（MCP は `qgis_set_widget_value` に `value: true / false` と `cell`）。`cell` の
+付け外す（MCP は `qgis_check` / `qgis_uncheck` に `cell`）。`cell` の
 形は `click(cell=...)` と同じ:
 
 ```python
@@ -1105,7 +1105,7 @@ expect(layers).not_.to_be_checked(cell={"path": ["道路", "国道"]})
   - 外側のモーダルの widget は、最前面のモーダルに覆われているとみなす
     （`not_covered` が False）。Locator の操作（`click()` など）は actionable に
     ならず時間切れになる。`exists()` / `is_visible()` / `count()` / `read_rows()` と、
-    `qgis_click_widget` / `qgis_set_widget_value` を直接呼ぶのは使える
+    `qgis_click_widget` / `qgis_fill` などを直接呼ぶのは使える
 
 ### selector チートシート
 
@@ -1398,7 +1398,7 @@ expect(table).to_have_row_count(2500)            # 行の数を待つ
 - `get_text()` / `get_value()`：`None`
 - click / set_value / actionability の結果に入る widget の要約にも `text` は入らない
 - selector の `text` は、パスワード欄の中身とは一致しない
-- `qgis_set_widget_value` は入れられる。戻り値の `prior_value` / `value_after` は `null`、`masked` は `true`（`value_not_applied` で失敗しても、頼んだ値と入った値は返さない）
+- 値の操作（`qgis_fill` / `qgis_set_value` など）は入れられる。戻り値の `prior_value` / `value_after` は `null`、`masked` は `true`（`value_not_applied` で失敗しても、頼んだ値と入った値は返さない）
 - 入れた値（`value`）は、pytest の `actions.jsonl` と MCP の操作記録では `"***"` に置き換える
 
 中身を確かめる必要があるテストは、`execute_python` で明示的に読む
@@ -1599,14 +1599,14 @@ with qgis.dialog_handler({"title": "削除の確認"}, button="Yes"):
     expect(qgis.locator({"scope": "any", "title": "削除の確認"})).to_have_count(0)
 ```
 
-- `wait=False` を受けるもの: `click_widget` / `set_widget_value` / `close_widget` /
+- `wait=False` を受けるもの: `click_widget` / `fill` / `select` / `check` / `uncheck` / `set_value` / `close_widget` /
   `select_features` / `set_canvas_extent` / `canvas_mouse` / `canvas_key`
   （pytest のクライアント・MCP とも）と、Locator の `click` / `dblclick` / `fill` /
   `select` / `check` / `uncheck` / `close`、`qgis.canvas()` の操作
 - widget が見つからない・無効・読み取り専用などは、その場で確かめて返す。
   積んだ処理の中での失敗（候補に無い値など）は戻り値ではなく
   `qgis_get_recent_exceptions` に残る
-- `set_widget_value` の `prior_value` は積む前の値。`select_features` は
+- 値の操作の `prior_value` は積む前の値。`select_features` は
   `selected_count` を返さない
 - 積んでから動くまでの間に対象の widget が消えたら、触らずに失敗として残す
   （QGIS が作った widget は、消えても Python 側が気付かず、触ると QGIS が落ちる）
@@ -2825,7 +2825,8 @@ QGIS が複数あると `instance_ambiguous`）。
 | | `qgis_render_map` | 範囲・CRS・サイズ・DPI・レイヤを決めて地図を PNG に描く（[画像スナップショット](#map-image-snapshot)） |
 | UI（[Selector](#selector-リファレンス)） | `qgis_snapshot_ui` | UI の widget ツリーを JSON で返す |
 | | `qgis_click_widget` | widget をクリックする |
-| | `qgis_set_widget_value` | widget に値を入れる（`cell` で表・ツリーの行のチェックを付け外す） |
+| | `qgis_fill` / `qgis_select` / `qgis_check` / `qgis_uncheck` | 人の代わりに値を入れる・選ぶ・チェックを付け外す（`cell` で表・ツリーの行のチェック）。Locator の同名のメソッドと 1 対 1 |
+| | `qgis_set_value` | プログラムから値を入れる（前提を作るとき専用。アプリは人が操作したときのようには反応しない） |
 | | `qgis_read_rows` | 表・ツリー・リストの行を読む（snapshot の 100 行の上限なし。`cell` で 1 つのセル） |
 | | `qgis_close_widget` | widget の窓を、人が × を押したときと同じく閉じる |
 | | `qgis_check_actionability` | 操作できる状態か（在るか、見えるか、有効か、モーダルに隠れていないか、値を入れられるか）を待たずに読む |
@@ -2869,7 +2870,7 @@ QGIS を操作するメソッドは `instance=` で宛先の QGIS を選べる�
 | | `abandon_launch(launch_token)` | この `launch_token` で起こした QGIS をもう待たない、と Hub に知らせる |
 | UI（[Locator API](#locator-api)） | `locator(selector)` | widget を指す `Locator` を作る。ふだんの UI 操作はこちら |
 | | `snapshot_ui()` | UI の widget ツリー |
-| | `click_widget(selector)` / `set_widget_value(selector, value)` | クリックする / 値を入れる |
+| | `click_widget(selector)` / `fill(selector, value)` / `select` / `check` / `uncheck` / `set_value` | クリックする / 値を入れる（Locator と同じ名前） |
 | | `read_rows(selector)` | 表・ツリー・リストの行を読む（[表の行を全部読む](#表の行を全部読むread_rows)） |
 | | `close_widget(selector)` | widget の窓を × と同じく閉じる |
 | | `check_actionability(selector)` | 操作できる状態か（見えているか、有効か、覆われていないか…）を読む |
@@ -3280,7 +3281,7 @@ client は起動時点で identity を取得できず当て推量に頼ってい
 ### `widget_not_found`
 
 **症状**: `error: "widget_not_found"` が返る。pytest の `qgis.click_widget()` /
-`qgis.set_widget_value()` では `WidgetOperationError`（`e.error == "widget_not_found"`）。
+`qgis.fill()` などの値の操作では `WidgetOperationError`（`e.error == "widget_not_found"`）。
 Locator の操作は見つかるまで待つので、時間切れの `WidgetNotActionableError`
 （`last_check` の `exists=False`）になる
 
@@ -3294,7 +3295,7 @@ Locator の操作は見つかるまで待つので、時間切れの `WidgetNotA
 
 ### `widget_disabled`
 
-**症状**: `qgis_click_widget` / `qgis_set_widget_value` で
+**症状**: `qgis_click_widget` / 値の操作（`qgis_fill` など）で
 `error: "widget_disabled"`（pytest のクライアントでは `WidgetOperationError`）、または Locator が `WidgetNotActionableError`
 （メッセージに `enabled=False`）。
 
@@ -3314,7 +3315,7 @@ Locator の操作は見つかるまで待つので、時間切れの `WidgetNotA
 
 ### `widget_readonly`
 
-**症状**: `set_widget_value` で `error: "widget_readonly"`（pytest のクライアントでは
+**症状**: 値の操作（`fill` / `set_value` など）で `error: "widget_readonly"`（pytest のクライアントでは
 `WidgetOperationError`）
 
 **原因**: readOnly な input に書き込もうとした。

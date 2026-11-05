@@ -148,7 +148,12 @@ _MUTATE_ARBITRARY = ToolAnnotations(
 _MUTATE_WIDGET_VALUE = ToolAnnotations(
     read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=True
 )
-"""値の設定自体は冪等だが、signal 経由で任意の処理が走りうる。"""
+"""値の設定自体は冪等だが、signal 経由で任意の処理が走りうる（qgis_set_value）。"""
+
+_MUTATE_WIDGET_INPUT = ToolAnnotations(
+    read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True
+)
+"""人の操作の段の値の操作。同じ値でも毎回、人の操作の合図（activated・確定）が出る。"""
 
 _RECORDING = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False
@@ -887,6 +892,9 @@ def build_gateway(
             "connection dropped; grace_expires_in says how long the Hub still waits for it "
             "to reconnect (QGIS auto-reconnects when it can).\n"
             "- UI tools take a selector dict; build it from qgis_snapshot_ui output.\n"
+            "- To enter values for the user, use qgis_fill / qgis_select / qgis_check / "
+            "qgis_uncheck (one per pytest Locator method). qgis_set_value only sets up "
+            "preconditions from the program: the app does not react to it as to a person.\n"
             "- To wait for the UI to change (a dialog to open or close, a button to become "
             "enabled, a text to appear), call qgis_wait_for instead of calling "
             "qgis_snapshot_ui again and again.\n"
@@ -901,7 +909,7 @@ def build_gateway(
             "- A native file dialog (the OS dialog QFileDialog.getOpenFileName and the like "
             "show by default on Windows) is not a Qt widget: it is not in qgis_snapshot_ui "
             "and no dialog handler can answer it, so ask the user to close it. Where the "
-            "path field is a QgsFileWidget, type the path with qgis_set_widget_value "
+            "path field is a QgsFileWidget, type the path with qgis_fill "
             "instead of opening the dialog.\n"
             "- qgis_execute_python runs code inside QGIS and returns whatever that code "
             "assigns to `_result`.\n"
@@ -1581,20 +1589,25 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     async def qgis_check_actionability(
         ctx: Context,
         selector: SelectorArg,
+        operation: Literal[
+            "click", "close", "fill", "select", "check", "uncheck", "set_value"
+        ] = "click",
         instance: InstanceArg = None,
     ) -> str | CallToolResult:
         """selector の widget が今、操作できる状態かを 1 回だけ読む（待たない）。
 
         exists（在るか）/ visible / enabled / not_covered（モーダルに隠れていないか）/
-        editable（値を入れられるか。読み取り専用でないか）/ actionable（visible と
-        enabled と not_covered がすべて true）を返す。widget は当たった widget の
-        要約、diagnostics は探し方の結果で、当たった数（match_count）や、複数に
+        editable（値を入れられるか。読み取り専用でないか）/ actionable（operation の
+        ツールが今それを受け付けるか。click は visible と enabled と not_covered、値の操作は
+        editable も、set_value は visible と not_covered を要らない）を返す。widget は
+        当たった widget の要約、diagnostics は探し方の結果で、当たった数（match_count）や、複数に
         当たったときの候補（candidates）が入る。押せない・入れられない理由を
         調べるのに使う。状態が変わるのを待つなら qgis_wait_for。
         """
-        return await _call(
-            ctx, "qgis_check_actionability", {"selector": selector}, instance=instance
-        )
+        params: dict[str, Any] = {"selector": selector}
+        if operation != "click":
+            params["operation"] = operation
+        return await _call(ctx, "qgis_check_actionability", params, instance=instance)
 
     @mcp.tool(title="状態が変わるまで待つ", annotations=_QUERY, structured_output=False)
     async def qgis_wait_for(
@@ -1633,7 +1646,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             Field(
                 description=(
                     "比べる値。count と row_count は数、text と text_contains は文字、"
-                    "value は qgis_set_widget_value に入れるのと同じ形の値。"
+                    "value は qgis_fill / qgis_select に入れるのと同じ形の値。"
                     "ほかの条件では付けない。"
                 )
             ),
@@ -1725,7 +1738,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         Windows の OS のファイルダイアログ（QFileDialog.getOpenFileName などの既定）は
         Qt のウィジェットではないので、qgis_snapshot_ui にも dialog handler にも見えず、
         答えられない。開いてしまったら人に閉じてもらう。パスの欄が QgsFileWidget なら、
-        ダイアログを開かずに qgis_set_widget_value でパスを入れる。
+        ダイアログを開かずに qgis_fill でパスを入れる。
         """
         params: dict[str, Any] = {"selector": selector}
         if kind != "left":
@@ -1797,10 +1810,102 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             present=_present_widget_result,
         )
 
+    # 値の操作は pytest の Locator のメソッドと 1 対 1（ADR-0007 D1）。記録から pytest へ
+    # 書き起こすとき、名前をそのまま置き換えれば済む
+
+    @mcp.tool(title="入力欄に値を入れる", annotations=_MUTATE_WIDGET_INPUT, structured_output=False)
+    async def qgis_fill(
+        ctx: Context,
+        selector: SelectorArg,
+        value: Any,
+        wait: bool = True,
+        verify: bool = True,
+        instance: InstanceArg = None,
+    ) -> str | CallToolResult:
+        """入力欄に値を入れる。人の代わりに打つときはこれ（Locator の fill）。
+
+        入力欄（LineEdit / TextEdit）・スピンボックス・日付（"yyyy-MM-dd"）・時刻
+        （"HH:mm:ss"）・日時（"yyyy-MM-ddTHH:mm:ss"）・QGIS のファイル・フォルダ選択の部品
+        （QgsFileWidget。パスの文字列で、ダイアログを開かずに入る）が相手。ほかの部品は
+        wrong_method（hint に合うツール）。見えない部品は widget_not_visible、モーダルの裏は
+        widget_covered（タブを開く・モーダルを閉じる・qgis_wait_for(until="actionable") で
+        待つ）、読み取り専用は widget_readonly。入れたあとの値を value_after に返し、頼んだ値と
+        違えば value_not_applied（verify=false で比べない）。
+
+        wait=false は値を入れる処理を積んですぐ返す（値の変更で確認が出る場合。
+        qgis_click_widget と同じ）。積んだ処理の失敗は qgis_get_recent_exceptions に残る。
+        """
+        return await _value_operation(
+            ctx, "qgis_fill", selector, value, wait, verify, None, instance
+        )
+
     @mcp.tool(
-        title="ウィジェットに値を設定", annotations=_MUTATE_WIDGET_VALUE, structured_output=False
+        title="項目・タブ・行を選ぶ", annotations=_MUTATE_WIDGET_INPUT, structured_output=False
     )
-    async def qgis_set_widget_value(
+    async def qgis_select(
+        ctx: Context,
+        selector: SelectorArg,
+        value: Any,
+        wait: bool = True,
+        verify: bool = True,
+        instance: InstanceArg = None,
+    ) -> str | CallToolResult:
+        """コンボの項目・タブ・表やツリーやリストの行を選ぶ（Locator の select）。
+
+        value はコンボなら項目の文字か番号、タブなら名前か番号、行なら番号か
+        {"text": セルの文字, "column": 見出し}、ツリーの子の行は {"path": [段, ...]}
+        （畳まれた段は開く）。候補に無ければ combo_item_not_found / tab_not_found /
+        row_not_found など。ほかの部品は wrong_method。見えない・覆われている・
+        wait / verify は qgis_fill と同じ。
+        """
+        return await _value_operation(
+            ctx, "qgis_select", selector, value, wait, verify, None, instance
+        )
+
+    @mcp.tool(title="チェックを付ける", annotations=_MUTATE_WIDGET_INPUT, structured_output=False)
+    async def qgis_check(
+        ctx: Context,
+        selector: SelectorArg,
+        wait: bool = True,
+        verify: bool = True,
+        cell: dict[str, Any] | int | None = None,
+        instance: InstanceArg = None,
+    ) -> str | CallToolResult:
+        """チェックボックス・ラジオボタンのチェックを付ける（Locator の check）。
+
+        cell 付きなら、表・ツリー・リストのその行のチェックを付ける（cell の形は
+        qgis_click_widget と同じ。ツリーの子の行は {"path": [...]}、QGIS のレイヤツリーの
+        凡例の分類もこれで指す）。人がチェックを押せる行だけで、押せなければ
+        cell_not_checkable / cell_disabled / column_hidden。値は "checked" /
+        "unchecked" / "partial" で返る。チェックできない部品は wrong_method。
+        """
+        return await _value_operation(
+            ctx, "qgis_check", selector, None, wait, verify, cell, instance
+        )
+
+    @mcp.tool(title="チェックを外す", annotations=_MUTATE_WIDGET_INPUT, structured_output=False)
+    async def qgis_uncheck(
+        ctx: Context,
+        selector: SelectorArg,
+        wait: bool = True,
+        verify: bool = True,
+        cell: dict[str, Any] | int | None = None,
+        instance: InstanceArg = None,
+    ) -> str | CallToolResult:
+        """チェックを外す（Locator の uncheck）。cell は qgis_check と同じ。
+
+        グループの中で排他のラジオボタンは外せない（value_not_applied）。
+        """
+        return await _value_operation(
+            ctx, "qgis_uncheck", selector, None, wait, verify, cell, instance
+        )
+
+    @mcp.tool(
+        title="プログラムから値を入れる（前提作り）",
+        annotations=_MUTATE_WIDGET_VALUE,
+        structured_output=False,
+    )
+    async def qgis_set_value(
         ctx: Context,
         selector: SelectorArg,
         value: Any,
@@ -1809,36 +1914,44 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         cell: dict[str, Any] | int | None = None,
         instance: InstanceArg = None,
     ) -> str | CallToolResult:
-        """UI ウィジェットに値を設定する。
+        """プログラムから値を入れる。アプリは人の操作のようには反応しない（前提作り専用）。
 
-        value は対象の種類に応じて解釈する（LineEdit は文字列、ComboBox は項目
-        テキストか番号、CheckBox は true / false、日付は "yyyy-MM-dd"、時刻は
-        "HH:mm:ss"、日時は "yyyy-MM-ddTHH:mm:ss"、表・ツリー・リストは行で、番号か
-        {"text": セルの文字, "column": 見出し}、ツリーの子の行は {"path": [段, ...]}、
-        QGIS のファイル・フォルダ選択の部品（QgsFileWidget）はパスの文字列で、
-        ダイアログを開かずに入る（まだ無いパスも入れられる）など）。入れたあとの値を value_after
-        に返す。失敗は tool error で、code は widget_readonly / combo_item_not_found /
-        index_out_of_range / invalid_value など。入った値が頼んだ値と違えば（Qt が
-        黙って丸めた・切り詰めた・無視した）value_not_applied。verify=false で
-        比べない。
+        人の操作の合図（activated・確定など）は出ない（Locator の set_value）。
+        AI が人の代わりに操作するときは使わない（qgis_fill / qgis_select / qgis_check /
+        qgis_uncheck を使う）。部品の setter を呼ぶので、入力欄の isModified() は false に
+        なり、元に戻す履歴は消える。見えるか・モーダルに覆われているかは確かめない
+        （見えていないタブの欄に前提を入れられる）。無効は widget_disabled、読み取り専用は
+        widget_readonly。
 
-        wait は qgis_click_widget と同じ（値の変更に結ばれた処理が確認を出す場合用）。
-        wait=false でも prior_value は積む前の値を返す。
-
-        cell 付きなら、表・ツリー・リストのその行のチェックを付け外す（value は true /
-        false。cell の形は qgis_click_widget と同じ。ツリーの子の行は {"path": [...]}、
-        QGIS のレイヤツリーの凡例の分類もこれで指す）。人がチェックを押せる行だけで、
-        押せなければ cell_not_checkable / cell_disabled / column_hidden。畳まれた段は
-        開く。値は "checked" / "unchecked" / "partial" で返る。
+        value は対象の種類から解釈する（qgis_fill / qgis_select と同じ形。CheckBox は
+        true / false）。cell 付きなら行のチェックを付け外す（value は true / false、cell は
+        qgis_check と同じ）。入れたあとの値を value_after に返し、頼んだ値と違えば
+        value_not_applied（verify=false で比べない）。wait は qgis_fill と同じ。
         """
-        params: dict[str, Any] = {"selector": selector, "value": value}
+        return await _value_operation(
+            ctx, "qgis_set_value", selector, value, wait, verify, cell, instance
+        )
+
+    async def _value_operation(
+        ctx: Context,
+        command: str,
+        selector: dict[str, Any],
+        value: Any,
+        wait: bool,
+        verify: bool,
+        cell: dict[str, Any] | int | None,
+        instance: str | None,
+    ) -> str | CallToolResult:
+        params: dict[str, Any] = {"selector": selector}
+        if command not in ("qgis_check", "qgis_uncheck"):
+            params["value"] = value
         if not verify:
             params["verify"] = False
         if cell is not None:
             params["cell"] = cell
         return await _call(
             ctx,
-            "qgis_set_widget_value",
+            command,
             _with_wait(params, wait),
             instance=instance,
             present=_present_widget_result,

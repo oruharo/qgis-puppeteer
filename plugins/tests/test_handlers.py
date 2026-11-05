@@ -93,7 +93,8 @@ def _install_fake_tools() -> dict[str, Any]:
     ui_tools = types.ModuleType("qgis_puppeteer.qgis_tools.ui_tools")
     ui_tools.snapshot_ui = _CallRecorder({"active_modal": None})
     ui_tools.click_widget = _CallRecorder({"success": True})
-    ui_tools.set_widget_value = _CallRecorder({"success": True})
+    for name in ("fill", "select", "check", "uncheck", "set_value"):
+        setattr(ui_tools, name, _CallRecorder({"success": True}))
     ui_tools.close_widget = _CallRecorder({"success": True})
     ui_tools.read_rows = _CallRecorder({"success": True, "rows": []})
     ui_tools.check_actionability = _CallRecorder({"actionable": True})
@@ -444,31 +445,47 @@ class TestUiHandlers:
         handlers["qgis_read_rows"](params)
         assert fake_tools["ui"].read_rows.calls[0] == ((params, iface), {})
 
-    def test_set_widget_value_forwards_selector_and_value(self, fake_tools: dict[str, Any]) -> None:
+    @pytest.mark.parametrize("name", ["fill", "select", "set_value"])
+    def test_a_value_operation_forwards_selector_and_value(
+        self, fake_tools: dict[str, Any], name: str
+    ) -> None:
+        """ADR-0007 D1: 値の操作は Locator のメソッドと同じ名前のハンドラ。"""
         build_handlers = _import_build_handlers()
         handlers = build_handlers(None)
         selector = {"name": "input_x"}
-        handlers["qgis_set_widget_value"]({"selector": selector, "value": "hello"})
-        args, kwargs = fake_tools["ui"].set_widget_value.calls[0]
+        handlers[f"qgis_{name}"]({"selector": selector, "value": "hello"})
+        args, kwargs = getattr(fake_tools["ui"], name).calls[0]
         assert args == (selector, "hello", None)
-        assert kwargs == {"wait": True, "verify": True, "cell": None}
+        assert kwargs["wait"] is True
+        assert kwargs["verify"] is True
 
-    def test_set_widget_value_forwards_wait(self, fake_tools: dict[str, Any]) -> None:
+    def test_fill_and_select_take_no_cell(self, fake_tools: dict[str, Any]) -> None:
         build_handlers = _import_build_handlers()
         handlers = build_handlers(None)
-        handlers["qgis_set_widget_value"](
-            {"selector": {"name": "x"}, "value": 1, "wait": False, "verify": False}
-        )
-        _, kwargs = fake_tools["ui"].set_widget_value.calls[0]
-        assert kwargs == {"wait": False, "verify": False, "cell": None}
+        handlers["qgis_fill"]({"selector": {"name": "x"}, "value": 1, "wait": False})
+        handlers["qgis_select"]({"selector": {"name": "x"}, "value": 1, "verify": False})
+        assert fake_tools["ui"].fill.calls[0][1] == {"wait": False, "verify": True}
+        assert fake_tools["ui"].select.calls[0][1] == {"wait": True, "verify": False}
 
-    def test_set_widget_value_forwards_cell(self, fake_tools: dict[str, Any]) -> None:
+    @pytest.mark.parametrize("name", ["check", "uncheck"])
+    def test_check_and_uncheck_take_no_value_but_a_cell(
+        self, fake_tools: dict[str, Any], name: str
+    ) -> None:
         build_handlers = _import_build_handlers()
         handlers = build_handlers(None)
         cell = {"path": ["a", "b"]}
-        handlers["qgis_set_widget_value"]({"selector": {"name": "x"}, "value": True, "cell": cell})
-        _, kwargs = fake_tools["ui"].set_widget_value.calls[0]
-        assert kwargs["cell"] == cell
+        handlers[f"qgis_{name}"]({"selector": {"name": "x"}, "cell": cell, "wait": False})
+        args, kwargs = getattr(fake_tools["ui"], name).calls[0]
+        assert args == ({"name": "x"}, None)
+        assert kwargs == {"wait": False, "verify": True, "cell": cell}
+
+    def test_set_value_forwards_cell(self, fake_tools: dict[str, Any]) -> None:
+        build_handlers = _import_build_handlers()
+        handlers = build_handlers(None)
+        cell = {"row": 2}
+        handlers["qgis_set_value"]({"selector": {"name": "x"}, "value": True, "cell": cell})
+        _, kwargs = fake_tools["ui"].set_value.calls[0]
+        assert kwargs == {"wait": True, "verify": True, "cell": cell}
 
     def test_check_actionability_forwards_selector_and_iface(
         self, fake_tools: dict[str, Any]
@@ -479,8 +496,11 @@ class TestUiHandlers:
         selector = {"object_name": "ok_button", "scope": "modal"}
         result = handlers["qgis_check_actionability"]({"selector": selector})
         assert result == {"actionable": True}
-        args, _ = fake_tools["ui"].check_actionability.calls[0]
+        args, kwargs = fake_tools["ui"].check_actionability.calls[0]
         assert args == (selector, iface)
+        assert kwargs == {"operation": None}
+        handlers["qgis_check_actionability"]({"selector": selector, "operation": "set_value"})
+        assert fake_tools["ui"].check_actionability.calls[1][1] == {"operation": "set_value"}
 
 
 # ==============================================================
@@ -626,7 +646,11 @@ class TestHandlerInventory:
             # ui
             "qgis_snapshot_ui",
             "qgis_click_widget",
-            "qgis_set_widget_value",
+            "qgis_fill",
+            "qgis_select",
+            "qgis_check",
+            "qgis_uncheck",
+            "qgis_set_value",
             "qgis_close_widget",
             "qgis_read_rows",
             "qgis_check_actionability",

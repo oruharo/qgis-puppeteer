@@ -20,7 +20,7 @@ QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 QtGui = pytest.importorskip("qgis.PyQt.QtGui")
 
 from qgis_puppeteer.qgis_tools import exception_recorder  # noqa: E402
-from qgis_puppeteer.qgis_tools.ui_tools import click_widget, set_widget_value  # noqa: E402
+from qgis_puppeteer.qgis_tools.ui_tools import click_widget, set_value  # noqa: E402
 
 QApplication = QtWidgets.QApplication
 Qt = QtCore.Qt
@@ -88,7 +88,7 @@ def test_a_row_number_selects_the_whole_row_and_fires_the_signals(host: Any) -> 
     table.currentCellChanged.connect(lambda r, c, pr, pc: seen.append(("current", r)))
     table.itemSelectionChanged.connect(lambda: seen.append("selection"))
 
-    result = set_widget_value(_sel(), 1)
+    result = set_value(_sel(), 1)
 
     assert result["success"] is True
     assert result["value_after"] == 1
@@ -104,7 +104,7 @@ def test_a_row_number_selects_the_whole_row_and_fires_the_signals(host: Any) -> 
 def test_a_row_is_chosen_by_a_cell_text(host: Any, value: dict) -> None:
     table = _table(host)
 
-    result = set_widget_value(_sel(), value)
+    result = set_value(_sel(), value)
 
     assert result["success"] is True
     assert result["value_after"] == 1
@@ -114,33 +114,33 @@ def test_a_row_is_chosen_by_a_cell_text(host: Any, value: dict) -> None:
 def test_a_text_in_several_rows_is_ambiguous_unless_narrowed(host: Any) -> None:
     _table(host)
 
-    result = set_widget_value(_sel(), {"text": "point"})
+    result = set_value(_sel(), {"text": "point"})
 
     assert result["error"] == "row_ambiguous"
     assert result["rows"] == [0, 2]
-    assert set_widget_value(_sel(), {"text": "point", "column": "種別"})["error"] == "row_ambiguous"
+    assert set_value(_sel(), {"text": "point", "column": "種別"})["error"] == "row_ambiguous"
 
 
 def test_a_missing_text_or_column_is_refused(host: Any) -> None:
     _table(host)
 
-    missing = set_widget_value(_sel(), {"text": "delta"})
+    missing = set_value(_sel(), {"text": "delta"})
     assert missing["error"] == "row_not_found"
-    wrong_column = set_widget_value(_sel(), {"text": "beta", "column": "座標"})
+    wrong_column = set_value(_sel(), {"text": "beta", "column": "座標"})
     assert wrong_column["error"] == "column_not_found"
     assert wrong_column["available"] == HEADERS
-    assert set_widget_value(_sel(), {"text": "beta", "column": 5})["error"] == "column_not_found"
-    assert set_widget_value(_sel(), "beta")["error"] == "invalid_value"
+    assert set_value(_sel(), {"text": "beta", "column": 5})["error"] == "column_not_found"
+    assert set_value(_sel(), "beta")["error"] == "invalid_value"
 
 
 def test_hidden_rows_are_skipped_and_refused(host: Any) -> None:
     table = _table(host)
     table.setRowHidden(1, True)
 
-    assert set_widget_value(_sel(), {"text": "beta"})["error"] == "row_not_found"
-    by_number = set_widget_value(_sel(), {"row": 1})
+    assert set_value(_sel(), {"text": "beta"})["error"] == "row_not_found"
+    by_number = set_value(_sel(), {"row": 1})
     assert by_number["error"] == "row_hidden"
-    assert set_widget_value(_sel(), {"text": "gamma"})["value_after"] == 2
+    assert set_value(_sel(), {"text": "gamma"})["value_after"] == 2
 
 
 def test_row_is_the_displayed_order_after_sorting(host: Any) -> None:
@@ -149,11 +149,11 @@ def test_row_is_the_displayed_order_after_sorting(host: Any) -> None:
     table.sortItems(0, Qt.DescendingOrder)  # gamma, beta, alpha
     QApplication.processEvents()
 
-    result = set_widget_value(_sel(), 0)
+    result = set_value(_sel(), 0)
 
     assert result["value_after"] == 0
     assert table.item(table.currentRow(), 0).text() == "gamma"
-    assert set_widget_value(_sel(), {"text": "alpha"})["value_after"] == 2
+    assert set_value(_sel(), {"text": "alpha"})["value_after"] == 2
 
 
 def test_a_tree_row_is_chosen_at_the_top_level(host: Any) -> None:
@@ -165,11 +165,11 @@ def test_a_tree_row_is_chosen_at_the_top_level(host: Any) -> None:
         tree.addTopLevelItem(item)
     _add(host, tree)
 
-    result = set_widget_value(_sel(), {"text": "rivers"})
+    result = set_value(_sel(), {"text": "rivers"})
 
     assert result["value_after"] == 1
     assert tree.currentItem().text(0) == "rivers"
-    assert set_widget_value(_sel(), {"text": "child"})["error"] == "row_not_found"
+    assert set_value(_sel(), {"text": "child"})["error"] == "row_not_found"
 
 
 def test_a_view_with_a_model_takes_the_same_forms(host: Any) -> None:
@@ -181,7 +181,7 @@ def test_a_view_with_a_model_takes_the_same_forms(host: Any) -> None:
     view.setModel(model)
     QApplication.processEvents()
 
-    result = set_widget_value(_sel(), {"text": "line", "column": "種別"})
+    result = set_value(_sel(), {"text": "line", "column": "種別"})
 
     assert result["value_after"] == 1
     assert _selected_rows(view) == [1]
@@ -306,7 +306,7 @@ def test_a_list_uses_its_model_column(host: Any) -> None:
 
     assert result["cell"] == {"row": 2, "column": 1}
     assert seen == [(2, 1)]
-    assert set_widget_value(_sel(), {"text": "name1"})["value_after"] == 1
+    assert set_value(_sel(), {"text": "name1"})["value_after"] == 1
     assert view.currentIndex().column() == 1
 
 
@@ -329,11 +329,11 @@ def test_duplicate_header_names_are_ambiguous(host: Any) -> None:
     table.setItem(0, 1, QtWidgets.QTableWidgetItem("b"))
     _add(host, table)
 
-    result = set_widget_value(_sel(), {"text": "b", "column": "名前"})
+    result = set_value(_sel(), {"text": "b", "column": "名前"})
 
     assert result["error"] == "column_ambiguous"
     assert result["columns"] == [0, 1]
-    assert set_widget_value(_sel(), {"text": "b", "column": 1})["value_after"] == 0
+    assert set_value(_sel(), {"text": "b", "column": 1})["value_after"] == 0
 
 
 def test_a_cell_is_matched_by_what_it_shows(host: Any) -> None:
@@ -350,9 +350,9 @@ def test_a_cell_is_matched_by_what_it_shows(host: Any) -> None:
     view.setModel(model)
     QApplication.processEvents()
 
-    assert set_widget_value(_sel(), {"text": "", "column": "名前"})["value_after"] == 1
-    assert set_widget_value(_sel(), {"text": "true", "column": "済"})["value_after"] == 0
-    assert set_widget_value(_sel(), {"text": "None", "column": "名前"})["error"] == "row_not_found"
+    assert set_value(_sel(), {"text": "", "column": "名前"})["value_after"] == 1
+    assert set_value(_sel(), {"text": "true", "column": "済"})["value_after"] == 0
+    assert set_value(_sel(), {"text": "None", "column": "名前"})["error"] == "row_not_found"
 
 
 def test_columns_past_the_snapshot_limit_can_be_addressed(host: Any) -> None:
@@ -361,13 +361,13 @@ def test_columns_past_the_snapshot_limit_can_be_addressed(host: Any) -> None:
     table.setItem(1, 55, QtWidgets.QTableWidgetItem("far"))
     _add(host, table)
 
-    assert set_widget_value(_sel(), {"text": "far"})["value_after"] == 1
-    assert set_widget_value(_sel(), {"text": "far", "column": "c55"})["value_after"] == 1
+    assert set_value(_sel(), {"text": "far"})["value_after"] == 1
+    assert set_value(_sel(), {"text": "far", "column": "c55"})["value_after"] == 1
 
 
 def test_row_and_text_together_are_refused(host: Any) -> None:
     _table(host)
-    assert set_widget_value(_sel(), {"row": 1, "text": "beta"})["error"] == "invalid_value"
+    assert set_value(_sel(), {"row": 1, "text": "beta"})["error"] == "invalid_value"
 
 
 def test_a_disabled_cell_is_refused_instead_of_silently_ignored(host: Any) -> None:
@@ -400,7 +400,7 @@ def test_list_widget_duplicate_texts_are_ambiguous(host: Any) -> None:
     widget = _add(host, QtWidgets.QListWidget())
     widget.addItems(["a", "b", "a"])
 
-    result = set_widget_value(_sel(), "a")
+    result = set_value(_sel(), "a")
 
     assert result["error"] == "row_ambiguous"
     assert result["rows"] == [0, 2]

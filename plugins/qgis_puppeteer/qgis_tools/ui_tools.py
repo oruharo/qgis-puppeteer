@@ -214,7 +214,12 @@ def snapshot_ui(
 _REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "click": ("visible", "not_covered", "enabled"),
     "close": ("visible", "not_covered", "enabled"),
-    "set": ("visible", "not_covered", "enabled", "editable"),
+    "fill": ("visible", "not_covered", "enabled", "editable"),
+    "select": ("visible", "not_covered", "enabled", "editable"),
+    "check": ("visible", "not_covered", "enabled", "editable"),
+    "uncheck": ("visible", "not_covered", "enabled", "editable"),
+    # 状況作りは見えるか・覆われているかを確かめない（見えていないタブの欄に前提を入れる、D5）
+    "set_value": ("enabled", "editable"),
     "key": ("enabled",),
     "read": (),
 }
@@ -1092,7 +1097,47 @@ def _row_hidden(view: QAbstractItemView, row: int, root: Any) -> bool:
     return False
 
 
-def set_widget_value(
+def fill(selector: dict, value: Any, iface=None, *, wait: bool = True, verify: bool = True) -> dict:
+    """入力欄に値を入れる（ADR-0007 D1 の人の操作の段）。
+
+    入力欄（``QLineEdit`` / ``QTextEdit`` / ``QPlainTextEdit``）、スピンボックス、日付・時刻、
+    QGIS の ``QgsFileWidget`` が相手。ほかの部品は ``wrong_method`` で断る。
+    値の形と ``wait`` / ``verify`` は :func:`set_value` と同じ。
+    """
+    del iface
+    return _value_operation("fill", selector, value, wait=wait, verify=verify)
+
+
+def select(
+    selector: dict, value: Any, iface=None, *, wait: bool = True, verify: bool = True
+) -> dict:
+    """コンボの項目・タブ・表やツリーやリストの行を選ぶ（人の操作の段）。
+
+    ほかの部品は ``wrong_method`` で断る。値の形は :func:`set_value` と同じ
+    （項目の文字か番号、タブの名前か番号、行の番号か ``{"text", "column"}`` か
+    ``{"path": [...]}``）。
+    """
+    del iface
+    return _value_operation("select", selector, value, wait=wait, verify=verify)
+
+
+def check(
+    selector: dict, iface=None, *, wait: bool = True, verify: bool = True, cell: Any = None
+) -> dict:
+    """チェックボックス・ラジオボタン、または ``cell`` の行のチェックを付ける（人の操作の段）。"""
+    del iface
+    return _value_operation("check", selector, True, wait=wait, verify=verify, cell=cell)
+
+
+def uncheck(
+    selector: dict, iface=None, *, wait: bool = True, verify: bool = True, cell: Any = None
+) -> dict:
+    """チェックボックス、または ``cell`` の行のチェックを外す（人の操作の段）。"""
+    del iface
+    return _value_operation("uncheck", selector, False, wait=wait, verify=verify, cell=cell)
+
+
+def set_value(
     selector: dict,
     value: Any,
     iface=None,
@@ -1101,16 +1146,21 @@ def set_widget_value(
     verify: bool = True,
     cell: Any = None,
 ) -> dict:
-    """Set a value on a widget located by selector.
+    """プログラムから値を入れる（ADR-0007 D1 の状況作りの段。テストの前提を作るとき専用）。
+
+    部品の setter を呼ぶ。人の操作の合図（``activated`` / ``textEdited`` /
+    ``editingFinished`` / ``clicked`` など）は出ず、アプリは人が操作したときのようには
+    反応しない。見えるか・モーダルに覆われているかは確かめない（見えていないタブの欄に
+    前提を入れられる）。無効・読み取り専用は断る。入力欄の ``isModified()`` は False に
+    なり、元に戻す履歴は消える（setter と同じ）。
 
     Handles common input widgets: QLineEdit, QTextEdit/QPlainTextEdit,
     QComboBox, QCheckBox/QRadioButton, QSpinBox/QDoubleSpinBox, date/time
     editors, QTabWidget (selects tab), list/tree/table views (selects a row:
     by number, or ``{"text": セルの文字, "column": 見出し}``, or a tree's child
     row by ``{"path": [...]}`` (#30), opening collapsed parents; the whole row is
-    selected and ``currentChanged`` / ``selectionChanged`` fire as for a
-    person, #24), and QGIS's QgsFileWidget (a path, through ``setFilePath()``;
-    #25).
+    selected and ``currentChanged`` / ``selectionChanged`` fire, #24), and QGIS's
+    QgsFileWidget (a path, through ``setFilePath()``; #25).
 
     入れる前に確かめられることは確かめて断る（範囲外の番号は
     ``index_out_of_range``、形の違う値は ``invalid_value``、候補に無い文字は
@@ -1134,8 +1184,9 @@ def set_widget_value(
         cell: 表・ツリー・リストの行のチェックを付け外す（``value`` は true / false）。
             行の指定は ``click`` の ``cell`` と同じ（:func:`_resolve_row`）。人がそのセルの
             チェックを押せるとき（項目が有効で ``ItemIsUserCheckable``、列が見えている）
-            だけ、モデルの ``setData(..., CheckStateRole)`` で入れる。人のクリックと同じく
-            ``itemChanged`` / ``dataChanged`` が出る。畳まれた段は開く（``expanded``）。
+            だけ、モデルの ``setData(..., CheckStateRole)`` で入れる。``itemChanged`` /
+            ``dataChanged`` は出るが、人のクリックの ``clicked`` は出ない。畳まれた段は開く
+            （``expanded``）。
             値は ``"checked"`` / ``"unchecked"`` / ``"partial"`` の文字で返る。
 
     Returns:
@@ -1146,12 +1197,71 @@ def set_widget_value(
         ``value_after`` は無い。
     """
     del iface
-    widget, error = _resolve_actionable_widget(selector, operation="set")
+    return _value_operation("set_value", selector, value, wait=wait, verify=verify, cell=cell)
+
+
+# 人の操作の段の値の操作が相手にする部品の種類（ADR-0007 D2.3）。合わなければ wrong_method
+_FITS = {"fill": "input", "select": "choice", "check": "toggle", "uncheck": "toggle"}
+_METHOD_FOR = {"input": "fill", "choice": "select", "toggle": "check / uncheck"}
+
+
+def _value_operation(
+    operation: str, selector: dict, value: Any, *, wait: bool, verify: bool, cell: Any = None
+) -> dict:
+    """値の操作の本体。部品と操作が合うか・人にできるかを確かめてから入れる。
+
+    結果には、呼ばれた操作の名前を ``operation`` に入れる（記録から何をしたかが分かる）。
+    """
+    widget, error = _resolve_actionable_widget(selector, operation="read")
+    if error is None and operation in _FITS:
+        error = _wrong_method(widget, operation, cell)
+    if error is None:
+        error = _blocked(widget, operation)
     if error is not None:
-        return error
-    if wait:
-        return _apply_widget_value(widget, value, verify=verify, cell=cell)
-    return _queue_widget_value(widget, value, verify=verify, cell=cell)
+        result = error
+    elif wait:
+        result = _apply_widget_value(widget, value, verify=verify, cell=cell)
+    else:
+        result = _queue_widget_value(widget, value, verify=verify, cell=cell, operation=operation)
+    return {**result, "operation": operation}
+
+
+def _value_kind(widget: Any, cell: Any) -> str | None:
+    """値の操作から見た部品の種類：``input`` / ``choice`` / ``toggle``。扱えなければ None。"""
+    if cell is not None:
+        return "toggle"  # 行のチェック（表・ツリー・リストでなければ _prepare_cell_check が断る）
+    if _is_file_widget(widget) or isinstance(
+        widget, (QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QDateTimeEdit)
+    ):
+        return "input"
+    if isinstance(widget, (QComboBox, QTabWidget, QAbstractItemView)):
+        return "choice"
+    if isinstance(widget, (QCheckBox, QRadioButton)):
+        return "toggle"
+    return None
+
+
+def _wrong_method(widget: Any, operation: str, cell: Any) -> dict | None:
+    """操作と部品が合わなければ ``wrong_method``（待っても直らない）。
+
+    Playwright と同じく、合わない要素への ``fill`` / ``select`` / ``check`` は失敗にする。
+    これまでは値と部品の種類から道を決めたので、``check()`` を入力欄に呼ぶと "True" が
+    入って成功していた。扱えない部品は、ここでは断らず入れる前の確認
+    （``unsupported_widget_type``）に任せる。
+    """
+    kind = _value_kind(widget, cell)
+    if kind is None or kind == _FITS[operation]:
+        return None
+    hint = f"use {_METHOD_FOR[kind]}"
+    if isinstance(widget, QAbstractItemView):
+        hint += " for a row, or pass cell= to check / uncheck a row's check box"
+    return {
+        "success": False,
+        "error": "wrong_method",
+        "message": f"{operation} does not fit a {type(widget).__name__}",
+        "hint": hint,
+        "widget": _widget_summary(widget),
+    }
 
 
 _DATE_FORMAT = "yyyy-MM-dd"
@@ -1164,14 +1274,16 @@ _BOOL_STRINGS = {"true": True, "false": False}
 
 
 def _apply_widget_value(widget: Any, value: Any, *, verify: bool = True, cell: Any = None) -> dict:
-    """`set_widget_value` の本体：解決済みの widget に値を入れ、読み直して確かめる。"""
+    """値の操作の本体：解決済みの widget に値を入れ、読み直して確かめる。"""
     prepared = _prepare(widget, value, cell)
     if "error" in prepared:
         return _masked(widget, prepared)
     return _masked(widget, _set_and_verify(widget, value, prepared, verify=verify))
 
 
-def _queue_widget_value(widget: Any, value: Any, *, verify: bool = True, cell: Any = None) -> dict:
+def _queue_widget_value(
+    widget: Any, value: Any, *, verify: bool = True, cell: Any = None, operation: str
+) -> dict:
     """``wait=False`` の値の設定：入れる前の確認だけその場で行い、残りを積む。"""
     prepared = _prepare(widget, value, cell)
     if "error" in prepared:
@@ -1181,7 +1293,7 @@ def _queue_widget_value(widget: Any, value: Any, *, verify: bool = True, cell: A
     def run() -> dict:
         return _masked(widget, _set_and_verify(widget, value, prepared, verify=verify))
 
-    queued.run_later(_checked(widget, "set", run), what="qgis_set_widget_value", target=widget)
+    queued.run_later(_checked(widget, operation, run), what=f"qgis_{operation}", target=widget)
     result: dict[str, Any] = {
         "success": True,
         "queued": True,
@@ -1562,7 +1674,7 @@ def _prepare_file_path(widget: Any, value: Any) -> dict:
 def _read_value(widget: Any) -> Any:
     """今の値を読む（``prior_value`` / ``value_after``）。対象外の widget は None。
 
-    日付・時刻は、``set_widget_value`` に渡す形と同じ文字で返す。
+    日付・時刻は、``set_value`` などに渡す形と同じ文字で返す。
     """
     if _is_file_widget(widget):
         return widget.filePath()
@@ -1711,7 +1823,7 @@ def _menu_items(menu: QMenu) -> list[dict]:
     return items
 
 
-def check_actionability(selector: dict, iface=None) -> dict:
+def check_actionability(selector: dict, iface=None, *, operation: str | None = None) -> dict:
     """Evaluate all actionability checks for a selector in a single round-trip.
 
     ADR-0002 §8.3 / §11.2 で要求される auto-wait 用の判定をまとめる。Client が
@@ -1720,6 +1832,9 @@ def check_actionability(selector: dict, iface=None) -> dict:
     Args:
         selector: See ``_find_widget``.
         iface: Unused; kept for handler signature consistency.
+        operation: ``actionable`` をどの操作の条件で決めるか（``"click"`` / ``"fill"`` /
+            ``"set_value"`` など。``_REQUIREMENTS``）。省くと ``"click"``。操作の直前の
+            Worker の確かめと同じ条件なので、Locator は操作ごとにこれで待つ。
 
     Returns:
         Dictionary:
@@ -1732,12 +1847,20 @@ def check_actionability(selector: dict, iface=None) -> dict:
             - editable: ``widget.isReadOnly()`` が False（または `isReadOnly`
               を持たない widget）。`fill()` / `select()` 系操作の前に確認する用途。
               `click()` 系は editable を要求しないので `actionable` には含めない。
-            - actionable: ``visible`` / ``enabled`` / ``not_covered`` のすべてが
-              True なら True。`editable` は含めない（用途別に Locator 側で組み合わせる）。
+            - actionable: ``operation`` の条件をすべて満たせば True。``"click"`` は
+              ``visible`` / ``enabled`` / ``not_covered``、値の操作は ``editable`` も要る。
+              ``"set_value"`` は ``visible`` / ``not_covered`` を要らない（ADR-0007 D5）。
             - widget: 見つかった widget の summary（exists=True のとき）。
             - diagnostics: ``_find_widget`` の diagnostics dict。
     """
     del iface  # unused
+    requirements = _REQUIREMENTS.get(operation or "click")
+    if requirements is None:
+        return {
+            "success": False,
+            "error": "invalid_argument",
+            "message": f"operation must be one of {sorted(_REQUIREMENTS)}, not {operation!r}",
+        }
     widget, diagnostics = _find_widget(selector)
 
     if widget is None:
@@ -1753,12 +1876,9 @@ def check_actionability(selector: dict, iface=None) -> dict:
             "diagnostics": diagnostics,
         }
 
-    # 操作の直前の Worker の確かめ（_blocked）と同じ判断にする（ADR-0007 D2.4）。
-    # `editable` は actionable に含めない: click 系は readOnly でも操作したい
-    # （例: 表示専用の状態を click で確認する）。fill 系は Locator 側で
-    # `editable` を別途確認する。
+    # 操作の直前の Worker の確かめ（_blocked）と同じ判断にする（ADR-0007 D2.4）
     state = _actionability(widget)
-    actionable = all(state[name] for name in _REQUIREMENTS["click"])
+    actionable = all(state[name] for name in requirements)
 
     # ADR-0002 §8.3 stable check 用に widget の global geometry を返す。
     # アニメ中のフェードイン / スライド等を Client 側で 2 回比較で吸収する。

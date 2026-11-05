@@ -47,9 +47,16 @@ class _FakeClient:
         return value
 
     def check_actionability(
-        self, selector: dict[str, Any], *, instance: str | None = None
+        self,
+        selector: dict[str, Any],
+        *,
+        operation: str | None = None,
+        instance: str | None = None,
     ) -> dict[str, Any]:
-        self.calls.append(("qgis_check_actionability", {"selector": selector}, instance))
+        params: dict[str, Any] = {"selector": selector}
+        if operation is not None:
+            params["operation"] = operation
+        self.calls.append(("qgis_check_actionability", params, instance))
         return self._take("qgis_check_actionability")
 
     def click_widget(
@@ -71,25 +78,49 @@ class _FakeClient:
         self.calls.append(("qgis_click_widget", params, instance))
         return self._take("qgis_click_widget")
 
-    def set_widget_value(
+    def close_widget(
+        self, selector: dict[str, Any], *, wait: bool = True, instance: str | None = None
+    ) -> dict[str, Any]:
+        self.calls.append(("qgis_close_widget", {"selector": selector}, instance))
+        return self._take("qgis_close_widget")
+
+    def _value(
         self,
+        command: str,
         selector: dict[str, Any],
-        value: Any,
+        value: Any = None,
         *,
         wait: bool = True,
         verify: bool = True,
         cell: Any = None,
         instance: str | None = None,
     ) -> dict[str, Any]:
-        params: dict[str, Any] = {"selector": selector, "value": value}
+        params: dict[str, Any] = {"selector": selector}
+        if command not in ("qgis_check", "qgis_uncheck"):
+            params["value"] = value
         if not wait:
             params["wait"] = False
         if not verify:
             params["verify"] = False
         if cell is not None:
             params["cell"] = cell
-        self.calls.append(("qgis_set_widget_value", params, instance))
-        return self._take("qgis_set_widget_value")
+        self.calls.append((command, params, instance))
+        return self._take(command)
+
+    def fill(self, selector: dict[str, Any], value: Any, **kwargs: Any) -> dict[str, Any]:
+        return self._value("qgis_fill", selector, value, **kwargs)
+
+    def select(self, selector: dict[str, Any], value: Any, **kwargs: Any) -> dict[str, Any]:
+        return self._value("qgis_select", selector, value, **kwargs)
+
+    def check(self, selector: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        return self._value("qgis_check", selector, **kwargs)
+
+    def uncheck(self, selector: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        return self._value("qgis_uncheck", selector, **kwargs)
+
+    def set_value(self, selector: dict[str, Any], value: Any, **kwargs: Any) -> dict[str, Any]:
+        return self._value("qgis_set_value", selector, value, **kwargs)
 
     def snapshot_ui(
         self,
@@ -231,7 +262,7 @@ class TestAutoWaitClick:
             {
                 "qgis_check_actionability": [ready] * 3,
                 "qgis_click_widget": [{"success": True, "queued": True}, {"success": True}],
-                "qgis_set_widget_value": [{"success": True, "queued": True}],
+                "qgis_check": [{"success": True, "queued": True}],
             }
         )
         loc = Locator(client, {"object_name": "ok"})
@@ -241,7 +272,7 @@ class TestAutoWaitClick:
         sent = [c[1] for c in client.calls if c[0] != "qgis_check_actionability"]
         assert sent == [
             {"selector": {"object_name": "ok"}, "wait": False},
-            {"selector": {"object_name": "ok"}, "value": True, "wait": False},
+            {"selector": {"object_name": "ok"}, "wait": False},
             {"selector": {"object_name": "ok"}},
         ]
 
@@ -390,10 +421,8 @@ class TestRetryOnRefusal:
         client = _FakeClient(
             {
                 "qgis_check_actionability": [self._READY],
-                "qgis_set_widget_value": [
-                    WidgetOperationError(
-                        "qgis_set_widget_value", {"success": False, "error": "invalid_value"}
-                    )
+                "qgis_fill": [
+                    WidgetOperationError("qgis_fill", {"success": False, "error": "invalid_value"})
                 ],
             }
         )
@@ -506,7 +535,7 @@ class TestSelectorAmbiguous:
         loc = Locator(client, {"class": "QLineEdit"})
         with pytest.raises(SelectorAmbiguousError):
             loc.fill("value")
-        assert "qgis_set_widget_value" not in [c[0] for c in client.calls]
+        assert "qgis_fill" not in [c[0] for c in client.calls]
 
     def test_resolves_after_ambiguous_disappears_does_not_apply(
         self, monkeypatch: pytest.MonkeyPatch
@@ -540,20 +569,15 @@ class TestSelectorAmbiguous:
         assert len(client._responses["qgis_check_actionability"]) == 1
 
 
-class TestEditableCheck:
-    """ADR-0002 Roadmap "editable check": ``fill()`` 系は ``editable=True`` を要求。
+class TestWaitPerOperation:
+    """ADR-0007 D2.4・D5: Locator は操作の名前を付けて待ち、Worker の ``actionable`` に従う。
 
-    readOnly な input への ``fill()`` は auto-wait が editable 待ちで poll し、
-    timeout 後に ``WidgetNotActionableError``（last_check に editable=False）を
-    上げる。``click()`` 系は editable を要求しないので、readOnly でも通る。
+    何を要るか（読み取り専用でない・見える など）は Worker が操作ごとに決めるので、
+    Locator は ``actionable`` だけを見る。
     """
 
     @staticmethod
-    def _result(
-        *,
-        actionable: bool = True,
-        editable: bool = True,
-    ) -> dict[str, Any]:
+    def _result(*, actionable: bool = True, editable: bool = True) -> dict[str, Any]:
         return {
             "exists": True,
             "visible": True,
@@ -565,116 +589,82 @@ class TestEditableCheck:
             "diagnostics": {"match_count": 1},
         }
 
-    def test_fill_passes_when_editable_true(self) -> None:
+    @pytest.mark.parametrize(
+        ("method", "args", "operation"),
+        [
+            ("click", (), "click"),
+            ("close", (), "close"),
+            ("fill", ("x",), "fill"),
+            ("select", ("x",), "select"),
+            ("check", (), "check"),
+            ("uncheck", (), "uncheck"),
+            ("set_value", ("x",), "set_value"),
+        ],
+    )
+    def test_each_operation_waits_under_its_own_name(
+        self, method: str, args: tuple[Any, ...], operation: str
+    ) -> None:
+        command = {"click": "qgis_click_widget", "close": "qgis_close_widget"}.get(
+            method, f"qgis_{method}"
+        )
         client = _FakeClient(
-            {
-                "qgis_check_actionability": [self._result(editable=True)],
-                "qgis_set_widget_value": [{"success": True, "prior_value": ""}],
-            }
+            {"qgis_check_actionability": [self._result()], command: [{"success": True}]}
         )
         loc = Locator(client, {"object_name": "name"})
-        result = loc.fill("hello")
-        assert result["success"] is True
-        # check_actionability が呼ばれた後に set_widget_value
-        cmds = [c[0] for c in client.calls]
-        assert cmds == ["qgis_check_actionability", "qgis_set_widget_value"]
 
-    def test_fill_polls_until_editable(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """editable=False で始まり、poll の途中で editable=True になれば通る。"""
+        getattr(loc, method)(*args)
+
+        assert client.calls[0] == (
+            "qgis_check_actionability",
+            {"selector": {"object_name": "name"}, "operation": operation},
+            None,
+        )
+        assert client.calls[1][0] == command
+
+    def test_fill_polls_until_the_worker_says_actionable(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """読み取り専用の間は Worker が actionable=False を返し、外れれば通る。"""
         monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda _s: None)
         client = _FakeClient(
             {
                 "qgis_check_actionability": [
-                    self._result(editable=False),
-                    self._result(editable=False),
-                    self._result(editable=True),
+                    self._result(actionable=False, editable=False),
+                    self._result(actionable=False, editable=False),
+                    self._result(),
                 ],
-                "qgis_set_widget_value": [{"success": True, "prior_value": ""}],
+                "qgis_fill": [{"success": True, "prior_value": ""}],
             }
         )
         loc = Locator(client, {"object_name": "name"}, default_timeout_s=10.0, poll_interval_s=0.1)
-        result = loc.fill("hello")
-        assert result["success"] is True
-        # 3 回 poll して set_widget_value
+
+        assert loc.fill("hello")["success"] is True
         assert [c[0] for c in client.calls] == [
             "qgis_check_actionability",
             "qgis_check_actionability",
             "qgis_check_actionability",
-            "qgis_set_widget_value",
+            "qgis_fill",
         ]
 
-    def test_fill_times_out_when_stays_readonly(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """readOnly のまま timeout → WidgetNotActionableError、editable=False が記録される。"""
+    def test_fill_times_out_when_it_stays_read_only(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda _s: None)
-        ticks = iter([0.0, 0.5, 1.5, 2.0, 2.5])
+        ticks = iter([0.0, 0.0, 0.5, 1.5, 2.0, 2.5])
         monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.monotonic", lambda: next(ticks))
         client = _FakeClient(
             {
-                "qgis_check_actionability": [self._result(editable=False)] * 5,
+                "qgis_check_actionability": [self._result(actionable=False, editable=False)] * 5,
             }
         )
         loc = Locator(client, {"object_name": "name"}, default_timeout_s=1.0, poll_interval_s=0.1)
+
         with pytest.raises(WidgetNotActionableError) as exc_info:
             loc.fill("hello")
         assert exc_info.value.last_check["editable"] is False
-        assert exc_info.value.last_check["actionable"] is True
-        # set_widget_value は呼ばれない
-        assert "qgis_set_widget_value" not in [c[0] for c in client.calls]
-
-    def test_click_does_not_require_editable(self) -> None:
-        """click は editable を要求しない（表示専用 widget でも click できる）。"""
-        client = _FakeClient(
-            {
-                # editable=False だが actionable=True なら click 通る
-                "qgis_check_actionability": [self._result(editable=False)],
-                "qgis_click_widget": [{"success": True}],
-            }
-        )
-        loc = Locator(client, {"object_name": "label"})
-        result = loc.click()
-        assert result["success"] is True
-
-    def test_select_does_not_require_editable(self) -> None:
-        """select (ComboBox/Tab) は editable を要求しない（isReadOnly を持たない widget）。"""
-        client = _FakeClient(
-            {
-                "qgis_check_actionability": [self._result(editable=True)],
-                "qgis_set_widget_value": [{"success": True, "prior_value": 0}],
-            }
-        )
-        loc = Locator(client, {"object_name": "combo"})
-        result = loc.select("option1")
-        assert result["success"] is True
-
-    def test_default_editable_true_when_field_missing(self) -> None:
-        """旧 Worker (editable フィールド未送信) に対する後方互換: 欠落なら True 扱い。
-
-        ``last.get("editable", True)`` の挙動を担保する。
-        """
-        # editable キーを意図的に省く
-        result_no_editable = {
-            "exists": True,
-            "visible": True,
-            "enabled": True,
-            "not_covered": True,
-            "actionable": True,
-            "widget": {"class": "QLineEdit"},
-            "diagnostics": {"match_count": 1},
-        }
-        client = _FakeClient(
-            {
-                "qgis_check_actionability": [result_no_editable],
-                "qgis_set_widget_value": [{"success": True, "prior_value": ""}],
-            }
-        )
-        loc = Locator(client, {"object_name": "name"})
-        # editable 欠落でも fill が通る（旧 Worker との後方互換）
-        result = loc.fill("hello")
-        assert result["success"] is True
+        assert "qgis_fill" not in [c[0] for c in client.calls]
 
 
 class TestAutoWaitVariants:
-    """fill / select / check / uncheck のコマンド配線。"""
+    """fill / select / check / uncheck / set_value のコマンド配線（ADR-0007 D1）。"""
 
     def _ok_check(self) -> dict[str, Any]:
         return {
@@ -685,72 +675,86 @@ class TestAutoWaitVariants:
             "actionable": True,
         }
 
-    def test_fill_calls_set_widget_value(self) -> None:
+    def test_fill_calls_qgis_fill(self) -> None:
         client = _FakeClient(
             {
                 "qgis_check_actionability": [self._ok_check()],
-                "qgis_set_widget_value": [{"success": True}],
+                "qgis_fill": [{"success": True}],
             }
         )
         loc = Locator(client, {"object_name": "name_input"})
         loc.fill("haruo")
         last = client.calls[-1]
-        assert last[0] == "qgis_set_widget_value"
+        assert last[0] == "qgis_fill"
         assert last[1]["value"] == "haruo"
 
-    def test_select_calls_set_widget_value(self) -> None:
+    def test_select_calls_qgis_select(self) -> None:
         client = _FakeClient(
             {
                 "qgis_check_actionability": [self._ok_check()],
-                "qgis_set_widget_value": [{"success": True}],
+                "qgis_select": [{"success": True}],
             }
         )
         loc = Locator(client, {"object_name": "option_combo"})
         loc.select("option_a")
-        assert client.calls[-1][1]["value"] == "option_a"
+        assert client.calls[-1][:2] == (
+            "qgis_select",
+            {"selector": {"object_name": "option_combo"}, "value": "option_a"},
+        )
 
-    def test_check_sets_true(self) -> None:
+    def test_check_and_uncheck_send_no_value(self) -> None:
         client = _FakeClient(
             {
-                "qgis_check_actionability": [self._ok_check()],
-                "qgis_set_widget_value": [{"success": True}],
+                "qgis_check_actionability": [self._ok_check()] * 2,
+                "qgis_check": [{"success": True}],
+                "qgis_uncheck": [{"success": True}],
             }
         )
         loc = Locator(client, {"object_name": "agree"})
         loc.check()
-        assert client.calls[-1][1]["value"] is True
-
-    def test_uncheck_sets_false(self) -> None:
-        client = _FakeClient(
-            {
-                "qgis_check_actionability": [self._ok_check()],
-                "qgis_set_widget_value": [{"success": True}],
-            }
-        )
-        loc = Locator(client, {"object_name": "agree"})
         loc.uncheck()
-        assert client.calls[-1][1]["value"] is False
+        sent = [c[:2] for c in client.calls if c[0] != "qgis_check_actionability"]
+        assert sent == [
+            ("qgis_check", {"selector": {"object_name": "agree"}}),
+            ("qgis_uncheck", {"selector": {"object_name": "agree"}}),
+        ]
 
     def test_check_and_uncheck_pass_the_cell(self) -> None:
-        """ツリーの行のチェックは、値の設定に ``cell`` を付けて送る。"""
+        """ツリーの行のチェックは ``cell`` を付けて送る。"""
         client = _FakeClient(
             {
                 "qgis_check_actionability": [self._ok_check()] * 2,
-                "qgis_set_widget_value": [{"success": True}] * 2,
+                "qgis_check": [{"success": True}],
+                "qgis_uncheck": [{"success": True}],
             }
         )
         loc = Locator(client, {"object_name": "layers"})
         loc.check(cell={"path": ["roads", "primary"]})
         loc.uncheck(cell=2)
-        sent = [c[1] for c in client.calls if c[0] == "qgis_set_widget_value"]
+        sent = [c[1] for c in client.calls if c[0] in ("qgis_check", "qgis_uncheck")]
         assert sent == [
+            {"selector": {"object_name": "layers"}, "cell": {"path": ["roads", "primary"]}},
+            {"selector": {"object_name": "layers"}, "cell": 2},
+        ]
+
+    def test_set_value_passes_value_and_cell(self) -> None:
+        client = _FakeClient(
+            {
+                "qgis_check_actionability": [self._ok_check()],
+                "qgis_set_value": [{"success": True}],
+            }
+        )
+        loc = Locator(client, {"object_name": "layers"})
+        loc.set_value(True, cell={"row": 0}, wait=False)
+        assert client.calls[-1][:2] == (
+            "qgis_set_value",
             {
                 "selector": {"object_name": "layers"},
                 "value": True,
-                "cell": {"path": ["roads", "primary"]},
+                "wait": False,
+                "cell": {"row": 0},
             },
-            {"selector": {"object_name": "layers"}, "value": False, "cell": 2},
-        ]
+        )
 
 
 # ============================================================
@@ -857,7 +861,7 @@ class TestLocatorChain:
         client = _FakeClient(
             {
                 "qgis_check_actionability": [self._ok_check()],
-                "qgis_set_widget_value": [{"success": True, "prior_value": ""}],
+                "qgis_fill": [{"success": True, "prior_value": ""}],
             }
         )
         form = Locator(client, {"object_name": "form"})

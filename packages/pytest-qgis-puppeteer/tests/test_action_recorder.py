@@ -66,7 +66,7 @@ class TestRecordBasic:
         r = ActionRecorder()
         params = {"selector": {"object_name": "password"}, "value": "s3cret"}
         r.record(
-            command="qgis_set_widget_value",
+            command="qgis_fill",
             params=params,
             result={"success": True, "masked": True, "prior_value": None},
         )
@@ -78,7 +78,7 @@ class TestRecordBasic:
     def test_masked_widget_in_a_failure_also_redacts(self) -> None:
         r = ActionRecorder()
         r.record(
-            command="qgis_set_widget_value",
+            command="qgis_fill",
             params={"selector": {"object_name": "password"}, "value": "s3cret"},
             result={
                 "success": False,
@@ -91,7 +91,7 @@ class TestRecordBasic:
     def test_ordinary_field_keeps_its_value(self) -> None:
         r = ActionRecorder()
         r.record(
-            command="qgis_set_widget_value",
+            command="qgis_fill",
             params={"selector": {"object_name": "name"}, "value": "Tokyo"},
             result={"success": True, "prior_value": ""},
         )

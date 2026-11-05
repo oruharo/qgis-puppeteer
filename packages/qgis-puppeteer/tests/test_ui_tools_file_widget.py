@@ -24,7 +24,7 @@ def results() -> dict[str, Any]:
         """
 from qgis.PyQt.QtWidgets import QWidget, QVBoxLayout
 from qgis.gui import QgsFileWidget
-from qgis_puppeteer.qgis_tools.ui_tools import check_actionability, set_widget_value
+from qgis_puppeteer.qgis_tools.ui_tools import check_actionability, set_value
 
 host = QWidget()
 host.setObjectName("host")
@@ -49,19 +49,19 @@ def sel(name):
 
 RESULT = {}
 # まだ無い保存先。区切りは Windows の両方の書き方で
-RESULT["save_back"] = set_widget_value(sel("save"), "C:\\\\out\\\\report.pdf")
+RESULT["save_back"] = set_value(sel("save"), "C:\\\\out\\\\report.pdf")
 RESULT["save_path"] = widgets["save"].filePath()
-RESULT["save_fwd"] = set_widget_value(sel("save"), "C:/out/report.pdf")
-RESULT["folder"] = set_widget_value(sel("folder"), "D:/exports/blocks")
+RESULT["save_fwd"] = set_value(sel("save"), "C:/out/report.pdf")
+RESULT["folder"] = set_value(sel("folder"), "D:/exports/blocks")
 RESULT["folder_path"] = widgets["folder"].filePath()
-RESULT["open"] = set_widget_value(sel("open"), "/data/trace.gpkg")
-RESULT["open_prior"] = set_widget_value(sel("open"), "/data/other.gpkg")["prior_value"]
-RESULT["list_refused"] = set_widget_value(sel("many"), ["a", "b"])
-RESULT["number_refused"] = set_widget_value(sel("open"), 5)
+RESULT["open"] = set_value(sel("open"), "/data/trace.gpkg")
+RESULT["open_prior"] = set_value(sel("open"), "/data/other.gpkg")["prior_value"]
+RESULT["list_refused"] = set_value(sel("many"), ["a", "b"])
+RESULT["number_refused"] = set_value(sel("open"), 5)
 # setReadOnly(True) は（3.34 では）中の入力欄とボタンを無効にするだけで、部品自身は
 # 有効なまま。それでも断ること
 widgets["open"].setReadOnly(True)
-RESULT["readonly"] = set_widget_value(sel("open"), "/x")
+RESULT["readonly"] = set_value(sel("open"), "/x")
 RESULT["readonly_editable"] = check_actionability(sel("open"))["editable"]
 widgets["open"].setReadOnly(False)
 

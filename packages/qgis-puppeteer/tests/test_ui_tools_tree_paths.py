@@ -19,7 +19,7 @@ QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 QtGui = pytest.importorskip("qgis.PyQt.QtGui")
 
 from qgis_puppeteer.qgis_tools import exception_recorder  # noqa: E402
-from qgis_puppeteer.qgis_tools.ui_tools import click_widget, set_widget_value  # noqa: E402
+from qgis_puppeteer.qgis_tools.ui_tools import click_widget, set_value  # noqa: E402
 
 QApplication = QtWidgets.QApplication
 
@@ -91,7 +91,7 @@ def _expanded(tree: Any) -> list[str]:
 def test_a_child_row_is_selected_by_path_after_opening_its_parents(host: Any) -> None:
     tree = _tree(host)
 
-    result = set_widget_value(_sel(), {"path": ["建物", 1, "A"]})
+    result = set_value(_sel(), {"path": ["建物", 1, "A"]})
 
     assert result["success"] is True
     assert tree.currentItem().text(0) == "A"
@@ -99,7 +99,7 @@ def test_a_child_row_is_selected_by_path_after_opening_its_parents(host: Any) ->
     assert result["expanded"] == [[1], [1, 1]]
     assert _expanded(tree) == ["建物", "滅失済"]
     # 一番上の段の行は今まで通り番号
-    assert set_widget_value(_sel(), {"path": ["道路"]})["value_after"] == 0
+    assert set_value(_sel(), {"path": ["道路"]})["value_after"] == 0
 
 
 def test_a_double_click_reaches_a_child_row_in_a_collapsed_group(host: Any) -> None:
@@ -133,18 +133,18 @@ def test_a_queued_click_opens_the_parents_when_it_runs(host: Any, app: Any) -> N
 def test_a_missing_step_says_where_and_opens_nothing(host: Any) -> None:
     tree = _tree(host)
 
-    missing = set_widget_value(_sel(), {"path": ["道路", "市道"]})
+    missing = set_value(_sel(), {"path": ["道路", "市道"]})
     assert missing["error"] == "row_not_found"
     assert missing["depth"] == 1
     assert missing["path"] == ["道路", "市道"]
     assert _expanded(tree) == []
-    out_of_range = set_widget_value(_sel(), {"path": [1, 5]})
+    out_of_range = set_value(_sel(), {"path": [1, 5]})
     assert out_of_range["error"] == "index_out_of_range"
     assert out_of_range["depth"] == 1
     assert "hint" not in out_of_range  # 遅れて読むモデルではない
     tree.setRowHidden(0, tree.model().index(0, 0), True)  # 国道を隠す
-    assert set_widget_value(_sel(), {"path": ["道路", "国道"]})["error"] == "row_not_found"
-    hidden = set_widget_value(_sel(), {"path": ["道路", 0]})
+    assert set_value(_sel(), {"path": ["道路", "国道"]})["error"] == "row_not_found"
+    hidden = set_value(_sel(), {"path": ["道路", 0]})
     assert hidden["error"] == "row_hidden"
     assert hidden["depth"] == 1
 
@@ -153,7 +153,7 @@ def test_an_ambiguous_step_is_refused(host: Any) -> None:
     tree = _tree(host)
     tree.topLevelItem(0).addChild(QtWidgets.QTreeWidgetItem(["国道"]))
 
-    result = set_widget_value(_sel(), {"path": ["道路", "国道"]})
+    result = set_value(_sel(), {"path": ["道路", "国道"]})
 
     assert result["error"] == "row_ambiguous"
     assert result["depth"] == 1
@@ -164,18 +164,18 @@ def test_a_tree_that_cannot_be_expanded_is_refused_while_collapsed(host: Any) ->
     tree = _tree(host)
     tree.setItemsExpandable(False)
 
-    collapsed = set_widget_value(_sel(), {"path": ["道路", "国道"]})
+    collapsed = set_value(_sel(), {"path": ["道路", "国道"]})
     assert collapsed["error"] == "row_collapsed"
     assert collapsed["path"] == [0]
     tree.expandItem(tree.topLevelItem(0))  # ホストが開いていれば選べる
-    assert set_widget_value(_sel(), {"path": ["道路", "国道"]})["value_after"] == [0, 0]
+    assert set_value(_sel(), {"path": ["道路", "国道"]})["value_after"] == [0, 0]
 
 
 @pytest.mark.parametrize("path", [[], "道路", [1.5], [None], [True]])
 def test_a_malformed_path_is_refused(host: Any, path: Any) -> None:
     _tree(host)
-    assert set_widget_value(_sel(), {"path": path})["error"] == "invalid_value"
-    assert set_widget_value(_sel(), {"path": ["道路"], "row": 0})["error"] == "invalid_value"
+    assert set_value(_sel(), {"path": path})["error"] == "invalid_value"
+    assert set_value(_sel(), {"path": ["道路"], "row": 0})["error"] == "invalid_value"
 
 
 def test_column_narrows_every_step(host: Any) -> None:
@@ -189,8 +189,8 @@ def test_column_narrows_every_step(host: Any) -> None:
     host.layout().addWidget(tree)
     QApplication.processEvents()
 
-    assert set_widget_value(_sel(), {"path": ["道路", "line"]})["error"] == "row_ambiguous"
-    by_name = set_widget_value(_sel(), {"path": ["道路", "line"], "column": "名前"})
+    assert set_value(_sel(), {"path": ["道路", "line"]})["error"] == "row_ambiguous"
+    by_name = set_value(_sel(), {"path": ["道路", "line"], "column": "名前"})
     assert by_name["value_after"] == [0, 1]
 
 
@@ -224,10 +224,10 @@ def test_a_lazy_model_is_asked_to_load_the_children(host: Any) -> None:
     host.layout().addWidget(view)
     QApplication.processEvents()
 
-    result = set_widget_value(_sel(), {"path": ["b", "b-1"]})
+    result = set_value(_sel(), {"path": ["b", "b-1"]})
 
     assert result["value_after"] == [1, 0]
     assert "b" in model.fetched
-    missing = set_widget_value(_sel(), {"path": ["a", "a-9"]})
+    missing = set_value(_sel(), {"path": ["a", "a-9"]})
     assert missing["error"] == "row_not_found"
     assert "lazily" in missing["hint"]

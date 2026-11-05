@@ -777,7 +777,11 @@ class TestMcpGatewayToolInventory:
             # ui
             "qgis_snapshot_ui",
             "qgis_click_widget",
-            "qgis_set_widget_value",
+            "qgis_fill",
+            "qgis_select",
+            "qgis_check",
+            "qgis_uncheck",
+            "qgis_set_value",
             "qgis_close_widget",
             "qgis_read_rows",
             "qgis_check_actionability",
@@ -886,7 +890,7 @@ class TestMcpGatewayWidgetFailures:
 
     def test_a_value_not_applied_is_a_tool_error(self) -> None:
         result, seen = self._call(
-            "qgis_set_widget_value",
+            "qgis_fill",
             {"success": False, "error": "value_not_applied", "value_after": 99},
             selector={"object_name": "n"},
             value=150,
@@ -900,7 +904,7 @@ class TestMcpGatewayWidgetFailures:
 
     def test_verify_false_is_passed(self) -> None:
         result, seen = self._call(
-            "qgis_set_widget_value",
+            "qgis_set_value",
             {"success": True, "value_after": 99},
             selector={"object_name": "n"},
             value=150,
@@ -979,9 +983,9 @@ class TestMcpGatewayWidgetFailures:
         assert seen["start"] == 5
         assert seen["cell"] == {"row": 0}
 
-    def test_set_widget_value_passes_the_cell(self) -> None:
+    def test_set_value_passes_the_cell(self) -> None:
         result, seen = self._call(
-            "qgis_set_widget_value",
+            "qgis_set_value",
             {"success": True, "value_after": "checked"},
             selector={"object_name": "t"},
             value=True,
@@ -993,6 +997,44 @@ class TestMcpGatewayWidgetFailures:
             "value": True,
             "cell": {"path": ["a", "b"]},
         }
+
+    def test_check_and_uncheck_send_no_value(self) -> None:
+        """ADR-0007 D1: check / uncheck は値を持たない。cell と wait は送る。"""
+        for tool in ("qgis_check", "qgis_uncheck"):
+            result, seen = self._call(
+                tool,
+                {"success": True, "value_after": "checked"},
+                selector={"object_name": "t"},
+                cell={"row": 1},
+                wait=False,
+            )
+            assert not result.is_error
+            assert seen == {"selector": {"object_name": "t"}, "cell": {"row": 1}, "wait": False}
+
+    def test_select_passes_the_value(self) -> None:
+        result, seen = self._call(
+            "qgis_select",
+            {"success": True, "value_after": "b"},
+            selector={"object_name": "combo"},
+            value="b",
+        )
+        assert not result.is_error
+        assert seen == {"selector": {"object_name": "combo"}, "value": "b"}
+
+    def test_check_actionability_passes_the_operation_only_when_given(self) -> None:
+        _result, seen = self._call(
+            "qgis_check_actionability",
+            {"actionable": True},
+            selector={"object_name": "t"},
+        )
+        assert seen == {"selector": {"object_name": "t"}}
+        _result, seen = self._call(
+            "qgis_check_actionability",
+            {"actionable": True},
+            selector={"object_name": "t"},
+            operation="set_value",
+        )
+        assert seen == {"selector": {"object_name": "t"}, "operation": "set_value"}
 
     def test_close_is_passed_with_wait(self) -> None:
         """#34"""
@@ -1823,12 +1865,26 @@ class TestMcpGatewayToolDescriptors:
             "qgis_execute_python",
             "qgis_execute_with_permission",
             "qgis_click_widget",
-            "qgis_set_widget_value",
+            "qgis_fill",
+            "qgis_select",
+            "qgis_check",
+            "qgis_uncheck",
+            "qgis_set_value",
             "qgis_close_widget",  # closeEvent で何が起きるかは窓次第（#34）
             # 地図のマップツールが何をするかは呼び出し次第（#26）
             "qgis_canvas_mouse",
             "qgis_canvas_key",
         }
+
+    def test_only_set_value_is_idempotent_among_the_value_tools(self) -> None:
+        """ADR-0007 D1: 人の操作の段は同じ値でも毎回合図が出るので冪等でない。"""
+        tools = {t.name: t for t in self._list_tools()}
+        idempotent = {
+            name
+            for name in ("qgis_fill", "qgis_select", "qgis_check", "qgis_uncheck", "qgis_set_value")
+            if tools[name].annotations.idempotent_hint
+        }
+        assert idempotent == {"qgis_set_value"}
 
     def test_no_tool_declares_an_output_schema(self) -> None:
         """`-> str` から自動生成される {"result": ...} schema を切っていること。
@@ -1859,7 +1915,10 @@ class TestMcpGatewayToolDescriptors:
         # pytest のために入れた QGIS 側の振る舞いも、MCP の説明から分かること
         assert "point_covered" in (tools["qgis_click_widget"].description or "")
         assert "point_covered" in (tools["qgis_canvas_mouse"].description or "")
-        assert "QgsFileWidget" in (tools["qgis_set_widget_value"].description or "")
+        assert "QgsFileWidget" in (tools["qgis_fill"].description or "")
+        # 状況作りの段は、アプリが反応しないことを説明の 1 行目で言い切る（ADR-0007 D1）
+        first_line = (tools["qgis_set_value"].description or "").splitlines()[0]
+        assert "反応しない" in first_line
         assert "ファイルダイアログ" in (tools["qgis_click_widget"].description or "")
 
     def test_wait_ready_exposes_require_project(self) -> None:

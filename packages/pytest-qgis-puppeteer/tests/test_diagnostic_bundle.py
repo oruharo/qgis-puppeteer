@@ -594,7 +594,7 @@ class TestB5bScreenshotsRename:
         )
         (pending_dir / "0000.png").write_bytes(b"\x89PNG fake0")
         recorder.record(
-            command="qgis_set_widget_value",
+            command="qgis_fill",
             params={},
             result={"ok": True},
             screenshot_path="screenshots/0001.png",

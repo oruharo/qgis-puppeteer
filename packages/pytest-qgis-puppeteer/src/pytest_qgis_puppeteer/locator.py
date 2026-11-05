@@ -11,9 +11,10 @@ widget pointer が無効化されても影響を受けない（§11.1 stale widg
 | メソッド | 用途 |
 |---|---|
 | `click()` | auto-wait + click |
-| `fill(value)` | 入力系（LineEdit / TextEdit / SpinBox 等） |
-| `select(value)` | ComboBox / List / Tab |
-| `check() / uncheck()` | CheckBox / RadioButton |
+| `fill(value)` | 入力系（LineEdit / TextEdit / SpinBox 等）。人の操作の段 |
+| `select(value)` | ComboBox / Tab / 表・ツリー・リストの行。人の操作の段 |
+| `check() / uncheck()` | CheckBox / RadioButton / 行のチェック。人の操作の段 |
+| `set_value(value)` | プログラムから値を入れる。前提を作る状況作りの段（ADR-0007） |
 | `get_text() / get_value()` | snapshot ベースの現在値取得 |
 | `is_visible() / is_enabled() / exists()` | 即時状態チェック（wait なし） |
 | `count()` | 当たる見えている widget の数（wait なし） |
@@ -21,9 +22,10 @@ widget pointer が無効化されても影響を受けない（§11.1 stale widg
 
 ## auto-wait（ADR-0002 §8.3）
 
-`click` / `fill` / `select` / `check` / `uncheck` は実行前に
-`qgis_check_actionability` を poll し、4 項目（exists / visible / enabled /
-not_covered）が揃うまで待つ。timeout は既定 5 秒、poll 間隔は 250ms
+`click` / `fill` / `select` / `check` / `uncheck` / `set_value` は実行前に
+`qgis_check_actionability` を操作の名前付きで poll し、その操作の条件が揃うまで待つ
+（click は exists / visible / enabled / not_covered、値の操作は editable も、
+set_value は visible と not_covered を要らない）。timeout は既定 5 秒、poll 間隔は 250ms
 （RTT 中央値より十分長く、Hub を詰まらせない）。
 
 timeout 時は `WidgetNotActionableError` を上げる。例外には最後の
@@ -217,6 +219,7 @@ class Locator:
                 self._effective_selector(), wait=wait, kind=kind, cell=cell, instance=self._instance
             ),
             timeout_s=timeout_s,
+            operation="click",
         )
 
     def dblclick(
@@ -291,6 +294,7 @@ class Locator:
                 self._effective_selector(), wait=wait, instance=self._instance
             ),
             timeout_s=timeout_s,
+            operation="close",
         )
 
     def fill(
@@ -301,26 +305,23 @@ class Locator:
         wait: bool = True,
         verify: bool = True,
     ) -> dict[str, Any]:
-        """actionable + editable になるまで待ってから値を流し込む。
+        """入力欄に値を入れる（ADR-0007 D1 の人の操作の段）。
 
-        ``editable`` を要求する: readOnly な input への ``setText`` は silent に
-        no-op になるため、auto-wait で「書き込み可能になるまで待つ」のが
-        Playwright 流。
-
-        `select` / `check` / `uncheck` との違いは API 呼び出し先ではなく、
-        テストの「意図」を読みやすくするためのエイリアス。実体は同じ
-        `qgis_set_widget_value`。
+        入力欄・スピンボックス・日付・時刻・``QgsFileWidget`` が相手。見えて、モーダルに
+        覆われず、有効で、読み取り専用でなくなるまで待つ。ほかの部品は
+        ``WidgetOperationError``（``wrong_method``、hint に合うメソッド）。
+        テストの前提の値を入れるだけなら :meth:`set_value`。
 
         入れたあとに値を読み直し、頼んだ値と違えば（Qt が黙って丸めた・切り詰めた・
         無視した）``WidgetOperationError``（#23）。``verify=False`` で比べない。
-        ほかの値の設定（``select`` / ``check`` / ``uncheck``）も同じ。
+        ほかの値の操作（``select`` / ``check`` / ``uncheck`` / ``set_value``）も同じ。
         """
         return self._act(
-            lambda: self._client.set_widget_value(
+            lambda: self._client.fill(
                 self._effective_selector(), value, wait=wait, verify=verify, instance=self._instance
             ),
             timeout_s=timeout_s,
-            require_editable=True,
+            operation="fill",
         )
 
     def select(
@@ -331,16 +332,18 @@ class Locator:
         wait: bool = True,
         verify: bool = True,
     ) -> dict[str, Any]:
-        """actionable になるまで待ってから select（ComboBox / Tab / List）。
+        """コンボの項目・タブ・表やツリーやリストの行を選ぶ（人の操作の段）。
 
-        ComboBox / Tab / List は ``isReadOnly`` を持たないため ``editable`` は
-        要求しない（`set_widget_value` の guard も pass する）。
+        値はコンボなら項目の文字か番号、タブなら名前か番号、行なら番号か
+        ``{"text": セルの文字, "column": 見出し}``（ツリーの子の行は ``{"path": [...]}``）。
+        ほかの部品は ``wrong_method``。待つ条件は :meth:`fill` と同じ。
         """
         return self._act(
-            lambda: self._client.set_widget_value(
+            lambda: self._client.select(
                 self._effective_selector(), value, wait=wait, verify=verify, instance=self._instance
             ),
             timeout_s=timeout_s,
+            operation="select",
         )
 
     def check(
@@ -351,7 +354,7 @@ class Locator:
         verify: bool = True,
         cell: dict[str, Any] | int | None = None,
     ) -> dict[str, Any]:
-        """actionable になるまで待ってから checked=True を設定。
+        """チェックボックス・ラジオボタンのチェックを付ける（人の操作の段）。
 
         ``cell`` を渡すと、表・ツリー・リストのその行のチェックを付ける（``cell`` の
         形は :meth:`click` と同じ）。QGIS のレイヤツリーの凡例の分類も指せる::
@@ -361,18 +364,18 @@ class Locator:
 
         人がそのチェックを押せる行（項目が有効で、チェックできる）だけで、押せなければ
         ``WidgetOperationError``（``cell_not_checkable`` / ``cell_disabled`` など）。
-        畳まれた段は開く。人のクリックと同じく ``itemChanged`` / ``dataChanged`` が出る。
+        畳まれた段は開く。チェックできない部品は ``wrong_method``。
         """
         return self._act(
-            lambda: self._client.set_widget_value(
+            lambda: self._client.check(
                 self._effective_selector(),
-                True,
                 wait=wait,
                 verify=verify,
                 cell=cell,
                 instance=self._instance,
             ),
             timeout_s=timeout_s,
+            operation="check",
         )
 
     def uncheck(
@@ -383,21 +386,54 @@ class Locator:
         verify: bool = True,
         cell: dict[str, Any] | int | None = None,
     ) -> dict[str, Any]:
-        """actionable になるまで待ってから checked=False を設定。
+        """チェックを外す（人の操作の段）。
 
         グループの中で排他のラジオボタンは、外せないので ``WidgetOperationError``。
         ``cell`` は :meth:`check` と同じ。
         """
         return self._act(
-            lambda: self._client.set_widget_value(
+            lambda: self._client.uncheck(
                 self._effective_selector(),
-                False,
                 wait=wait,
                 verify=verify,
                 cell=cell,
                 instance=self._instance,
             ),
             timeout_s=timeout_s,
+            operation="uncheck",
+        )
+
+    def set_value(
+        self,
+        value: Any,
+        *,
+        timeout_s: float | None = None,
+        wait: bool = True,
+        verify: bool = True,
+        cell: dict[str, Any] | int | None = None,
+    ) -> dict[str, Any]:
+        """プログラムから値を入れる（状況作りの段。テストの前提を作るとき専用）。
+
+        部品の setter を呼ぶ。人の操作の合図は出ず、アプリは人が操作したときのようには
+        反応しない。試したい振る舞いは :meth:`fill` / :meth:`select` / :meth:`check` で。
+        入力欄の ``isModified()`` は False になり、元に戻す履歴は消える（setter と同じ）。
+
+        見えることは待たない（見えていないタブの欄にも入れられる）。待つのは、selector が
+        1 つに決まり、有効で、読み取り専用でないことだけ。値の形・``cell`` は
+        ``fill`` / ``select`` / ``check`` と同じで、部品の種類から入れ方を決める
+        （チェックボックスは ``True`` / ``False``、``cell`` の行のチェックも同じ）。
+        """
+        return self._act(
+            lambda: self._client.set_value(
+                self._effective_selector(),
+                value,
+                wait=wait,
+                verify=verify,
+                cell=cell,
+                instance=self._instance,
+            ),
+            timeout_s=timeout_s,
+            operation="set_value",
         )
 
     # ------------------------------------------------------------
@@ -466,23 +502,30 @@ class Locator:
     # internal: auto-wait
     # ------------------------------------------------------------
 
-    def _check_actionability(self) -> dict[str, Any]:
+    def _check_actionability(self, operation: str | None = None) -> dict[str, Any]:
         """Worker 側 `qgis_check_actionability` を 1 回呼んで結果をそのまま返す。
 
         chain がある場合は ``_scope_chain`` 付きの effective selector を送る。
         Worker 側の `_find_widget` が chain を解決した後の widget に対する
-        actionability を返す。
+        actionability を返す。``operation`` を渡すと、``actionable`` はその操作の
+        条件（Worker が操作の直前に確かめるのと同じ）で決まる。
         """
-        return self._client.check_actionability(self._effective_selector(), instance=self._instance)
+        if operation is None:
+            return self._client.check_actionability(
+                self._effective_selector(), instance=self._instance
+            )
+        return self._client.check_actionability(
+            self._effective_selector(), operation=operation, instance=self._instance
+        )
 
     def _act(
         self,
-        operation: Callable[[], dict[str, Any]],
+        call: Callable[[], dict[str, Any]],
         *,
         timeout_s: float | None,
-        require_editable: bool = False,
+        operation: str,
     ) -> dict[str, Any]:
-        """操作できるまで待って ``operation`` を呼ぶ。待てば直る理由で断られたら試し直す。
+        """``operation`` ができるまで待って ``call`` を呼ぶ。待てば直る理由で断られたら試し直す。
 
         Worker は操作の直前に確かめ直すので、待ち終えてから呼ぶまでの間に状態が
         変わると断られる（ADR-0007 D2.5）。理由が ``RETRYABLE_ERRORS`` なら、残りの
@@ -493,9 +536,9 @@ class Locator:
         deadline = time.monotonic() + effective_timeout
         while True:
             remaining = max(0.0, deadline - time.monotonic())
-            self._wait_actionable(timeout_s=remaining, require_editable=require_editable)
+            self._wait_actionable(timeout_s=remaining, operation=operation)
             try:
-                return operation()
+                return call()
             except WidgetOperationError as exc:
                 if exc.error not in RETRYABLE_ERRORS or time.monotonic() >= deadline:
                     raise
@@ -506,9 +549,9 @@ class Locator:
         self,
         *,
         timeout_s: float | None,
-        require_editable: bool = False,
+        operation: str,
     ) -> dict[str, Any]:
-        """`actionable=True` になるまで poll。timeout 時は例外。
+        """``operation`` で `actionable=True` になるまで poll。timeout 時は例外。
 
         最初の 1 回は即時評価（既に actionable なら 0 RTT で返す、§8.3）。
 
@@ -517,10 +560,9 @@ class Locator:
         :class:`SelectorAmbiguousError` を上げて abort する（ADR-0002 §8.2
         strict mode）。
 
-        ``require_editable=True`` の場合は ``actionable`` に加えて
-        ``editable=True`` も満たすまで待つ（fill 等の書き込み操作で使う、
-        ADR-0002 Roadmap "editable check"）。``isReadOnly()`` を持たない widget
-        は常に ``editable=True`` を返すので影響を受けない。
+        何を待つかは Worker が ``operation`` ごとに決める（Worker が操作の直前に確かめる
+        のと同じ条件、ADR-0007 D2.4）。値の操作は読み取り専用でないことも、``set_value``
+        は見えることを要らない（D5）。
         """
         effective_timeout = self._default_timeout_s if timeout_s is None else float(timeout_s)
         deadline = time.monotonic() + effective_timeout
@@ -534,8 +576,6 @@ class Locator:
                 # actionable でなくなったら stable の積み立てもリセット。
                 prev_geometry = None
                 return False
-            if require_editable and not result.get("editable", True):
-                return False
             if not self._stable:
                 return True
             # ADR-0002 §8.3 stable check: 直前 1 回と geometry が一致したら ready。
@@ -548,14 +588,14 @@ class Locator:
             return False
 
         # 即時 1 回目
-        last = self._check_actionability()
+        last = self._check_actionability(operation)
         if _ready(last):
             return last
         self._abort_if_ambiguous(last)
 
         while time.monotonic() < deadline:
             time.sleep(self._poll_interval_s)
-            last = self._check_actionability()
+            last = self._check_actionability(operation)
             if _ready(last):
                 return last
             self._abort_if_ambiguous(last)
@@ -567,7 +607,7 @@ class Locator:
             last,
         )
         raise WidgetNotActionableError(
-            f"Widget {self._selector!r} did not become actionable within "
+            f"Widget {self._selector!r} did not become actionable for {operation} within "
             f"{effective_timeout}s (last check: "
             f"exists={last.get('exists')} visible={last.get('visible')} "
             f"enabled={last.get('enabled')} not_covered={last.get('not_covered')} "

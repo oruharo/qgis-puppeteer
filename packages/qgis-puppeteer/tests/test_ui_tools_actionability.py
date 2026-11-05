@@ -1,9 +1,11 @@
-"""人にできない操作を Worker で断る（ADR-0007 D2.3・D2.4）。
+"""人にできない操作を Worker で断る（ADR-0007 D2.3・D2.4・D5）。
 
 見えない部品・モーダルの裏の部品には、MCP から呼んでも値が入らず、押せない。
 ``qgis_check_actionability`` と操作の直前の確かめは同じ判断をする。``wait=False`` で
-積んだ処理は、実行するときにもう一度確かめる。``qgis.PyQt`` が import できる環境
-（QGIS の Python、``scripts/qt_tests.py``）でだけ走る。無ければ全件 skip。
+積んだ処理は、実行するときにもう一度確かめる。部品と合わない値の操作は
+``wrong_method``。状況作りの ``set_value`` は、見えない部品にも入る。
+``qgis.PyQt`` が import できる環境（QGIS の Python、``scripts/qt_tests.py``）で
+だけ走る。無ければ全件 skip。
 """
 
 from __future__ import annotations
@@ -22,10 +24,13 @@ QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 from qgis_puppeteer.qgis_tools import exception_recorder, queued  # noqa: E402
 from qgis_puppeteer.qgis_tools.ui_tools import (  # noqa: E402
     _is_not_covered_by_modal,
+    check,
     check_actionability,
     click_widget,
     close_widget,
-    set_widget_value,
+    fill,
+    select,
+    set_value,
 )
 from qgis_puppeteer.waiting import RETRYABLE_ERRORS  # noqa: E402
 
@@ -98,7 +103,7 @@ def test_a_widget_on_a_hidden_tab_is_not_filled_or_clicked(host: Any) -> None:
     tabs.addTab(back, "back")
     QApplication.processEvents()
 
-    filled = set_widget_value(_sel("edit"), "x", wait=False)
+    filled = fill(_sel("edit"), "x", wait=False)
     clicked = click_widget(_sel("go"))
 
     assert filled["error"] == "widget_not_visible"
@@ -106,15 +111,24 @@ def test_a_widget_on_a_hidden_tab_is_not_filled_or_clicked(host: Any) -> None:
     assert edit.text() == ""
     assert pressed == []
     assert check_actionability(_sel("edit"))["visible"] is False
+    assert check_actionability(_sel("edit"), operation="fill")["actionable"] is False
+
+    # 状況作りは見えるかを確かめない（見えていないタブの欄に前提を入れる、D5）
+    assert check_actionability(_sel("edit"), operation="set_value")["actionable"] is True
+    result = set_value(_sel("edit"), "x")
+    assert result["success"] is True
+    assert result["operation"] == "set_value"
+    assert edit.text() == "x"
 
 
 def test_a_widget_behind_a_modal_is_refused_with_the_modal_named(host: Any) -> None:
     edit = _add(host, QtWidgets.QLineEdit(), "edit")
     _modal(host)
 
-    result = set_widget_value(_sel("edit"), "x")
+    result = fill(_sel("edit"), "x")
 
     assert result["error"] == "widget_covered"
+    assert result["operation"] == "fill"
     assert result["covered_by"]["title"] == "Busy"
     assert edit.text() == ""
     assert click_widget(_sel("edit"))["error"] == "widget_covered"
@@ -132,7 +146,7 @@ def test_a_widget_inside_the_modal_can_be_used(host: Any) -> None:
     dialog.layout().addWidget(edit)
     QApplication.processEvents()
 
-    result = set_widget_value({"object_name": "inner", "scope": "modal"}, "x")
+    result = fill({"object_name": "inner", "scope": "modal"}, "x")
 
     assert result["success"] is True
     assert edit.text() == "x"
@@ -142,9 +156,8 @@ def test_a_read_only_field_is_refused_before_anything_else(host: Any) -> None:
     edit = _add(host, QtWidgets.QLineEdit("keep"), "edit")
     edit.setReadOnly(True)
 
-    result = set_widget_value(_sel("edit"), "x")
-
-    assert result["error"] == "widget_readonly"
+    assert fill(_sel("edit"), "x")["error"] == "widget_readonly"
+    assert set_value(_sel("edit"), "x")["error"] == "widget_readonly"
     assert edit.text() == "keep"
 
 
@@ -168,7 +181,7 @@ def test_a_queued_click_is_checked_again_when_it_runs(host: Any) -> None:
 def test_a_queued_value_is_checked_again_when_it_runs(host: Any) -> None:
     edit = _add(host, QtWidgets.QLineEdit(), "edit")
 
-    set_widget_value(_sel("edit"), "x", wait=False)
+    fill(_sel("edit"), "x", wait=False)
     edit.hide()
     QApplication.processEvents()
 
@@ -176,6 +189,48 @@ def test_a_queued_value_is_checked_again_when_it_runs(host: Any) -> None:
     records = exception_recorder.get_recent()
     assert len(records) == 1
     assert "widget_not_visible" in records[0]["message"]
+
+
+def test_an_operation_that_does_not_fit_the_widget_is_refused(host: Any) -> None:
+    """check() を入力欄に呼ぶと、これまでは "True" が入って成功していた。"""
+    edit = _add(host, QtWidgets.QLineEdit(), "edit")
+    combo = _add(host, QtWidgets.QComboBox(), "combo")
+    combo.addItems(["a", "b"])
+
+    checked = check(_sel("edit"))
+    filled = fill(_sel("combo"), "b")
+
+    assert checked["error"] == "wrong_method"
+    assert checked["operation"] == "check"
+    assert "fill" in checked["hint"]
+    assert filled["error"] == "wrong_method"
+    assert "select" in filled["hint"]
+    assert edit.text() == ""
+    assert combo.currentText() == "a"
+    assert "wrong_method" not in RETRYABLE_ERRORS
+
+
+def test_the_wrong_method_is_told_before_the_widget_is_waited_for(host: Any) -> None:
+    """待っても直らない理由を先に返す（見えない部品でも wrong_method）。"""
+    edit = _add(host, QtWidgets.QLineEdit(), "edit")
+    edit.hide()
+    QApplication.processEvents()
+
+    assert select(_sel("edit"), "x")["error"] == "wrong_method"
+
+
+def test_a_row_check_is_a_check_not_a_select(host: Any) -> None:
+    view = _add(host, QtWidgets.QListWidget(), "rows")
+    item = QtWidgets.QListWidgetItem("a")
+    item.setFlags(item.flags() | QtCore.Qt.ItemIsUserCheckable)
+    item.setCheckState(QtCore.Qt.Unchecked)
+    view.addItem(item)
+
+    result = check(_sel("rows"), cell={"row": 0})
+
+    assert result["success"] is True
+    assert item.checkState() == QtCore.Qt.Checked
+    assert check(_sel("rows"))["error"] == "wrong_method"
 
 
 def test_an_open_menu_is_not_covered_by_the_modal_under_it(host: Any) -> None:

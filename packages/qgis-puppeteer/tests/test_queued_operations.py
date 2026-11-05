@@ -27,7 +27,7 @@ from qgis_puppeteer.qgis_tools import (  # noqa: E402
     exception_recorder,
     queued,
 )
-from qgis_puppeteer.qgis_tools.ui_tools import click_widget, set_widget_value  # noqa: E402
+from qgis_puppeteer.qgis_tools.ui_tools import click_widget, set_value  # noqa: E402
 
 QApplication = QtWidgets.QApplication
 QMessageBox = QtWidgets.QMessageBox
@@ -313,7 +313,7 @@ def test_set_value_wait_false_reads_the_prior_value_and_applies_later(env: dict[
         {"name": "no", "predicate": {"title": "Switch"}, "action": "button", "button": "No"}
     )
 
-    result = set_widget_value({"object_name": "mode", "root_object_name": "host"}, "b", wait=False)
+    result = set_value({"object_name": "mode", "root_object_name": "host"}, "b", wait=False)
 
     assert result["success"] is True
     assert result["queued"] is True
@@ -332,13 +332,13 @@ def test_set_value_wait_false_records_a_failure_found_while_applying(env: dict[s
     spin.setRange(0, 9)
     _add(env, spin)
 
-    result = set_widget_value({"object_name": "count", "root_object_name": "host"}, 50, wait=False)
+    result = set_value({"object_name": "count", "root_object_name": "host"}, 50, wait=False)
 
     assert result["success"] is True
     assert _pump_until(env["app"], lambda: bool(exception_recorder.get_recent()))
     record = exception_recorder.get_recent()[0]
     assert record["type"] == queued.QUEUED_FAILURE_TYPE
-    assert "qgis_set_widget_value" in record["message"]
+    assert "qgis_set_value" in record["message"]
     assert "value_not_applied" in record["message"]
 
 
@@ -349,9 +349,7 @@ def test_set_value_wait_false_returns_a_missing_item_at_once(env: dict[str, Any]
     combo.addItems(["a", "b"])
     _add(env, combo)
 
-    result = set_widget_value(
-        {"object_name": "mode", "root_object_name": "host"}, "missing", wait=False
-    )
+    result = set_value({"object_name": "mode", "root_object_name": "host"}, "missing", wait=False)
 
     assert result["success"] is False
     assert result["error"] == "combo_item_not_found"
@@ -363,7 +361,7 @@ def test_set_value_wait_false_still_refuses_what_it_can_check_now(env: dict[str,
     edit.setReadOnly(True)
     _add(env, edit)
 
-    result = set_widget_value({"object_name": "ro", "root_object_name": "host"}, "x", wait=False)
+    result = set_value({"object_name": "ro", "root_object_name": "host"}, "x", wait=False)
 
     assert result["success"] is False
     assert result["error"] == "widget_readonly"

@@ -9,8 +9,8 @@ pytest fixture は sync で書くのが素直なので、非同期 API を薄く
 
 - `connect()` / `close()` / `list_instances()` / `wait_for_worker()` / `call()`
 - 便利メソッド（ADR-0002 §2）: `execute_python` / `snapshot_ui` /
-  `click_widget` / `set_widget_value` / `screenshot` / canvas extent /
-  選択フィーチャ / `wait_for_*` の同期ラッパ。Worker 側のコマンド名は
+  `click_widget` / `fill` / `select` / `check` / `uncheck` / `set_value` /
+  `screenshot` / canvas extent / 選択フィーチャ / `wait_for_*` の同期ラッパ。Worker 側のコマンド名は
   `qgis_puppeteer.gateways.mcp` の `@mcp.tool()` 群と 1:1 対応する。
 
 `wait_for_*` は Worker 側に専用 handler が無いため、`snapshot_ui(
@@ -74,7 +74,7 @@ class ModalBlockedError(RuntimeError):
 
 
 class WidgetOperationError(RuntimeError):
-    """``click_widget`` / ``set_widget_value`` が ``success: false`` を返した（#23）。
+    """``click_widget`` や値の操作（``fill`` など）が ``success: false`` を返した（#23）。
 
     これまでは失敗の dict をそのまま返していたので、戻り値を見ないと、押せて
     いない・入っていないのに気付かずテストが進んだ。``error`` に Worker の
@@ -876,7 +876,75 @@ class E2EAutomationClient:
         _raise_for_widget_result("qgis_close_widget", result)
         return result
 
-    def set_widget_value(
+    def fill(
+        self,
+        selector: dict[str, Any],
+        value: Any,
+        *,
+        wait: bool = True,
+        verify: bool = True,
+        instance: str | None = None,
+    ) -> dict[str, Any]:
+        """`qgis_fill` を呼ぶ：入力欄に値を入れる（ADR-0007 D1 の人の操作の段）。
+
+        入力欄・スピンボックス・日付・時刻・``QgsFileWidget`` が相手。ほかの部品は
+        ``wrong_method``。``wait`` / ``verify`` と戻り値は :meth:`set_value` と同じ。
+        通常は待ってくれる ``Locator.fill`` を使う。
+
+        Raises:
+            WidgetOperationError: 入れられなかった、または入った値が違った（#23）。
+        """
+        return self._value_operation("qgis_fill", selector, value, wait, verify, None, instance)
+
+    def select(
+        self,
+        selector: dict[str, Any],
+        value: Any,
+        *,
+        wait: bool = True,
+        verify: bool = True,
+        instance: str | None = None,
+    ) -> dict[str, Any]:
+        """`qgis_select` を呼ぶ：コンボの項目・タブ・行を選ぶ（人の操作の段）。
+
+        Raises:
+            WidgetOperationError: 選べなかった（候補に無い、合わない部品など）。
+        """
+        return self._value_operation("qgis_select", selector, value, wait, verify, None, instance)
+
+    def check(
+        self,
+        selector: dict[str, Any],
+        *,
+        wait: bool = True,
+        verify: bool = True,
+        cell: dict[str, Any] | int | None = None,
+        instance: str | None = None,
+    ) -> dict[str, Any]:
+        """`qgis_check` を呼ぶ：チェックを付ける。``cell`` なら表・ツリー・リストのその行。
+
+        Raises:
+            WidgetOperationError: 付けられなかった。
+        """
+        return self._value_operation("qgis_check", selector, None, wait, verify, cell, instance)
+
+    def uncheck(
+        self,
+        selector: dict[str, Any],
+        *,
+        wait: bool = True,
+        verify: bool = True,
+        cell: dict[str, Any] | int | None = None,
+        instance: str | None = None,
+    ) -> dict[str, Any]:
+        """`qgis_uncheck` を呼ぶ：チェックを外す。``cell`` は :meth:`check` と同じ。
+
+        Raises:
+            WidgetOperationError: 外せなかった（グループの中で排他のラジオボタンなど）。
+        """
+        return self._value_operation("qgis_uncheck", selector, None, wait, verify, cell, instance)
+
+    def set_value(
         self,
         selector: dict[str, Any],
         value: Any,
@@ -886,7 +954,10 @@ class E2EAutomationClient:
         cell: dict[str, Any] | int | None = None,
         instance: str | None = None,
     ) -> dict[str, Any]:
-        """`qgis_set_widget_value` を呼ぶ。
+        """`qgis_set_value` を呼ぶ：プログラムから値を入れる（状況作りの段。前提を作るとき専用）。
+
+        部品の setter を呼ぶので、人の操作の合図は出ず、アプリは人が操作したときのようには
+        反応しない。見えるか・モーダルに覆われているかは確かめない。
 
         入れたあとの値は ``value_after`` に返る。頼んだ値と違えば（Qt が黙って
         丸めた・切り詰めた・無視した）失敗になる（#23）。``verify=False`` で
@@ -904,13 +975,29 @@ class E2EAutomationClient:
         Raises:
             WidgetOperationError: 入れられなかった、または入った値が違った（#23）。
         """
-        params: dict[str, Any] = {"selector": selector, "value": value}
+        return self._value_operation(
+            "qgis_set_value", selector, value, wait, verify, cell, instance
+        )
+
+    def _value_operation(
+        self,
+        command: str,
+        selector: dict[str, Any],
+        value: Any,
+        wait: bool,
+        verify: bool,
+        cell: dict[str, Any] | int | None,
+        instance: str | None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"selector": selector}
+        if command not in ("qgis_check", "qgis_uncheck"):
+            params["value"] = value
         if not verify:
             params["verify"] = False
         if cell is not None:
             params["cell"] = cell
-        result = self.call("qgis_set_widget_value", _with_wait(params, wait), instance=instance)
-        _raise_for_widget_result("qgis_set_widget_value", result)
+        result = self.call(command, _with_wait(params, wait), instance=instance)
+        _raise_for_widget_result(command, result)
         return result
 
     def screenshot(
@@ -1343,15 +1430,24 @@ class E2EAutomationClient:
         return instance if instance is not None else self._default_instance
 
     def check_actionability(
-        self, selector: dict[str, Any], *, instance: str | None = None
+        self,
+        selector: dict[str, Any],
+        *,
+        operation: str | None = None,
+        instance: str | None = None,
     ) -> dict[str, Any]:
         """`qgis_check_actionability` を呼ぶ。
 
         ADR-0002 §8.3 の auto-wait 用 1-shot 判定。返り値は
-        `{exists, visible, enabled, not_covered, actionable, widget, diagnostics}`。
+        `{exists, visible, enabled, not_covered, editable, actionable, widget, diagnostics}`。
+        ``actionable`` は ``operation``（``"click"`` / ``"fill"`` / ``"set_value"`` など。
+        省くと ``"click"``）を Worker が操作の直前に確かめるのと同じ条件で決める。
         通常はこれを直接呼ばず `Locator` 経由で auto-wait する。
         """
-        return self.call("qgis_check_actionability", {"selector": selector}, instance=instance)
+        params: dict[str, Any] = {"selector": selector}
+        if operation is not None:
+            params["operation"] = operation
+        return self.call("qgis_check_actionability", params, instance=instance)
 
     def canvas_mouse(
         self,

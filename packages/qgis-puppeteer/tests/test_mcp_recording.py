@@ -127,7 +127,7 @@ class TestRecorder:
         r = rec.McpRecorder(tmp_path)
         path = r.start("pw")["path"]
         r.record(
-            command="qgis_set_widget_value",
+            command="qgis_fill",
             params={"selector": {"object_name": "password"}, "value": "s3cret"},
             result=_Result(),
             is_error=False,
@@ -160,7 +160,7 @@ class TestRecorder:
         r = rec.McpRecorder(tmp_path)
         path = r.start("pw-fail")["path"]
         r.record(
-            command="qgis_set_widget_value",
+            command="qgis_fill",
             params={"selector": {"object_name": "password"}, "value": "s3cret-too-long"},
             result=_Result(),
             is_error=True,

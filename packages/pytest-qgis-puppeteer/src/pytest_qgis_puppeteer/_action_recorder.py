@@ -9,7 +9,7 @@
 ## 設計判断
 
 - **どの層で wrap するか**: ``E2EAutomationClient.call(...)`` を 1 箇所で wrap。
-  high-level helper（``click_widget`` / ``set_widget_value`` / locator chain 等）は
+  high-level helper（``click_widget`` / ``fill`` / ``set_value`` / locator chain 等）は
   内部で ``call()`` 経由なので、wrap は 1 箇所で漏れなく拾える。
 - **thread-local の step stack**: pytest test は通常 main thread だが、user code が
   thread を起こしても各 thread の step が混ざらないよう ``threading.local`` で持つ。

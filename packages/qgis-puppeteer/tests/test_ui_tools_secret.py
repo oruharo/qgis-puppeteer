@@ -21,7 +21,7 @@ from qgis_puppeteer.qgis_tools.ui_tools import (  # noqa: E402
     _collect_candidates,
     check_actionability,
     click_widget,
-    set_widget_value,
+    set_value,
     snapshot_ui,
 )
 
@@ -104,7 +104,7 @@ def test_text_selector_does_not_match_the_contents(dialog: Any) -> None:
 
 
 def test_set_widget_value_masks_the_result(dialog: Any) -> None:
-    result = set_widget_value({"object_name": "password"}, "n3w-Pa55")
+    result = set_value({"object_name": "password"}, "n3w-Pa55")
     assert result["success"] is True
     assert result["masked"] is True
     assert result["prior_value"] is None
@@ -116,7 +116,7 @@ def test_set_widget_value_masks_the_result(dialog: Any) -> None:
 
 
 def test_ordinary_field_reports_its_prior_value(dialog: Any) -> None:
-    result = set_widget_value({"object_name": "user"}, "bob")
+    result = set_value({"object_name": "user"}, "bob")
     assert result["prior_value"] == "alice"
     assert "masked" not in result
 

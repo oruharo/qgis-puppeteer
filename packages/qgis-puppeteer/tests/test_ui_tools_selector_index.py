@@ -18,7 +18,7 @@ QtWidgets = pytest.importorskip("qgis.PyQt.QtWidgets")
 
 from qgis_puppeteer.qgis_tools.ui_tools import (  # noqa: E402
     _find_widget,
-    set_widget_value,
+    set_value,
 )
 
 QApplication = QtWidgets.QApplication
@@ -69,7 +69,7 @@ def test_set_widget_value_acts_on_the_chosen_one(window: Any) -> None:
     base = {"class": "QTabWidget", "root_object_name": "hostMain"}
     second, _ = _find_widget({**base, "index": 1})
     other = window["central"] if second is window["docked"] else window["docked"]
-    assert set_widget_value({**base, "index": 1}, 1)["success"] is True
+    assert set_value({**base, "index": 1}, 1)["success"] is True
     assert second.currentIndex() == 1
     assert other.currentIndex() == 0
 

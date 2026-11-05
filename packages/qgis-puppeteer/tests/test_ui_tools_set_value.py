@@ -22,7 +22,7 @@ QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 QtGui = pytest.importorskip("qgis.PyQt.QtGui")
 
 from qgis_puppeteer.qgis_tools import exception_recorder  # noqa: E402
-from qgis_puppeteer.qgis_tools.ui_tools import set_widget_value  # noqa: E402
+from qgis_puppeteer.qgis_tools.ui_tools import set_value  # noqa: E402
 
 QApplication = QtWidgets.QApplication
 
@@ -57,7 +57,7 @@ def _add(host: Any, widget: Any, name: str = "w") -> Any:
 
 
 def _set(value: Any, name: str = "w", **kwargs: Any) -> dict:
-    return set_widget_value({"object_name": name, "root_object_name": "host"}, value, **kwargs)
+    return set_value({"object_name": name, "root_object_name": "host"}, value, **kwargs)
 
 
 # ------------------------------------------------------------

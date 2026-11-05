@@ -182,7 +182,36 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
         cell=params.get("cell"),
     )
 
-    handlers["qgis_set_widget_value"] = lambda params: ui_tools.set_widget_value(
+    # 値の操作は Locator のメソッドと 1 対 1（ADR-0007 D1）。Worker は呼ばれた名前で操作を知る
+    handlers["qgis_fill"] = lambda params: ui_tools.fill(
+        params["selector"],
+        params["value"],
+        iface,
+        wait=params.get("wait", True),
+        verify=params.get("verify", True),
+    )
+    handlers["qgis_select"] = lambda params: ui_tools.select(
+        params["selector"],
+        params["value"],
+        iface,
+        wait=params.get("wait", True),
+        verify=params.get("verify", True),
+    )
+    handlers["qgis_check"] = lambda params: ui_tools.check(
+        params["selector"],
+        iface,
+        wait=params.get("wait", True),
+        verify=params.get("verify", True),
+        cell=params.get("cell"),
+    )
+    handlers["qgis_uncheck"] = lambda params: ui_tools.uncheck(
+        params["selector"],
+        iface,
+        wait=params.get("wait", True),
+        verify=params.get("verify", True),
+        cell=params.get("cell"),
+    )
+    handlers["qgis_set_value"] = lambda params: ui_tools.set_value(
         params["selector"],
         params["value"],
         iface,
@@ -198,7 +227,7 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
     )
 
     handlers["qgis_check_actionability"] = lambda params: ui_tools.check_actionability(
-        params["selector"], iface
+        params["selector"], iface, operation=params.get("operation")
     )
 
     # ------------------------------------------------------------

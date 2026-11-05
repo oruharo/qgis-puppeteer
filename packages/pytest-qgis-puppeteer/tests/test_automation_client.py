@@ -184,15 +184,34 @@ class TestCommandWiring:
         e2e.click_widget(sel)
         inner.call.assert_awaited_once_with("qgis_click_widget", {"selector": sel}, instance=None)
 
-    def test_set_widget_value(self) -> None:
-        e2e, inner = _make_client()
+    def test_value_operations_call_the_command_of_the_same_name(self) -> None:
+        """ADR-0007 D1: クライアントのメソッドと Worker の RPC は同じ名前。"""
+        e2e, inner = _make_client([{"success": True}] * 5)
         sel = {"object_name": "lineEditFoo"}
-        e2e.set_widget_value(sel, "hello", instance="x")
-        inner.call.assert_awaited_once_with(
-            "qgis_set_widget_value",
-            {"selector": sel, "value": "hello"},
-            instance="x",
-        )
+        e2e.fill(sel, "hello", instance="x")
+        e2e.select(sel, 2)
+        e2e.check(sel, cell={"row": 1})
+        e2e.uncheck(sel)
+        e2e.set_value(sel, "x", verify=False)
+        sent = [(c.args[0], c.args[1]) for c in inner.call.await_args_list]
+        assert sent == [
+            ("qgis_fill", {"selector": sel, "value": "hello"}),
+            ("qgis_select", {"selector": sel, "value": 2}),
+            ("qgis_check", {"selector": sel, "cell": {"row": 1}}),
+            ("qgis_uncheck", {"selector": sel}),
+            ("qgis_set_value", {"selector": sel, "value": "x", "verify": False}),
+        ]
+        assert inner.call.await_args_list[0].kwargs == {"instance": "x"}
+
+    def test_check_actionability_sends_the_operation_only_when_given(self) -> None:
+        e2e, inner = _make_client([{"actionable": True}] * 2)
+        e2e.check_actionability({"object_name": "n"})
+        e2e.check_actionability({"object_name": "n"}, operation="set_value")
+        sent = [c.args[1] for c in inner.call.await_args_list]
+        assert sent == [
+            {"selector": {"object_name": "n"}},
+            {"selector": {"object_name": "n"}, "operation": "set_value"},
+        ]
 
     def test_a_failed_widget_operation_raises(self) -> None:
         """#23: success: false を黙って返さず、WidgetOperationError にする。"""
@@ -205,7 +224,7 @@ class TestCommandWiring:
         }
         e2e, _inner = _make_client([failure, {"success": False, "error": "widget_disabled"}])
         with pytest.raises(WidgetOperationError) as info:
-            e2e.set_widget_value({"object_name": "n"}, 150)
+            e2e.set_value({"object_name": "n"}, 150)
         assert info.value.error == "value_not_applied"
         assert info.value.widget == {"class": "QSpinBox", "object_name": "n"}
         assert info.value.result["value_after"] == 99
@@ -329,8 +348,8 @@ class TestCommandWiring:
 
     def test_verify_false_is_sent_only_when_given(self) -> None:
         e2e, inner = _make_client([{"success": True}, {"success": True}])
-        e2e.set_widget_value({"object_name": "n"}, 1, verify=False)
-        e2e.set_widget_value({"object_name": "n"}, 1)
+        e2e.fill({"object_name": "n"}, 1, verify=False)
+        e2e.fill({"object_name": "n"}, 1)
         sent = [c.args[1] for c in inner.call.await_args_list]
         assert sent == [
             {"selector": {"object_name": "n"}, "value": 1, "verify": False},
@@ -342,13 +361,13 @@ class TestCommandWiring:
         e2e, inner = _make_client()
         sel = {"object_name": "b"}
         e2e.click_widget(sel, wait=False)
-        e2e.set_widget_value(sel, 1, wait=False)
+        e2e.select(sel, 1, wait=False)
         e2e.select_features("layerA", "id = 1", wait=False)
         e2e.set_canvas_extent(1.0, 2.0, 3.0, 4.0, wait=False)
         sent = [(c.args[0], c.args[1]) for c in inner.call.await_args_list]
         assert sent == [
             ("qgis_click_widget", {"selector": sel, "wait": False}),
-            ("qgis_set_widget_value", {"selector": sel, "value": 1, "wait": False}),
+            ("qgis_select", {"selector": sel, "value": 1, "wait": False}),
             (
                 "qgis_select_features",
                 {"layer_name": "layerA", "expression": "id = 1", "wait": False},
