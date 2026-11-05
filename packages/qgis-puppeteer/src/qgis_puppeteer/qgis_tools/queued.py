@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import logging
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from qgis.PyQt.QtCore import QObject, QTimer
@@ -26,6 +27,25 @@ logger = logging.getLogger("qgis_puppeteer.qgis_tools.queued")
 
 # 積んだ処理が success: false を返したときのレコードの type
 QUEUED_FAILURE_TYPE = "QueuedOperationFailed"
+
+# held() の深さ。0 より大きい間に回ってきた積んだ処理は、もう一度積み直す
+_held = 0
+
+
+@contextmanager
+def held() -> Iterator[None]:
+    """この間は、積んだ処理を動かさずに積み直す。
+
+    操作の途中で Worker がイベントを処理する（窓のアクティブ化を届ける）とき、
+    積んだ ``click`` などがその中で動いてモーダルを ``exec()`` すると、操作が
+    モーダルの閉じるまで返らない。積んだ順は変えない。
+    """
+    global _held
+    _held += 1
+    try:
+        yield
+    finally:
+        _held -= 1
 
 
 def run_later(
@@ -55,6 +75,9 @@ def run_later(
         connection = target.destroyed.connect(lambda *_: gone.__setitem__(0, True))
 
     def run() -> None:
+        if _held:
+            QTimer.singleShot(0, run)
+            return
         if connection is not None:
             QObject.disconnect(connection)
         if gone[0]:

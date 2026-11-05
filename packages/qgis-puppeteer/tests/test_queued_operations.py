@@ -408,5 +408,10 @@ def test_wait_true_is_unchanged(env: dict[str, Any]) -> None:
 
     result = click_widget({"object_name": "plain", "root_object_name": "host"})
 
-    assert result == {"success": True, "widget": result["widget"]}
+    assert result == {
+        "success": True,
+        "widget": result["widget"],
+        # 人の道でアクティブにした窓（click は戻さない、ADR-0007 D8）
+        "active_window": {"class": "QWidget", "object_name": "host", "title": ""},
+    }
     assert clicked == [True]
