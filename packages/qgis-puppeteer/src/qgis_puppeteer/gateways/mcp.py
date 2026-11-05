@@ -1717,9 +1717,11 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
 
         見つからない・複数一致・無効などは tool error で返る
         （code は widget_not_found / selector_ambiguous / widget_disabled）。
-        Qt のマウスのイベントで押すとき（cell 付き、kind が左以外）、その点にほかの
-        widget（メッセージバーの帯、別の窓など）が重なっていれば、人と同じく押せない
-        ので押さずに code=point_covered を返す（covered_by に重なっている widget）。
+        Qt のマウスのイベントで押すとき（cell 付き、kind が左以外、click() を持たない
+        独自の部品の中心）、その点にほかの widget（メッセージバーの帯、別の窓など）が
+        重なっていれば、人と同じく押せないので押さずに code=point_covered を返す
+        （covered_by に重なっている widget）。コンボの左クリックは一覧を開くだけ
+        （項目を選ぶのは qgis_select）。
 
         kind は left（既定）/ double / right。cell は表・ツリー・リストの行で、
         {"row": N} か {"text": セルの文字, "column": 見出しの名前か番号}（column を

@@ -212,6 +212,10 @@ class Locator:
         子の行は ``{"path": ["グループ", "レイヤ"]}``、#30）。
         ダブルクリックは :meth:`dblclick`。
 
+        既定の左クリックは部品自身の ``click()`` で押す（コンボは一覧を開くだけ。
+        項目を選ぶのは :meth:`select`）。``click()`` を持たない独自の部品は、人と同じく
+        中心へのマウスで押す（その点に別の部品が重なっていれば ``point_covered``）。
+
         押せなければ ``WidgetOperationError``（#23）。
         """
         return self._act(

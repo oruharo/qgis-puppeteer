@@ -366,9 +366,12 @@ def click_widget(
             押すと ``exec()`` の確認を出すボタン用。widget の解決と「押せるか」は
             その場で確かめ、click の中で出た失敗は recent_exceptions に残る。
         kind: ``"left"``（既定）/ ``"double"`` / ``"right"``（#24）。既定の左クリックは
-            ``click()`` / ``trigger()`` で押す。それ以外（と ``cell`` 付き）は、Qt の
-            マウスのイベントを widget（表・ツリーなら viewport）に送る。``"right"`` は
-            ``QContextMenuEvent`` も送るので、``customContextMenuRequested`` が出る。
+            ``click()`` / ``trigger()`` で押す。コンボは一覧を開く（``showPopup()``。項目を
+            選ぶのは ``select``、ADR-0007 D7）。``click()`` を持たない部品は、人と同じく
+            中心へのマウスで押す（押す点の重なりも確かめる、D6）。それ以外（と ``cell``
+            付き）は、Qt のマウスのイベントを widget（表・ツリーなら viewport）に送る。
+            ``"right"`` は ``QContextMenuEvent`` も送るので、``customContextMenuRequested``
+            が出る。
             右クリックで開くメニューは ``exec()`` で止まるので、``wait=False`` で積み、
             ``scope="popup"`` で項目を選ぶ。
         cell: 表・ツリー・リストの行の指定（``{"row": N}`` か
@@ -403,6 +406,15 @@ def click_widget(
             focus_like_a_click(button)
             button.click()
 
+    elif isinstance(widget, QComboBox):
+        combo = widget
+
+        def press() -> None:
+            # 部品自身の呼び出しに揃えて一覧を開く（D7）。開くのは待たない（メニューと同じく
+            # scope="popup" の auto-wait が待つ）。開くのが目的なのでアニメーションも止めない
+            focus_like_a_click(combo)
+            combo.showPopup()
+
     elif isinstance(widget, QAction):
         menu = _menu_showing(widget)
         if menu is not None:
@@ -415,6 +427,11 @@ def click_widget(
             press = widget.trigger
     elif hasattr(widget, "click") and callable(widget.click):
         press = widget.click
+    elif isinstance(widget, QWidget):
+        # click() を持たない独自の部品も、人は押せる。中心へのマウスで押す（D6）
+        press, error = _mouse_press(widget, "left", None, result)
+        if error is not None:
+            return error
     else:
         return {
             "success": False,
