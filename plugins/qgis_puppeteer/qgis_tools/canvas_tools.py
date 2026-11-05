@@ -493,7 +493,7 @@ def _resolve_key_target(spec: Any, canvas_selector: Any, iface: Any) -> tuple[An
             return None, {"success": False, "error": "no_focus_widget"}
         return focused, None
     if isinstance(spec, dict):
-        widget, error = ui_tools._resolve_actionable_widget(spec)
+        widget, error = ui_tools._resolve_actionable_widget(spec, operation="key")
         if error is not None:
             return None, error
         return widget, None

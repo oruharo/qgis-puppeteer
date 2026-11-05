@@ -208,13 +208,39 @@ def snapshot_ui(
     return result
 
 
+# 操作の直前に Worker が確かめる条件（ADR-0007 D2.3）。名前は ``_actionability`` の鍵。
+# ``check_actionability`` の ``actionable`` も ``"click"`` の条件で決めるので、Locator が
+# 待ち終えたあとに Worker が別の理由で断るのは、その間に状態が変わったときだけになる。
+_REQUIREMENTS: dict[str, tuple[str, ...]] = {
+    "click": ("visible", "not_covered", "enabled"),
+    "close": ("visible", "not_covered", "enabled"),
+    "set": ("visible", "not_covered", "enabled", "editable"),
+    "key": ("enabled",),
+    "read": (),
+}
+
+# 満たさない条件 → 断る理由。どれも待てば直る（qgis_puppeteer.waiting.RETRYABLE_ERRORS）
+_BLOCKED: dict[str, tuple[str, str]] = {
+    "visible": (
+        "widget_not_visible",
+        "the widget is not shown (another tab, a hidden panel or window); a person cannot reach it",
+    ),
+    "not_covered": (
+        "widget_covered",
+        "a modal dialog is open over the widget; a person would have to close it first",
+    ),
+    "enabled": ("widget_disabled", "the widget is disabled"),
+    "editable": ("widget_readonly", "the widget is read-only"),
+}
+
+
 def _resolve_actionable_widget(
-    selector: dict, *, require_enabled: bool = True
+    selector: dict, *, operation: str
 ) -> tuple[QWidget | None, dict | None]:
-    """Resolve selector and apply common preconditions for click/set 系 RPC。
+    """selector を解決し、``operation`` の条件（``_REQUIREMENTS``）を確かめる。
 
     `_find_widget` 失敗時のエラーコード変換（``selector_ambiguous`` /
-    ``widget_not_found``）と ``isEnabled()`` チェックをまとめる。
+    ``widget_not_found``）と、:func:`_blocked` の確かめをまとめる。
 
     Returns:
         ``(widget, None)`` 成功時、または ``(None, error_dict)`` 失敗時。
@@ -235,15 +261,71 @@ def _resolve_actionable_widget(
             "error": error_code,
             "diagnostics": diagnostics,
         }
+    error = _blocked(widget, operation)
+    if error is not None:
+        return None, error
+    return widget, None
 
-    if require_enabled and not widget.isEnabled():
-        return None, {
+
+def _blocked(widget: Any, operation: str) -> dict | None:
+    """``operation`` の条件のうち、``widget`` が満たさない最初のものを失敗にする。
+
+    人にできない操作は Worker で断る（ADR-0007 D2.3）。Locator は自分の側で待つが、
+    MCP からの呼び出しも同じに守るため。``wait=False`` で積んだ処理は、実行するときにも
+    呼ぶ（前に積んだ処理が ``exec()`` のダイアログを開いていることがある）。
+    満たしていれば None。
+    """
+    state = _actionability(widget)
+    for name in _REQUIREMENTS[operation]:
+        if state[name]:
+            continue
+        code, message = _BLOCKED[name]
+        error: dict[str, Any] = {
             "success": False,
-            "error": "widget_disabled",
+            "error": code,
+            "message": message,
             "widget": _widget_summary(widget),
         }
+        if name == "not_covered":
+            modal = QApplication.activeModalWidget()
+            if modal is not None:
+                error["covered_by"] = {**_widget_summary(modal), "title": modal.windowTitle()}
+        return error
+    return None
 
-    return widget, None
+
+def _checked(widget: Any, operation: str, fn: Callable[[], Any]) -> Callable[[], Any]:
+    """``wait=False`` で積む処理：実行するときに :func:`_blocked` で確かめ直してから ``fn``。"""
+
+    def run() -> Any:
+        error = _blocked(widget, operation)
+        if error is not None:
+            return error
+        return fn()
+
+    return run
+
+
+def _actionability(widget: Any) -> dict[str, bool]:
+    """``widget`` が見えているか・覆われていないか・有効か・書き込めるか。
+
+    ``check_actionability`` と :func:`_blocked` が同じ判断をするための 1 か所。
+    QAction は QWidget でないので isVisible/isEnabled が無いことがある。
+    """
+    try:
+        visible = bool(widget.isVisible()) if hasattr(widget, "isVisible") else True
+    except Exception:  # noqa: BLE001 - Qt 側で例外は想定外だが防御的に
+        visible = False
+    try:
+        enabled = bool(widget.isEnabled()) if hasattr(widget, "isEnabled") else True
+    except Exception:  # noqa: BLE001
+        enabled = False
+    return {
+        "visible": visible,
+        "not_covered": _is_not_covered_by_modal(widget),
+        "enabled": enabled,
+        "editable": _widget_is_writable(widget),
+    }
 
 
 _CLICK_KINDS = ("left", "double", "right")
@@ -287,7 +369,7 @@ def click_widget(
             "error": "invalid_argument",
             "message": f"kind must be one of {_CLICK_KINDS}, not {kind!r}",
         }
-    widget, error = _resolve_actionable_widget(selector)
+    widget, error = _resolve_actionable_widget(selector, operation="click")
     if error is not None:
         return error
 
@@ -323,7 +405,7 @@ def click_widget(
         }
 
     if not wait:
-        queued.run_later(press, what="qgis_click_widget", target=widget)
+        queued.run_later(_checked(widget, "click", press), what="qgis_click_widget", target=widget)
         result["queued"] = True
         return result
     outcome = press()
@@ -452,7 +534,7 @@ def read_rows(params: dict, iface: Any = None) -> dict:
     """
     del iface
     # 読むだけなので、無効な（灰色の）表も読む
-    widget, error = _resolve_actionable_widget(params.get("selector") or {}, require_enabled=False)
+    widget, error = _resolve_actionable_widget(params.get("selector") or {}, operation="read")
     if error is not None:
         return error
     if not isinstance(widget, QAbstractItemView) or widget.model() is None:
@@ -562,7 +644,7 @@ def close_widget(selector: dict, iface: Any = None, *, wait: bool = True) -> dic
         断った窓は ``closed: false``（人が × を押して「キャンセル」したときと同じで、
         失敗ではない）。``wait=False`` では ``closed`` の代わりに ``queued: True``。
     """
-    widget, error = _resolve_actionable_widget(selector)
+    widget, error = _resolve_actionable_widget(selector, operation="close")
     if error is not None:
         return error
     window = widget.window() if isinstance(widget, QWidget) else None
@@ -584,7 +666,9 @@ def close_widget(selector: dict, iface: Any = None, *, wait: bool = True) -> dic
     summary = {**_widget_summary(window), "title": window.windowTitle()}
     result: dict[str, Any] = {"success": True, "window": summary}
     if not wait:
-        queued.run_later(window.close, what="qgis_close_widget", target=window)
+        queued.run_later(
+            _checked(widget, "close", window.close), what="qgis_close_widget", target=window
+        )
         result["queued"] = True
         return result
     result["closed"] = bool(window.close())
@@ -1062,7 +1146,7 @@ def set_widget_value(
         ``value_after`` は無い。
     """
     del iface
-    widget, error = _resolve_actionable_widget(selector)
+    widget, error = _resolve_actionable_widget(selector, operation="set")
     if error is not None:
         return error
     if wait:
@@ -1097,7 +1181,7 @@ def _queue_widget_value(widget: Any, value: Any, *, verify: bool = True, cell: A
     def run() -> dict:
         return _masked(widget, _set_and_verify(widget, value, prepared, verify=verify))
 
-    queued.run_later(run, what="qgis_set_widget_value", target=widget)
+    queued.run_later(_checked(widget, "set", run), what="qgis_set_widget_value", target=widget)
     result: dict[str, Any] = {
         "success": True,
         "queued": True,
@@ -1185,14 +1269,7 @@ def _prepare_widget_value(widget: Any, value: Any) -> dict:  # noqa: C901 - widg
     確かめられる失敗（読み取り専用・範囲外の番号・候補に無い文字・形の違う値）は
     ここで返すので、``wait=False`` でも戻り値で分かる。
     """
-    # readOnly な input への setValue は Qt 側で no-op になる（例: QLineEdit の
-    # setText が値を変えない）が、テスト側からは「成功した」ように見えて
-    # silent な失敗になる。早期に明示エラーで返して原因を見える化する。
-    # `_widget_is_writable` は isReadOnly() を持たない widget には True を返す
-    # ので、QComboBox / QCheckBox 等は影響を受けない。
-    if not _widget_is_writable(widget):
-        return {"success": False, "error": "widget_readonly", "widget": _widget_summary(widget)}
-
+    # 読み取り専用は、呼ぶ前に _blocked が widget_readonly で断っている
     if _is_file_widget(widget):
         return _prepare_file_path(widget, value)
     if isinstance(widget, QLineEdit):
@@ -1465,8 +1542,6 @@ def _prepare_file_path(widget: Any, value: Any) -> dict:
     フォルダはこれから作る場所を指す）。複数ファイル（``GetMultipleFiles``）の
     list は受けない：まずは 1 つのパスだけ。
     """
-    if _file_widget_read_only(widget):
-        return {"success": False, "error": "widget_readonly", "widget": _widget_summary(widget)}
     if not isinstance(value, str):
         return _invalid(widget, value, "a single path (str)")
     path = value
@@ -1678,24 +1753,12 @@ def check_actionability(selector: dict, iface=None) -> dict:
             "diagnostics": diagnostics,
         }
 
-    # QAction は QWidget でないので isVisible/isEnabled が無いケースがある。
-    # 共通のフォールバックとして getattr で吸収する。
-    try:
-        visible = bool(widget.isVisible()) if hasattr(widget, "isVisible") else True
-    except Exception:  # noqa: BLE001 - Qt 側で例外は想定外だが防御的に
-        visible = False
-    try:
-        enabled = bool(widget.isEnabled()) if hasattr(widget, "isEnabled") else True
-    except Exception:  # noqa: BLE001
-        enabled = False
-
-    not_covered = _is_not_covered_by_modal(widget)
-    editable = _widget_is_writable(widget)
-
+    # 操作の直前の Worker の確かめ（_blocked）と同じ判断にする（ADR-0007 D2.4）。
     # `editable` は actionable に含めない: click 系は readOnly でも操作したい
     # （例: 表示専用の状態を click で確認する）。fill 系は Locator 側で
     # `editable` を別途確認する。
-    actionable = visible and enabled and not_covered
+    state = _actionability(widget)
+    actionable = all(state[name] for name in _REQUIREMENTS["click"])
 
     # ADR-0002 §8.3 stable check 用に widget の global geometry を返す。
     # アニメ中のフェードイン / スライド等を Client 側で 2 回比較で吸収する。
@@ -1717,10 +1780,7 @@ def check_actionability(selector: dict, iface=None) -> dict:
 
     return {
         "exists": True,
-        "visible": visible,
-        "enabled": enabled,
-        "not_covered": not_covered,
-        "editable": editable,
+        **state,
         "actionable": actionable,
         "geometry": geometry,
         "widget": _widget_summary(widget),
@@ -1815,6 +1875,11 @@ def _is_not_covered_by_modal(widget: Any) -> bool:
         return True
 
     if widget_for_check is modal:
+        return True
+    window = widget_for_check.window()
+    if window.isVisible() and window.windowType() == Qt.Popup:
+        # 開いているポップアップ（メニュー・コンボの一覧）は、モーダルの上でも人が押せる。
+        # 親の無いメニューは、モーダルの子孫にならない
         return True
     parent = widget_for_check.parentWidget()
     while parent is not None:

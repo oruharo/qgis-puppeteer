@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from pytest_qgis_puppeteer.automation_client import WidgetOperationError
 from pytest_qgis_puppeteer.locator import (
     Locator,
     SelectorAmbiguousError,
@@ -40,7 +41,10 @@ class _FakeClient:
             raise AssertionError(
                 f"unexpected call: {command} (no response queued)",
             )
-        return queue.pop(0)
+        value = queue.pop(0)
+        if isinstance(value, Exception):
+            raise value  # 本物のクライアントは success: false を例外にする
+        return value
 
     def check_actionability(
         self, selector: dict[str, Any], *, instance: str | None = None
@@ -343,6 +347,82 @@ class TestAutoWaitClick:
         assert exc_info.value.last_check["enabled"] is False
         # click_widget は呼ばれていない
         assert all(c[0] == "qgis_check_actionability" for c in client.calls)
+
+
+class TestRetryOnRefusal:
+    """ADR-0007 D2.5: Worker が待てば直る理由で断ったら、待ち直して試す。"""
+
+    _READY = {
+        "exists": True,
+        "visible": True,
+        "enabled": True,
+        "not_covered": True,
+        "editable": True,
+        "actionable": True,
+    }
+
+    @staticmethod
+    def _refused(error: str) -> WidgetOperationError:
+        return WidgetOperationError("qgis_click_widget", {"success": False, "error": error})
+
+    def test_a_retryable_refusal_waits_and_tries_again(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """待ち終えたあとにモーダルが開いて断られても、閉じれば押せる。"""
+        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda _s: None)
+        client = _FakeClient(
+            {
+                "qgis_check_actionability": [self._READY] * 2,
+                "qgis_click_widget": [self._refused("widget_covered"), {"success": True}],
+            }
+        )
+        loc = Locator(client, {"object_name": "ok"})
+
+        assert loc.click() == {"success": True}
+        assert [c[0] for c in client.calls] == [
+            "qgis_check_actionability",
+            "qgis_click_widget",
+            "qgis_check_actionability",
+            "qgis_click_widget",
+        ]
+
+    def test_a_refusal_waiting_cannot_fix_fails_at_once(self) -> None:
+        client = _FakeClient(
+            {
+                "qgis_check_actionability": [self._READY],
+                "qgis_set_widget_value": [
+                    WidgetOperationError(
+                        "qgis_set_widget_value", {"success": False, "error": "invalid_value"}
+                    )
+                ],
+            }
+        )
+        loc = Locator(client, {"object_name": "ok"})
+
+        with pytest.raises(WidgetOperationError) as exc_info:
+            loc.fill("x")
+        assert exc_info.value.error == "invalid_value"
+        assert len(client.calls) == 2
+
+    def test_the_last_refusal_is_raised_when_time_runs_out(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """押す点がずっと重なっていれば、時間切れで point_covered のまま失敗する。"""
+        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda _s: None)
+        ticks = iter([0.0, 0.0, 0.0, 0.6, 0.6, 0.6, 1.2])
+        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.monotonic", lambda: next(ticks))
+        client = _FakeClient(
+            {
+                "qgis_check_actionability": [self._READY] * 2,
+                "qgis_click_widget": [self._refused("point_covered")] * 2,
+            }
+        )
+        loc = Locator(client, {"object_name": "ok"}, default_timeout_s=1.0)
+
+        with pytest.raises(WidgetOperationError) as exc_info:
+            loc.click(cell={"row": 0})
+        assert exc_info.value.error == "point_covered"
+        assert [c[0] for c in client.calls].count("qgis_click_widget") == 2
 
 
 class TestSelectorAmbiguous:

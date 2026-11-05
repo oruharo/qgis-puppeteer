@@ -29,6 +29,11 @@ not_covered）が揃うまで待つ。timeout は既定 5 秒、poll 間隔は 2
 timeout 時は `WidgetNotActionableError` を上げる。例外には最後の
 actionability 結果が `last_check` 属性で残るので、テスト失敗時に
 「どの項目で落ちたか」を診断バンドルに出せる。
+
+Worker も操作の直前に同じ判断で確かめ、人にできない操作は断る（ADR-0007 D2）。
+待ち終えてから操作までの間に状態が変わって、待てば直る理由（見えない・覆われている・
+押す点が重なっている など。`qgis_puppeteer.waiting.RETRYABLE_ERRORS`）で断られたら、
+timeout まで待ち直して試す。時間切れなら最後の `WidgetOperationError` を上げる。
 """
 
 from __future__ import annotations
@@ -38,9 +43,13 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from qgis_puppeteer.selector_match import find_in_snapshot
-from qgis_puppeteer.waiting import count_from_check, count_selector, node_value
+from qgis_puppeteer.waiting import RETRYABLE_ERRORS, count_from_check, count_selector, node_value
+
+from pytest_qgis_puppeteer.automation_client import WidgetOperationError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from pytest_qgis_puppeteer.automation_client import E2EAutomationClient
 
 logger = logging.getLogger("pytest_qgis_puppeteer.locator")
@@ -203,9 +212,11 @@ class Locator:
 
         押せなければ ``WidgetOperationError``（#23）。
         """
-        self._wait_actionable(timeout_s=timeout_s)
-        return self._client.click_widget(
-            self._effective_selector(), wait=wait, kind=kind, cell=cell, instance=self._instance
+        return self._act(
+            lambda: self._client.click_widget(
+                self._effective_selector(), wait=wait, kind=kind, cell=cell, instance=self._instance
+            ),
+            timeout_s=timeout_s,
         )
 
     def dblclick(
@@ -275,9 +286,11 @@ class Locator:
 
             qgis.locator({"scope": "any", "title": "属性"}).close()
         """
-        self._wait_actionable(timeout_s=timeout_s)
-        return self._client.close_widget(
-            self._effective_selector(), wait=wait, instance=self._instance
+        return self._act(
+            lambda: self._client.close_widget(
+                self._effective_selector(), wait=wait, instance=self._instance
+            ),
+            timeout_s=timeout_s,
         )
 
     def fill(
@@ -302,9 +315,12 @@ class Locator:
         無視した）``WidgetOperationError``（#23）。``verify=False`` で比べない。
         ほかの値の設定（``select`` / ``check`` / ``uncheck``）も同じ。
         """
-        self._wait_actionable(timeout_s=timeout_s, require_editable=True)
-        return self._client.set_widget_value(
-            self._effective_selector(), value, wait=wait, verify=verify, instance=self._instance
+        return self._act(
+            lambda: self._client.set_widget_value(
+                self._effective_selector(), value, wait=wait, verify=verify, instance=self._instance
+            ),
+            timeout_s=timeout_s,
+            require_editable=True,
         )
 
     def select(
@@ -320,9 +336,11 @@ class Locator:
         ComboBox / Tab / List は ``isReadOnly`` を持たないため ``editable`` は
         要求しない（`set_widget_value` の guard も pass する）。
         """
-        self._wait_actionable(timeout_s=timeout_s)
-        return self._client.set_widget_value(
-            self._effective_selector(), value, wait=wait, verify=verify, instance=self._instance
+        return self._act(
+            lambda: self._client.set_widget_value(
+                self._effective_selector(), value, wait=wait, verify=verify, instance=self._instance
+            ),
+            timeout_s=timeout_s,
         )
 
     def check(
@@ -345,14 +363,16 @@ class Locator:
         ``WidgetOperationError``（``cell_not_checkable`` / ``cell_disabled`` など）。
         畳まれた段は開く。人のクリックと同じく ``itemChanged`` / ``dataChanged`` が出る。
         """
-        self._wait_actionable(timeout_s=timeout_s)
-        return self._client.set_widget_value(
-            self._effective_selector(),
-            True,
-            wait=wait,
-            verify=verify,
-            cell=cell,
-            instance=self._instance,
+        return self._act(
+            lambda: self._client.set_widget_value(
+                self._effective_selector(),
+                True,
+                wait=wait,
+                verify=verify,
+                cell=cell,
+                instance=self._instance,
+            ),
+            timeout_s=timeout_s,
         )
 
     def uncheck(
@@ -368,14 +388,16 @@ class Locator:
         グループの中で排他のラジオボタンは、外せないので ``WidgetOperationError``。
         ``cell`` は :meth:`check` と同じ。
         """
-        self._wait_actionable(timeout_s=timeout_s)
-        return self._client.set_widget_value(
-            self._effective_selector(),
-            False,
-            wait=wait,
-            verify=verify,
-            cell=cell,
-            instance=self._instance,
+        return self._act(
+            lambda: self._client.set_widget_value(
+                self._effective_selector(),
+                False,
+                wait=wait,
+                verify=verify,
+                cell=cell,
+                instance=self._instance,
+            ),
+            timeout_s=timeout_s,
         )
 
     # ------------------------------------------------------------
@@ -452,6 +474,33 @@ class Locator:
         actionability を返す。
         """
         return self._client.check_actionability(self._effective_selector(), instance=self._instance)
+
+    def _act(
+        self,
+        operation: Callable[[], dict[str, Any]],
+        *,
+        timeout_s: float | None,
+        require_editable: bool = False,
+    ) -> dict[str, Any]:
+        """操作できるまで待って ``operation`` を呼ぶ。待てば直る理由で断られたら試し直す。
+
+        Worker は操作の直前に確かめ直すので、待ち終えてから呼ぶまでの間に状態が
+        変わると断られる（ADR-0007 D2.5）。理由が ``RETRYABLE_ERRORS`` なら、残りの
+        時間で待ち直してもう一度呼ぶ。直らない理由と時間切れは、その
+        ``WidgetOperationError`` をそのまま上げる。
+        """
+        effective_timeout = self._default_timeout_s if timeout_s is None else float(timeout_s)
+        deadline = time.monotonic() + effective_timeout
+        while True:
+            remaining = max(0.0, deadline - time.monotonic())
+            self._wait_actionable(timeout_s=remaining, require_editable=require_editable)
+            try:
+                return operation()
+            except WidgetOperationError as exc:
+                if exc.error not in RETRYABLE_ERRORS or time.monotonic() >= deadline:
+                    raise
+                logger.debug("Worker refused (%s); waiting again: %s", exc.error, self._selector)
+                time.sleep(self._poll_interval_s)
 
     def _wait_actionable(
         self,
