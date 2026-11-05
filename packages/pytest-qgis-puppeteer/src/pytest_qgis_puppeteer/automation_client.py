@@ -883,18 +883,35 @@ class E2EAutomationClient:
         *,
         wait: bool = True,
         verify: bool = True,
+        commit: bool = True,
         instance: str | None = None,
     ) -> dict[str, Any]:
-        """`qgis_fill` を呼ぶ：入力欄に値を入れる（ADR-0007 D1 の人の操作の段）。
+        """`qgis_fill` を呼ぶ：人と同じく入力欄に打ち、欄を離れる（ADR-0007 D1・D4）。
 
         入力欄・スピンボックス・日付・時刻・``QgsFileWidget`` が相手。ほかの部品は
         ``wrong_method``。``wait`` / ``verify`` と戻り値は :meth:`set_value` と同じ。
+        ``commit=False`` は欄に残る（離れるには :meth:`blur`）。
         通常は待ってくれる ``Locator.fill`` を使う。
 
         Raises:
-            WidgetOperationError: 入れられなかった、または入った値が違った（#23）。
+            WidgetOperationError: 入れられなかった（途中の入力は ``input_not_acceptable``、
+                人には打てない値は ``no_user_path``）、または入った値が違った（#23）。
         """
-        return self._value_operation("qgis_fill", selector, value, wait, verify, None, instance)
+        return self._value_operation(
+            "qgis_fill", selector, value, wait, verify, None, instance, commit=commit
+        )
+
+    def blur(self, selector: dict[str, Any], *, instance: str | None = None) -> dict[str, Any]:
+        """`qgis_blur` を呼ぶ：欄を離れる（``fill(commit=False)`` のあと）。
+
+        フォーカスがその部品の中に無ければ何もしない（``left: False``）。
+
+        Raises:
+            WidgetOperationError: 途中の入力で確定しなかった（``input_not_acceptable``）など。
+        """
+        result = self.call("qgis_blur", {"selector": selector}, instance=instance)
+        _raise_for_widget_result("qgis_blur", result)
+        return result
 
     def select(
         self,
@@ -988,12 +1005,16 @@ class E2EAutomationClient:
         verify: bool,
         cell: dict[str, Any] | int | None,
         instance: str | None,
+        *,
+        commit: bool = True,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {"selector": selector}
         if command not in ("qgis_check", "qgis_uncheck"):
             params["value"] = value
         if not verify:
             params["verify"] = False
+        if not commit:
+            params["commit"] = False
         if cell is not None:
             params["cell"] = cell
         result = self.call(command, _with_wait(params, wait), instance=instance)

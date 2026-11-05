@@ -203,6 +203,19 @@ class TestCommandWiring:
         ]
         assert inner.call.await_args_list[0].kwargs == {"instance": "x"}
 
+    def test_fill_sends_commit_only_when_false_and_blur_sends_the_selector(self) -> None:
+        e2e, inner = _make_client([{"success": True}, {"success": True}, {"left": True}])
+        sel = {"object_name": "n"}
+        e2e.fill(sel, "a")
+        e2e.fill(sel, "a", commit=False)
+        e2e.blur(sel)
+        sent = [(c.args[0], c.args[1]) for c in inner.call.await_args_list]
+        assert sent == [
+            ("qgis_fill", {"selector": sel, "value": "a"}),
+            ("qgis_fill", {"selector": sel, "value": "a", "commit": False}),
+            ("qgis_blur", {"selector": sel}),
+        ]
+
     def test_check_actionability_sends_the_operation_only_when_given(self) -> None:
         e2e, inner = _make_client([{"actionable": True}] * 2)
         e2e.check_actionability({"object_name": "n"})

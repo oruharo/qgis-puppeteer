@@ -304,24 +304,51 @@ class Locator:
         timeout_s: float | None = None,
         wait: bool = True,
         verify: bool = True,
+        commit: bool = True,
     ) -> dict[str, Any]:
-        """入力欄に値を入れる（ADR-0007 D1 の人の操作の段）。
+        """人と同じく入力欄に打ち、欄を離れる（ADR-0007 D1 の人の操作の段、D4）。
 
         入力欄・スピンボックス・日付・時刻・``QgsFileWidget`` が相手。見えて、モーダルに
         覆われず、有効で、読み取り専用でなくなるまで待つ。ほかの部品は
         ``WidgetOperationError``（``wrong_method``、hint に合うメソッド）。
         テストの前提の値を入れるだけなら :meth:`set_value`。
 
-        入れたあとに値を読み直し、頼んだ値と違えば（Qt が黙って丸めた・切り詰めた・
-        無視した）``WidgetOperationError``（#23）。``verify=False`` で比べない。
+        人が欄を押して全体を選んで打ち、欄を離れたのと同じ合図が出る（``textEdited``、
+        離れたときの ``editingFinished``。``keyboardTracking`` が off のスピンボックスにも
+        値が入る）。Playwright の ``fill`` と違い、既定で欄を離れる。``commit=False`` は
+        欄に残る（補完の候補を見る、``press("Enter")`` で確定する など）。離れるには
+        :meth:`blur`。途中の入力（validator が「途中」と見る文字）は
+        ``input_not_acceptable``、表示の書式で表せない日付などは ``no_user_path``。
+
+        入れたあとに値を読み直し、頼んだ値と違えば（validator が受け付けない、
+        ``maxLength`` で切れた）``WidgetOperationError``（#23）。``verify=False`` で比べない。
+        ``commit=False`` で読み直すのは欄の文字。
         ほかの値の操作（``select`` / ``check`` / ``uncheck`` / ``set_value``）も同じ。
         """
         return self._act(
             lambda: self._client.fill(
-                self._effective_selector(), value, wait=wait, verify=verify, instance=self._instance
+                self._effective_selector(),
+                value,
+                wait=wait,
+                verify=verify,
+                commit=commit,
+                instance=self._instance,
             ),
             timeout_s=timeout_s,
             operation="fill",
+        )
+
+    def blur(self, *, timeout_s: float | None = None) -> dict[str, Any]:
+        """欄を離れる（``fill(commit=False)`` のあと、ADR-0007 D4）。
+
+        :meth:`fill` の確定と同じく、補完の一覧を閉じてから離れる。フォーカスがこの部品の
+        中に無ければ何もしない（戻り値の ``left`` が False）。途中の入力なら
+        ``WidgetOperationError``（``input_not_acceptable``）。部品が 1 つに決まるまで待つ。
+        """
+        return self._act(
+            lambda: self._client.blur(self._effective_selector(), instance=self._instance),
+            timeout_s=timeout_s,
+            operation="blur",
         )
 
     def select(

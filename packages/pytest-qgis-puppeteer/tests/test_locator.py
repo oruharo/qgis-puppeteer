@@ -93,6 +93,7 @@ class _FakeClient:
         wait: bool = True,
         verify: bool = True,
         cell: Any = None,
+        commit: bool = True,
         instance: str | None = None,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {"selector": selector}
@@ -102,6 +103,8 @@ class _FakeClient:
             params["wait"] = False
         if not verify:
             params["verify"] = False
+        if not commit:
+            params["commit"] = False
         if cell is not None:
             params["cell"] = cell
         self.calls.append((command, params, instance))
@@ -121,6 +124,10 @@ class _FakeClient:
 
     def set_value(self, selector: dict[str, Any], value: Any, **kwargs: Any) -> dict[str, Any]:
         return self._value("qgis_set_value", selector, value, **kwargs)
+
+    def blur(self, selector: dict[str, Any], *, instance: str | None = None) -> dict[str, Any]:
+        self.calls.append(("qgis_blur", {"selector": selector}, instance))
+        return self._take("qgis_blur")
 
     def snapshot_ui(
         self,
@@ -687,6 +694,30 @@ class TestAutoWaitVariants:
         last = client.calls[-1]
         assert last[0] == "qgis_fill"
         assert last[1]["value"] == "haruo"
+
+    def test_fill_commit_false_and_blur(self) -> None:
+        """ADR-0007 D4: commit=False は欄に残り、blur で離れる。"""
+        client = _FakeClient(
+            {
+                "qgis_check_actionability": [self._ok_check(), self._ok_check()],
+                "qgis_fill": [{"success": True}],
+                "qgis_blur": [{"success": True, "left": True}],
+            }
+        )
+        loc = Locator(client, {"object_name": "name_input"})
+        loc.fill("draft", commit=False)
+        assert loc.blur()["left"] is True
+        sent = [c for c in client.calls if c[0] != "qgis_check_actionability"]
+        assert sent == [
+            (
+                "qgis_fill",
+                {"selector": {"object_name": "name_input"}, "value": "draft", "commit": False},
+                None,
+            ),
+            ("qgis_blur", {"selector": {"object_name": "name_input"}}, None),
+        ]
+        checks = [c[1].get("operation") for c in client.calls if c[0] == "qgis_check_actionability"]
+        assert checks == ["fill", "blur"]
 
     def test_select_calls_qgis_select(self) -> None:
         client = _FakeClient(

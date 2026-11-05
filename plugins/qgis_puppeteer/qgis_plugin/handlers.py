@@ -189,7 +189,9 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
         iface,
         wait=params.get("wait", True),
         verify=params.get("verify", True),
+        commit=params.get("commit", True),
     )
+    handlers["qgis_blur"] = lambda params: ui_tools.blur(params["selector"], iface)
     handlers["qgis_select"] = lambda params: ui_tools.select(
         params["selector"],
         params["value"],

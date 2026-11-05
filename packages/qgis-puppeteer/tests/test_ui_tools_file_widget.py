@@ -24,7 +24,7 @@ def results() -> dict[str, Any]:
         """
 from qgis.PyQt.QtWidgets import QWidget, QVBoxLayout
 from qgis.gui import QgsFileWidget
-from qgis_puppeteer.qgis_tools.ui_tools import check_actionability, set_value
+from qgis_puppeteer.qgis_tools.ui_tools import check_actionability, fill, set_value
 
 host = QWidget()
 host.setObjectName("host")
@@ -58,6 +58,15 @@ RESULT["open"] = set_value(sel("open"), "/data/trace.gpkg")
 RESULT["open_prior"] = set_value(sel("open"), "/data/other.gpkg")["prior_value"]
 RESULT["list_refused"] = set_value(sel("many"), ["a", "b"])
 RESULT["number_refused"] = set_value(sel("open"), 5)
+# 人の道：中の入力欄に打つ（ADR-0007 D3）
+changed = []
+widgets["save"].fileChanged.connect(changed.append)
+RESULT["fill"] = fill(sel("save"), "C:/typed/a.pdf")
+RESULT["fill_changed"] = changed
+# リンク表示では中の入力欄が見えないので、人の道が無い
+widgets["folder"].setUseLink(True)
+RESULT["fill_link"] = fill(sel("folder"), "D:/x")
+widgets["folder"].setUseLink(False)
 # setReadOnly(True) は（3.34 では）中の入力欄とボタンを無効にするだけで、部品自身は
 # 有効なまま。それでも断ること
 widgets["open"].setReadOnly(True)
@@ -100,6 +109,19 @@ def test_a_folder_and_a_missing_path_are_accepted(results: dict[str, Any]) -> No
 def test_only_a_single_path_string_is_accepted(results: dict[str, Any]) -> None:
     assert results["list_refused"]["error"] == "invalid_value"
     assert results["number_refused"]["error"] == "invalid_value"
+
+
+def test_fill_types_the_path_into_the_inner_field(results: dict[str, Any]) -> None:
+    """setFilePath と違い、人が打ったのと同じく fileChanged が出る。"""
+    assert results["fill"]["success"] is True
+    assert results["fill"]["value_after"] == "C:/typed/a.pdf"
+    assert results["fill_changed"]
+    assert results["fill_changed"][-1] == "C:/typed/a.pdf"
+
+
+def test_a_file_widget_shown_as_a_link_has_no_user_path(results: dict[str, Any]) -> None:
+    assert results["fill_link"]["error"] == "no_user_path"
+    assert "set_value" in results["fill_link"]["hint"]
 
 
 def test_a_read_only_file_widget_is_refused(results: dict[str, Any]) -> None:

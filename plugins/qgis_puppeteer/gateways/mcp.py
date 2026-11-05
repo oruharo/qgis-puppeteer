@@ -148,7 +148,7 @@ _MUTATE_ARBITRARY = ToolAnnotations(
 _MUTATE_WIDGET_VALUE = ToolAnnotations(
     read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=True
 )
-"""値の設定自体は冪等だが、signal 経由で任意の処理が走りうる（qgis_set_value）。"""
+"""2 度目は何も変えないが、signal 経由で任意の処理が走りうる（qgis_set_value / qgis_blur）。"""
 
 _MUTATE_WIDGET_INPUT = ToolAnnotations(
     read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True
@@ -1820,9 +1820,10 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         value: Any,
         wait: bool = True,
         verify: bool = True,
+        commit: bool = True,
         instance: InstanceArg = None,
     ) -> str | CallToolResult:
-        """入力欄に値を入れる。人の代わりに打つときはこれ（Locator の fill）。
+        """入力欄に人と同じく打ち、欄を離れる。人の代わりに打つときはこれ（Locator の fill）。
 
         入力欄（LineEdit / TextEdit）・スピンボックス・日付（"yyyy-MM-dd"）・時刻
         （"HH:mm:ss"）・日時（"yyyy-MM-ddTHH:mm:ss"）・QGIS のファイル・フォルダ選択の部品
@@ -1832,11 +1833,37 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         待つ）、読み取り専用は widget_readonly。入れたあとの値を value_after に返し、頼んだ値と
         違えば value_not_applied（verify=false で比べない）。
 
+        人が欄を押して打ち、欄を離れたのと同じ合図が出る（確定の editingFinished も）。
+        途中の入力（validator が受け付けない形）は input_not_acceptable、表示の書式で
+        打てない日付は no_user_path。commit=false は欄に残る（補完の候補を見る、
+        qgis_canvas_key で Enter を押すなど）。離れるには qgis_blur。操作のあと、元の
+        アクティブな窓とフォーカスへ戻す（人が QGIS で打っていた欄へ打鍵が戻る）。
+
         wait=false は値を入れる処理を積んですぐ返す（値の変更で確認が出る場合。
         qgis_click_widget と同じ）。積んだ処理の失敗は qgis_get_recent_exceptions に残る。
         """
         return await _value_operation(
-            ctx, "qgis_fill", selector, value, wait, verify, None, instance
+            ctx, "qgis_fill", selector, value, wait, verify, None, instance, commit=commit
+        )
+
+    @mcp.tool(title="欄を離れる", annotations=_MUTATE_WIDGET_VALUE, structured_output=False)
+    async def qgis_blur(
+        ctx: Context,
+        selector: SelectorArg,
+        instance: InstanceArg = None,
+    ) -> str | CallToolResult:
+        """欄を離れる（qgis_fill(commit=false) のあと。Locator の blur）。
+
+        qgis_fill の確定と同じく、補完の一覧を閉じてから離れ、editingFinished が出る。
+        フォーカスがその部品の中に無ければ何もしない（left: false）。途中の入力なら
+        input_not_acceptable。
+        """
+        return await _call(
+            ctx,
+            "qgis_blur",
+            {"selector": selector},
+            instance=instance,
+            present=_present_widget_result,
         )
 
     @mcp.tool(
@@ -1941,12 +1968,16 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         verify: bool,
         cell: dict[str, Any] | int | None,
         instance: str | None,
+        *,
+        commit: bool = True,
     ) -> str | CallToolResult:
         params: dict[str, Any] = {"selector": selector}
         if command not in ("qgis_check", "qgis_uncheck"):
             params["value"] = value
         if not verify:
             params["verify"] = False
+        if not commit:
+            params["commit"] = False
         if cell is not None:
             params["cell"] = cell
         return await _call(

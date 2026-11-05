@@ -95,6 +95,7 @@ def _install_fake_tools() -> dict[str, Any]:
     ui_tools.click_widget = _CallRecorder({"success": True})
     for name in ("fill", "select", "check", "uncheck", "set_value"):
         setattr(ui_tools, name, _CallRecorder({"success": True}))
+    ui_tools.blur = _CallRecorder({"success": True, "left": True})
     ui_tools.close_widget = _CallRecorder({"success": True})
     ui_tools.read_rows = _CallRecorder({"success": True, "rows": []})
     ui_tools.check_actionability = _CallRecorder({"actionable": True})
@@ -464,8 +465,23 @@ class TestUiHandlers:
         handlers = build_handlers(None)
         handlers["qgis_fill"]({"selector": {"name": "x"}, "value": 1, "wait": False})
         handlers["qgis_select"]({"selector": {"name": "x"}, "value": 1, "verify": False})
-        assert fake_tools["ui"].fill.calls[0][1] == {"wait": False, "verify": True}
+        assert fake_tools["ui"].fill.calls[0][1] == {
+            "wait": False,
+            "verify": True,
+            "commit": True,
+        }
         assert fake_tools["ui"].select.calls[0][1] == {"wait": True, "verify": False}
+
+    def test_fill_passes_commit_and_blur_takes_only_the_selector(
+        self, fake_tools: dict[str, Any]
+    ) -> None:
+        """ADR-0007 D4: fill(commit=False) は欄に残り、blur で離れる。"""
+        build_handlers = _import_build_handlers()
+        handlers = build_handlers(None)
+        handlers["qgis_fill"]({"selector": {"name": "x"}, "value": "a", "commit": False})
+        handlers["qgis_blur"]({"selector": {"name": "x"}})
+        assert fake_tools["ui"].fill.calls[0][1]["commit"] is False
+        assert fake_tools["ui"].blur.calls[0] == (({"name": "x"}, None), {})
 
     @pytest.mark.parametrize("name", ["check", "uncheck"])
     def test_check_and_uncheck_take_no_value_but_a_cell(
@@ -651,6 +667,7 @@ class TestHandlerInventory:
             "qgis_check",
             "qgis_uncheck",
             "qgis_set_value",
+            "qgis_blur",
             "qgis_close_widget",
             "qgis_read_rows",
             "qgis_check_actionability",

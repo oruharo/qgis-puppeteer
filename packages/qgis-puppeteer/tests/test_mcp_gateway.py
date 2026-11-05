@@ -782,6 +782,7 @@ class TestMcpGatewayToolInventory:
             "qgis_check",
             "qgis_uncheck",
             "qgis_set_value",
+            "qgis_blur",
             "qgis_close_widget",
             "qgis_read_rows",
             "qgis_check_actionability",
@@ -901,6 +902,22 @@ class TestMcpGatewayWidgetFailures:
         assert payload["error"]["code"] == "value_not_applied"
         assert payload["error"]["details"] == {"value_after": 99}
         assert seen == {"selector": {"object_name": "n"}, "value": 150}
+
+    def test_commit_false_is_passed_and_blur_sends_the_selector(self) -> None:
+        """ADR-0007 D4"""
+        _, seen = self._call(
+            "qgis_fill",
+            {"success": True, "value_after": "a"},
+            selector={"object_name": "n"},
+            value="a",
+            commit=False,
+        )
+        assert seen == {"selector": {"object_name": "n"}, "value": "a", "commit": False}
+        result, seen = self._call(
+            "qgis_blur", {"success": True, "left": True}, selector={"object_name": "n"}
+        )
+        assert not result.is_error
+        assert seen == {"selector": {"object_name": "n"}}
 
     def test_verify_false_is_passed(self) -> None:
         result, seen = self._call(
@@ -1870,6 +1887,7 @@ class TestMcpGatewayToolDescriptors:
             "qgis_check",
             "qgis_uncheck",
             "qgis_set_value",
+            "qgis_blur",  # 離れたときの editingFinished で何が走るかはアプリ次第
             "qgis_close_widget",  # closeEvent で何が起きるかは窓次第（#34）
             # 地図のマップツールが何をするかは呼び出し次第（#26）
             "qgis_canvas_mouse",

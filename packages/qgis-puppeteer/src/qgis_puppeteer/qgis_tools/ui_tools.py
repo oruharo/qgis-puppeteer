@@ -26,6 +26,7 @@ from qgis.PyQt.QtGui import QContextMenuEvent, QGuiApplication, QKeyEvent, QMous
 from qgis.PyQt.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
+    QAbstractSpinBox,
     QAction,
     QApplication,
     QCheckBox,
@@ -228,6 +229,8 @@ _REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "uncheck": ("visible", "not_covered", "enabled", "editable"),
     # 状況作りは見えるか・覆われているかを確かめない（見えていないタブの欄に前提を入れる、D5）
     "set_value": ("enabled", "editable"),
+    # 欄を離れるだけ。フォーカスがその中に無ければ何もしない（ADR-0007 D4）
+    "blur": (),
     "key": ("enabled",),
     "read": (),
 }
@@ -785,7 +788,7 @@ def acting_as_a_person(widget: QWidget, *, restore: bool) -> Iterator[dict]:
     finally:
         if restore:
             _settle(window)
-            info["restored"] = _give_back(app, before, before_focus, modal, popup)
+            info["restored"] = _give_back(app, before, before_focus, modal, popup, widget)
 
 
 def _settle(window: QWidget) -> None:
@@ -805,8 +808,14 @@ def _settle(window: QWidget) -> None:
         )
 
 
-def _give_back(app: Any, before: Any, before_focus: Any, modal: Any, popup: Any) -> bool:
-    """:func:`acting_as_a_person` の戻し方。戻したら True。"""
+def _give_back(
+    app: Any, before: Any, before_focus: Any, modal: Any, popup: Any, widget: Any
+) -> bool:
+    """:func:`acting_as_a_person` の戻し方。戻したら True。
+
+    操作した部品（とその中）へはフォーカスを戻さない（``fill(commit=False)`` のあとの
+    ``fill`` / ``blur`` は、その欄を離れるのが目的）。
+    """
     if app.activeModalWidget() is not modal or app.activePopupWidget() is not popup:
         return False
     if before is None:
@@ -820,9 +829,18 @@ def _give_back(app: Any, before: Any, before_focus: Any, modal: Any, popup: Any)
         and _alive_and_shown(before_focus)
         and before_focus.isEnabled()
         and before_focus.window() is before
+        and not _within(before_focus, widget)
     ):
         before_focus.setFocus(Qt.OtherFocusReason)
     return True
+
+
+def _within(focus: Any, widget: Any) -> bool:
+    """``focus`` が ``widget`` そのものか、その中の部品か。"""
+    try:
+        return focus is widget or bool(widget.isAncestorOf(focus))
+    except RuntimeError:  # C++ の側が消えた
+        return False
 
 
 def _alive_and_shown(widget: Any) -> bool:
@@ -1231,15 +1249,67 @@ def _row_hidden(view: QAbstractItemView, row: int, root: Any) -> bool:
     return False
 
 
-def fill(selector: dict, value: Any, iface=None, *, wait: bool = True, verify: bool = True) -> dict:
-    """入力欄に値を入れる（ADR-0007 D1 の人の操作の段）。
+def fill(
+    selector: dict,
+    value: Any,
+    iface=None,
+    *,
+    wait: bool = True,
+    verify: bool = True,
+    commit: bool = True,
+) -> dict:
+    """人と同じく入力欄に打つ（ADR-0007 D1 の人の操作の段、D3・D4）。
 
     入力欄（``QLineEdit`` / ``QTextEdit`` / ``QPlainTextEdit``）、スピンボックス、日付・時刻、
     QGIS の ``QgsFileWidget`` が相手。ほかの部品は ``wrong_method`` で断る。
     値の形と ``wait`` / ``verify`` は :func:`set_value` と同じ。
+
+    人がその欄を押し、全体を選んで打ち、欄を離れたのと同じ道を通る（窓をアクティブにし、
+    ``selectAll()`` → ``insert()``、補完の一覧を閉じて ``clearFocus()``）。``textEdited`` と、
+    離れたときの ``editingFinished`` が出る。validator・``maxLength``・``inputMask`` も
+    人と同じく効く（受け付けない文字は入らず、読み直しで ``value_not_applied``）。
+    スピンボックスは ``textFromValue``、日付・時刻は部品の locale と表示の書式で打つ。
+    表示の書式で表せない日付・時刻（2 桁の年など）とリンク表示の ``QgsFileWidget`` は、
+    人の道が無いので ``no_user_path``（前提を入れるなら :func:`set_value`）。
+    欄を離れるときに途中の入力（validator が「途中」と見る、``inputMask`` が埋まって
+    いない）なら、確定の合図が出ないので ``input_not_acceptable``。
+    操作のあと、元のアクティブな窓とフォーカスへ戻す（D8。結果の ``window_restored``）。
+
+    Args:
+        commit: False なら欄を離れずに残る（補完の候補を見る、``Enter`` で確定する
+            など）。読み直すのは欄の文字。窓とフォーカスは戻さない。離れるには :func:`blur`。
     """
     del iface
-    return _value_operation("fill", selector, value, wait=wait, verify=verify)
+    return _value_operation("fill", selector, value, wait=wait, verify=verify, commit=commit)
+
+
+def blur(selector: dict, iface=None) -> dict:
+    """欄を離れる（``fill(commit=False)`` のあと。ADR-0007 D4）。
+
+    :func:`fill` の確定と同じく、補完の一覧を閉じてから ``clearFocus()`` する。途中の
+    入力なら ``input_not_acceptable``。フォーカスがその部品の中に無ければ何もしない
+    （``left: False``）。離れたあと、元のアクティブな窓とフォーカスへ戻す（離れた欄へは
+    戻さない）。
+    """
+    del iface
+    widget, error = _resolve_actionable_widget(selector, operation="blur")
+    if error is not None:
+        return {**error, "operation": "blur"}
+    result: dict[str, Any] = {
+        "success": True,
+        "operation": "blur",
+        "widget": _widget_summary(widget),
+        "left": False,
+    }
+    focus = QApplication.focusWidget()
+    if focus is None or not _within(focus, widget):
+        return result
+    with acting_as_a_person(widget, restore=True) as info:
+        refused = _leave(widget, _typing_field(widget))
+    result.update(left=True, value_after=_read_value(widget), **_window_keys(info))
+    if refused is not None:
+        result = {**result, **refused}
+    return _masked(widget, result)
 
 
 def select(
@@ -1340,7 +1410,14 @@ _METHOD_FOR = {"input": "fill", "choice": "select", "toggle": "check / uncheck"}
 
 
 def _value_operation(
-    operation: str, selector: dict, value: Any, *, wait: bool, verify: bool, cell: Any = None
+    operation: str,
+    selector: dict,
+    value: Any,
+    *,
+    wait: bool,
+    verify: bool,
+    cell: Any = None,
+    commit: bool = True,
 ) -> dict:
     """値の操作の本体。部品と操作が合うか・人にできるかを確かめてから入れる。
 
@@ -1353,10 +1430,16 @@ def _value_operation(
         error = _blocked(widget, operation)
     if error is not None:
         result = error
-    elif wait:
-        result = _apply_widget_value(widget, value, verify=verify, cell=cell)
     else:
-        result = _queue_widget_value(widget, value, verify=verify, cell=cell, operation=operation)
+        prepared = _prepare(widget, value, cell, operation=operation, commit=commit)
+        if "error" in prepared:
+            result = _masked(widget, prepared)
+        elif wait:
+            result = _masked(widget, _set_and_verify(widget, value, prepared, verify=verify))
+        else:
+            result = _queue_widget_value(
+                widget, value, prepared, verify=verify, operation=operation
+            )
     return {**result, "operation": operation}
 
 
@@ -1407,21 +1490,10 @@ _DATETIME_FORMAT = "yyyy-MM-ddTHH:mm:ss"
 _BOOL_STRINGS = {"true": True, "false": False}
 
 
-def _apply_widget_value(widget: Any, value: Any, *, verify: bool = True, cell: Any = None) -> dict:
-    """値の操作の本体：解決済みの widget に値を入れ、読み直して確かめる。"""
-    prepared = _prepare(widget, value, cell)
-    if "error" in prepared:
-        return _masked(widget, prepared)
-    return _masked(widget, _set_and_verify(widget, value, prepared, verify=verify))
-
-
 def _queue_widget_value(
-    widget: Any, value: Any, *, verify: bool = True, cell: Any = None, operation: str
+    widget: Any, value: Any, prepared: dict, *, verify: bool, operation: str
 ) -> dict:
-    """``wait=False`` の値の設定：入れる前の確認だけその場で行い、残りを積む。"""
-    prepared = _prepare(widget, value, cell)
-    if "error" in prepared:
-        return _masked(widget, prepared)
+    """``wait=False`` の値の操作：入れる前の確認は済んでいる。残りを積む。"""
     prior = _reader(widget, prepared)()
 
     def run() -> dict:
@@ -1441,11 +1513,16 @@ def _queue_widget_value(
     return _masked(widget, result)
 
 
-def _prepare(widget: Any, value: Any, cell: Any) -> dict:
-    """入れる前の確認。``cell`` 付きは行のチェック（:func:`_prepare_cell_check`）。"""
-    if cell is None:
-        return _prepare_widget_value(widget, value)
-    return _prepare_cell_check(widget, cell, value)
+def _prepare(widget: Any, value: Any, cell: Any, *, operation: str, commit: bool) -> dict:
+    """入れる前の確認。``cell`` 付きは行のチェック（:func:`_prepare_cell_check`）。
+
+    ``fill`` は人の道（:func:`_prepare_fill`）。ほかはまだ setter の道。
+    """
+    if cell is not None:
+        return _prepare_cell_check(widget, cell, value)
+    if operation == "fill":
+        return _prepare_fill(widget, value, commit=commit)
+    return _prepare_widget_value(widget, value)
 
 
 def _reader(widget: Any, prepared: dict) -> Callable[[], Any]:
@@ -1458,7 +1535,7 @@ def _set_and_verify(widget: Any, value: Any, prepared: dict, *, verify: bool) ->
     read = _reader(widget, prepared)
     prior = read()
     try:
-        prepared["apply"]()
+        outcome = prepared["apply"]()
     except Exception as exc:  # noqa: BLE001 - Qt / 利用側の slot の失敗を返す
         return {
             "success": False,
@@ -1467,11 +1544,21 @@ def _set_and_verify(widget: Any, value: Any, prepared: dict, *, verify: bool) ->
             "widget": _widget_summary(widget),
         }
     after = read()
+    # 人の道は、アクティブにした窓などを足す。途中の入力などは失敗の dict で返す
+    extra = outcome if isinstance(outcome, dict) else {}
+    if extra.get("success") is False:
+        return {
+            **extra,
+            "prior_value": prior,
+            "value_after": after,
+            "widget": _widget_summary(widget),
+        }
     result: dict[str, Any] = {
         "success": True,
         "widget": _widget_summary(widget),
         "prior_value": prior,
         "value_after": after,
+        **extra,
     }
     if "cell" in prepared:
         result["cell"] = prepared["cell"]
@@ -1613,6 +1700,211 @@ def _prepare_widget_value(widget: Any, value: Any) -> dict:  # noqa: C901 - widg
     }
 
 
+def _prepare_fill(widget: Any, value: Any, *, commit: bool) -> dict:
+    """``fill`` の人の道（ADR-0007 D3・D4）。``{"apply", "expected"}`` か失敗の dict。
+
+    打つ文字と、読み直して比べる値を部品ごとに決める（:func:`_typing_plan`）。``apply`` は
+    :func:`acting_as_a_person` の中で、人と同じく欄を押し、全体を選んで打ち、``commit`` なら
+    欄を離れる。``commit=False`` では欄の文字を読み直す（``keyboardTracking`` が off の
+    スピンボックスは、確定まで ``value()`` が変わらない）。
+    """
+    plan = _typing_plan(widget, value)
+    if "error" in plan:
+        return plan
+    field, text = plan["field"], plan["text"]
+
+    def apply() -> dict:
+        with acting_as_a_person(widget, restore=commit) as info:
+            focus_like_a_click(plan["focus"])
+            _type_over(field, text)
+            refused = _leave(widget, field) if commit else None
+        keys = _window_keys(info)
+        return {**refused, **keys} if refused is not None else keys
+
+    prepared: dict[str, Any] = {"apply": apply, "expected": plan["expected"]}
+    if "same" in plan:
+        prepared["same"] = plan["same"]
+    if not commit:
+        prepared["read"] = lambda: _field_text(field)
+        prepared["expected"] = text
+        prepared.pop("same", None)
+    return prepared
+
+
+def _typing_plan(widget: Any, value: Any) -> dict:
+    """``fill`` で打つ先（``field``）・押す先（``focus``）・打つ文字・読み直しで比べる値。
+
+    合わない値は ``invalid_value``、人の道が無ければ ``no_user_path``。
+    """
+    if _is_file_widget(widget):
+        if not isinstance(value, str):
+            return _invalid(widget, value, "a single path (str)")
+        if _uses_link(widget):
+            return _no_user_path(
+                widget, "the QgsFileWidget shows a link (setUseLink); its text field is hidden"
+            )
+        prepared = _prepare_file_path(widget, value)
+        field = widget.lineEdit()
+        return {"field": field, "focus": field, "text": value, **_kept(prepared)}
+    if isinstance(widget, (QLineEdit, QPlainTextEdit, QTextEdit)):
+        text = str(value)
+        return {"field": widget, "focus": widget, "text": text, "expected": text}
+    if isinstance(widget, (QSpinBox, QDoubleSpinBox)):
+        integer = isinstance(widget, QSpinBox)
+        number = _as_number(value, integer=integer)
+        if number is None:
+            return _invalid(widget, value, "int" if integer else "float")
+        # 前置き・後置き・specialValueText・locale の桁区切りも、部品自身が書く文字で打つ
+        text = widget.textFromValue(number)
+        return {
+            "field": _inner_line_edit(widget),
+            "focus": widget,
+            "text": text,
+            "expected": number,
+        }
+    if isinstance(widget, QDateTimeEdit):
+        return _date_time_plan(widget, value)
+    return {"success": False, "error": "unsupported_widget_type", "widget": _widget_summary(widget)}
+
+
+def _date_time_plan(widget: Any, value: Any) -> dict:
+    """日付・時刻は、部品の locale と表示の書式で打つ。
+
+    打つ文字を同じ locale・書式で読み戻して、頼んだ値に戻らなければ（2 桁の年、日の欄の
+    無い書式、秒の欄の無い時刻など）人には打てないので ``no_user_path``。
+    """
+    moment, form = _date_time_value(widget, value)
+    if moment is None:
+        return _invalid(widget, value, form)
+    locale, display = widget.locale(), widget.displayFormat()
+    text = locale.toString(moment, display)
+    if isinstance(widget, QDateEdit):
+        back = locale.toDate(text, display)
+    elif isinstance(widget, QTimeEdit):
+        back = locale.toTime(text, display)
+    else:
+        back = locale.toDateTime(text, display)
+    expected = moment.toString(form)
+    if not back.isValid() or back.toString(form) != expected:
+        return _no_user_path(
+            widget,
+            f"{expected} cannot be typed in the display format {display!r} "
+            f"(it reads back as {back.toString(form) or 'nothing'})",
+        )
+    return {"field": _inner_line_edit(widget), "focus": widget, "text": text, "expected": expected}
+
+
+def _kept(prepared: dict) -> dict:
+    """setter の道の確認から、読み直しで比べる値と比べ方だけ取り出す。"""
+    return {key: prepared[key] for key in ("expected", "same") if key in prepared}
+
+
+def _uses_link(widget: Any) -> bool:
+    """``QgsFileWidget`` がリンク表示か（中の入力欄が見えない）。"""
+    try:
+        return bool(widget.useLink())
+    except Exception:  # noqa: BLE001 - 無い版ではリンク表示も無い
+        return False
+
+
+def _inner_line_edit(widget: Any) -> QLineEdit:
+    """スピンボックス・日付の中の入力欄。
+
+    ``lineEdit()`` は ``QAbstractSpinBox`` では protected で、C++ が作った部品（QGIS の
+    ダイアログ）からは Python で呼べないので、子から探す（PyQt5 では名前に "" を渡すと
+    見つからないので、options だけ渡す）。
+    """
+    line = widget.findChild(QLineEdit, options=Qt.FindDirectChildrenOnly)
+    if line is None:
+        raise RuntimeError(f"no line edit inside {type(widget).__name__}")
+    return line
+
+
+def _type_over(field: Any, text: str) -> None:
+    """人が全体を選んで打ったのと同じく、欄の文字を ``text`` に置き換える。
+
+    ``insert`` / ``insertPlainText`` は validator・``maxLength``・``inputMask`` を通り、
+    ``textEdited`` が出て、元に戻す履歴に残る（``setText`` では出ない・消える）。
+    """
+    field.selectAll()
+    if isinstance(field, QLineEdit):
+        field.insert(text)
+    else:
+        field.insertPlainText(text)
+
+
+def _field_text(field: Any) -> str:
+    """欄の文字（``fill(commit=False)`` の読み直し）。"""
+    if isinstance(field, QLineEdit):
+        return field.text()
+    return field.toPlainText()
+
+
+def _typing_field(widget: Any) -> Any:
+    """:func:`blur` で補完の一覧と途中の入力を見る欄。"""
+    if _is_file_widget(widget):
+        return widget.lineEdit()
+    if isinstance(widget, QAbstractSpinBox):
+        return _inner_line_edit(widget)
+    return widget
+
+
+def _leave(widget: Any, field: Any) -> dict | None:
+    """人が欄を離れたのと同じく、補完の一覧を閉じてから ``clearFocus()`` する。
+
+    補完の一覧が開いたままだと、離れても確定しない（一覧も残る）。途中の入力
+    （validator の「途中」、``inputMask`` が埋まっていない）は離れても確定の合図が
+    出ないので、離れたうえで ``input_not_acceptable`` を返す。確定したら None。
+    """
+    if isinstance(field, QLineEdit):
+        completer = field.completer()
+        popup = completer.popup() if completer is not None else None
+        if popup is not None and popup.isVisible():
+            popup.hide()
+    acceptable = _acceptable(widget, field)
+    focus = QApplication.focusWidget()
+    if focus is not None and _within(focus, widget):
+        focus.clearFocus()
+    if acceptable:
+        return None
+    return {
+        "success": False,
+        "error": "input_not_acceptable",
+        "message": (
+            "the field holds input its validator or input mask does not accept yet; "
+            "leaving it does not commit it"
+        ),
+        "widget": _widget_summary(widget),
+    }
+
+
+def _acceptable(widget: Any, field: Any) -> bool:
+    if isinstance(widget, QAbstractSpinBox):
+        return bool(widget.hasAcceptableInput())
+    if isinstance(field, QLineEdit):
+        return bool(field.hasAcceptableInput())
+    return True
+
+
+def _window_keys(info: dict) -> dict:
+    """:func:`acting_as_a_person` の結果を、操作の結果に載せる形にする。"""
+    keys: dict[str, Any] = {"activated_window": info["window"]}
+    if "restored" in info:
+        keys["window_restored"] = info["restored"]
+    return keys
+
+
+def _no_user_path(widget: Any, message: str) -> dict:
+    """人の道が無い（ADR-0007 D3）。待っても直らない。前提を入れるなら set_value。"""
+    return {
+        "success": False,
+        "error": "no_user_path",
+        "message": message,
+        "hint": "a person cannot enter this value here; use set_value to set it as a precondition",
+        "widget": _widget_summary(widget),
+    }
+
+
 def _prepare_cell_check(widget: Any, cell: Any, value: Any) -> dict:
     """表・ツリー・リストの行のチェックを付け外す前の確認（``cell`` 付きの値の設定）。
 
@@ -1708,26 +2000,33 @@ def _prepare_date_time(widget: Any, value: Any) -> dict:
     形の違う文字は、入れる前に ``invalid_value`` で断る（無効な値を入れると Qt は
     黙って無視する）。
     """
+    moment, form = _date_time_value(widget, value)
+    if moment is None:
+        return _invalid(widget, value, form)
+    if isinstance(widget, QDateEdit):
+        setter = widget.setDate
+    elif isinstance(widget, QTimeEdit):
+        setter = widget.setTime
+    else:
+        setter = widget.setDateTime
+    return {"apply": lambda: setter(moment), "expected": moment.toString(form)}
+
+
+def _date_time_value(widget: Any, value: Any) -> tuple[Any, str]:
+    """``value`` を部品の種類の値（``QDate`` / ``QTime`` / ``QDateTime``）にする。
+
+    ``(値, 形)`` を返す。形が違えば値は None。
+    """
     from qgis.PyQt.QtCore import QDate, QDateTime, QTime
 
-    text = str(value)
     if isinstance(widget, QDateEdit):
-        date = QDate.fromString(text, _DATE_FORMAT)
-        if not date.isValid():
-            return _invalid(widget, value, _DATE_FORMAT)
-        return {"apply": lambda: widget.setDate(date), "expected": date.toString(_DATE_FORMAT)}
-    if isinstance(widget, QTimeEdit):
-        time = QTime.fromString(text, _TIME_FORMAT)
-        if not time.isValid():
-            return _invalid(widget, value, _TIME_FORMAT)
-        return {"apply": lambda: widget.setTime(time), "expected": time.toString(_TIME_FORMAT)}
-    moment = QDateTime.fromString(text, _DATETIME_FORMAT)
-    if not moment.isValid():
-        return _invalid(widget, value, _DATETIME_FORMAT)
-    return {
-        "apply": lambda: widget.setDateTime(moment),
-        "expected": moment.toString(_DATETIME_FORMAT),
-    }
+        kind, form = QDate, _DATE_FORMAT
+    elif isinstance(widget, QTimeEdit):
+        kind, form = QTime, _TIME_FORMAT
+    else:
+        kind, form = QDateTime, _DATETIME_FORMAT
+    moment = kind.fromString(str(value), form)
+    return (moment if moment.isValid() else None), form
 
 
 _file_widget_class: Any = None  # 未調査は None、無ければ False、あればクラス
