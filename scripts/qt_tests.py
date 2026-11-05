@@ -59,6 +59,8 @@ QT_TEST_FILES = [
     "packages/qgis-puppeteer/tests/test_ui_tools_actionability.py",
     "packages/qgis-puppeteer/tests/test_ui_tools_window_activation.py",
     "packages/qgis-puppeteer/tests/test_ui_tools_fill.py",
+    "packages/qgis-puppeteer/tests/test_ui_tools_select_check.py",
+    "packages/qgis-puppeteer/tests/test_ui_tools_checkable_combo.py",
     "packages/qgis-puppeteer/tests/test_canvas_tools_integration.py",
     "packages/qgis-puppeteer/tests/test_leftover_tools_integration.py",
     "packages/qgis-puppeteer/tests/test_render_tools_integration.py",

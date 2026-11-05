@@ -78,6 +78,8 @@ RETRYABLE_ERRORS: frozenset[str] = frozenset(
         "widget_readonly",
         "row_hidden",
         "cell_disabled",
+        "item_disabled",
+        "item_hidden",
     }
 )
 """操作が断られた理由のうち、待てば直るもの（ADR-0007 D2.5）。

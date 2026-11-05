@@ -1884,6 +1884,10 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         （畳まれた段は開く）。候補に無ければ combo_item_not_found / tab_not_found /
         row_not_found など。ほかの部品は wrong_method。見えない・覆われている・
         wait / verify は qgis_fill と同じ。
+
+        人と同じ道で選ぶ（コンボは一覧を開いて Return で activated、タブ・行はその位置に
+        マウスで clicked）。無効・隠れた項目やタブは item_disabled / item_hidden。
+        QgsCheckableComboBox は no_user_path。操作のあと元の窓とフォーカスへ戻す。
         """
         return await _value_operation(
             ctx, "qgis_select", selector, value, wait, verify, None, instance
@@ -1905,6 +1909,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         凡例の分類もこれで指す）。人がチェックを押せる行だけで、押せなければ
         cell_not_checkable / cell_disabled / column_hidden。値は "checked" /
         "unchecked" / "partial" で返る。チェックできない部品は wrong_method。
+        人と同じく押す（clicked が出る。行はチェックの印の位置）。すでに付いていれば何もしない。
         """
         return await _value_operation(
             ctx, "qgis_check", selector, None, wait, verify, cell, instance

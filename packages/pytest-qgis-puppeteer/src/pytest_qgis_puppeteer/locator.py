@@ -364,6 +364,11 @@ class Locator:
         値はコンボなら項目の文字か番号、タブなら名前か番号、行なら番号か
         ``{"text": セルの文字, "column": 見出し}``（ツリーの子の行は ``{"path": [...]}``）。
         ほかの部品は ``wrong_method``。待つ条件は :meth:`fill` と同じ。
+
+        人と同じ道で選ぶ：コンボは一覧を開いて項目に Return（``activated`` が出る）、
+        タブはタブバーのその位置、行はセルの位置にマウス（``clicked`` が出る）。無効・
+        隠れた項目やタブは選べるようになるまで待つ（``item_disabled`` / ``item_hidden``）。
+        ``QgsCheckableComboBox`` は ``no_user_path``（前提なら :meth:`set_value`）。
         """
         return self._act(
             lambda: self._client.select(
@@ -392,6 +397,9 @@ class Locator:
         人がそのチェックを押せる行（項目が有効で、チェックできる）だけで、押せなければ
         ``WidgetOperationError``（``cell_not_checkable`` / ``cell_disabled`` など）。
         畳まれた段は開く。チェックできない部品は ``wrong_method``。
+
+        人と同じく押す（``clicked`` が出る。行はチェックの印の位置にマウス）。
+        すでに付いていれば何もしない（Playwright と同じ）。
         """
         return self._act(
             lambda: self._client.check(

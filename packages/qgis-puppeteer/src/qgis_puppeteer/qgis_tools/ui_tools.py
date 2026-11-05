@@ -48,6 +48,8 @@ from qgis.PyQt.QtWidgets import (
     QPushButton,
     QRadioButton,
     QSpinBox,
+    QStyle,
+    QStyleOptionViewItem,
     QTableView,
     QTabWidget,
     QTextEdit,
@@ -1315,11 +1317,18 @@ def blur(selector: dict, iface=None) -> dict:
 def select(
     selector: dict, value: Any, iface=None, *, wait: bool = True, verify: bool = True
 ) -> dict:
-    """コンボの項目・タブ・表やツリーやリストの行を選ぶ（人の操作の段）。
+    """コンボの項目・タブ・表やツリーやリストの行を、人と同じ道で選ぶ（人の操作の段、D3）。
 
     ほかの部品は ``wrong_method`` で断る。値の形は :func:`set_value` と同じ
     （項目の文字か番号、タブの名前か番号、行の番号か ``{"text", "column"}`` か
     ``{"path": [...]}``）。
+
+    コンボは一覧を開いて項目に Return（``activated`` が出る。同じ項目でも選び直す）、
+    タブはタブバーのその位置、行はセルの位置にマウス（``clicked`` が出る。複数選択で
+    もう選ばれている行は押さない）。無効な項目・タブは ``item_disabled``、隠れた項目・
+    タブ（スクロールで見えていないタブも）は ``item_hidden``。``QgsCheckableComboBox`` は
+    ``no_user_path``。道のあとの状態が合わない下位クラスは ``user_path_failed``
+    （setter には切り替えない）。操作のあと、元のアクティブな窓とフォーカスへ戻す。
     """
     del iface
     return _value_operation("select", selector, value, wait=wait, verify=verify)
@@ -1328,7 +1337,12 @@ def select(
 def check(
     selector: dict, iface=None, *, wait: bool = True, verify: bool = True, cell: Any = None
 ) -> dict:
-    """チェックボックス・ラジオボタン、または ``cell`` の行のチェックを付ける（人の操作の段）。"""
+    """チェックボックス・ラジオボタン、または ``cell`` の行のチェックを付ける（人の操作の段）。
+
+    人と同じく押す（``clicked`` が出る）：部品は ``click()``（三状態なら付くまで最大 2 回）、
+    行はチェックの印の位置にマウス。すでに付いていれば何もしない。操作のあと、元の
+    アクティブな窓とフォーカスへ戻す。
+    """
     del iface
     return _value_operation("check", selector, True, wait=wait, verify=verify, cell=cell)
 
@@ -1336,7 +1350,11 @@ def check(
 def uncheck(
     selector: dict, iface=None, *, wait: bool = True, verify: bool = True, cell: Any = None
 ) -> dict:
-    """チェックボックス、または ``cell`` の行のチェックを外す（人の操作の段）。"""
+    """チェックボックス、または ``cell`` の行のチェックを外す（人の操作の段）。
+
+    押し方は :func:`check` と同じ。グループの中で排他のラジオボタンは、押しても外れない
+    ので ``value_not_applied``。
+    """
     del iface
     return _value_operation("uncheck", selector, False, wait=wait, verify=verify, cell=cell)
 
@@ -1516,12 +1534,20 @@ def _queue_widget_value(
 def _prepare(widget: Any, value: Any, cell: Any, *, operation: str, commit: bool) -> dict:
     """入れる前の確認。``cell`` 付きは行のチェック（:func:`_prepare_cell_check`）。
 
-    ``fill`` は人の道（:func:`_prepare_fill`）。ほかはまだ setter の道。
+    人の操作の段（``fill`` / ``select`` / ``check`` / ``uncheck``）は人の道、``set_value`` は
+    setter の道。人の道も、値の形・候補・範囲の確かめと読み直しは setter の道と同じ。
     """
     if cell is not None:
-        return _prepare_cell_check(widget, cell, value)
+        prepared = _prepare_cell_check(widget, cell, value)
+        if operation == "set_value" or "error" in prepared:
+            return prepared
+        return {**prepared, "apply": _row_check_by_hand(widget, prepared)}
     if operation == "fill":
         return _prepare_fill(widget, value, commit=commit)
+    if operation == "select":
+        return _prepare_select(widget, value)
+    if operation in ("check", "uncheck"):
+        return _prepare_toggle(widget, value)
     return _prepare_widget_value(widget, value)
 
 
@@ -1622,7 +1648,11 @@ def _prepare_widget_value(widget: Any, value: Any) -> dict:  # noqa: C901 - widg
             idx = widget.findText(str(value))
             if idx < 0:
                 return _not_found("combo_item_not_found", widget, value, texts)
-        return {"apply": lambda: widget.setCurrentIndex(idx), "expected": texts[idx]}
+        return {
+            "apply": lambda: widget.setCurrentIndex(idx),
+            "expected": texts[idx],
+            "index": idx,
+        }
     if isinstance(widget, (QCheckBox, QRadioButton)):
         checked = _as_bool(value)
         if checked is None:
@@ -1646,7 +1676,7 @@ def _prepare_widget_value(widget: Any, value: Any) -> dict:  # noqa: C901 - widg
             idx = texts.index(str(value))
         else:
             return _not_found("tab_not_found", widget, value, texts)
-        return {"apply": lambda: widget.setCurrentIndex(idx), "expected": idx}
+        return {"apply": lambda: widget.setCurrentIndex(idx), "expected": idx, "index": idx}
     if isinstance(widget, QListWidget) and isinstance(value, str):
         # 整数の 0 ではなく MatchFlag を渡す（PyQt は 0 を型で弾く、#23）
         items = [i for i in widget.findItems(value, Qt.MatchExactly) if not i.isHidden()]
@@ -1664,7 +1694,11 @@ def _prepare_widget_value(widget: Any, value: Any) -> dict:  # noqa: C901 - widg
                 "widget": _widget_summary(widget),
             }
         row = widget.row(items[0])
-        return {"apply": lambda: widget.setCurrentRow(row), "expected": row}
+        return {
+            "apply": lambda: widget.setCurrentRow(row),
+            "expected": row,
+            "target": QPersistentModelIndex(widget.model().index(row, 0)),
+        }
     if isinstance(widget, (QListView, QTreeView, QTableView)):
         index, error = _resolve_row(widget, value)
         if error is not None:
@@ -1689,7 +1723,11 @@ def _prepare_widget_value(widget: Any, value: Any) -> dict:  # noqa: C901 - widg
             widget.selectionModel().setCurrentIndex(current, flags)
 
         # 一番上の段の行は今まで通り番号、子の行は上の段からの番号の list（_read_value）
-        prepared = {"apply": apply, "expected": path[0] if len(path) == 1 else path}
+        prepared = {
+            "apply": apply,
+            "expected": path[0] if len(path) == 1 else path,
+            "target": persistent,
+        }
         if collapsed:
             prepared["expanded"] = collapsed
         return prepared
@@ -1905,16 +1943,301 @@ def _no_user_path(widget: Any, message: str) -> dict:
     }
 
 
+def _prepare_select(widget: Any, value: Any) -> dict:
+    """``select`` の人の道（ADR-0007 D3）。``{"apply", "expected"}`` か失敗の dict。
+
+    選ぶ項目・タブ・行と読み直しは setter の道（:func:`_prepare_widget_value`）と同じに決め、
+    ``apply`` だけ人の道にする。人が選べない項目（無効・隠れている）は入れる前に断る。
+    """
+    if _is_qgis_widget(widget, "QgsCheckableComboBox"):
+        return _no_user_path(
+            widget,
+            "a QgsCheckableComboBox's items are checked in its list; "
+            "there is no person's path for it yet",
+        )
+    prepared = _prepare_widget_value(widget, value)
+    if "error" in prepared:
+        return prepared
+    if isinstance(widget, QComboBox):
+        apply = _combo_by_hand(widget, prepared["index"])
+    elif isinstance(widget, QTabWidget):
+        apply = _tab_by_hand(widget, prepared["index"])
+    else:
+        apply = _row_by_hand(widget, prepared["target"])
+        if widget.selectionMode() == QAbstractItemView.MultiSelection:
+            # 選ばれている行は押さないので、今の行でなく「その行が選ばれているか」で比べる（D2.7）
+            prepared["same"] = lambda _after, _expected: _row_selected(widget, prepared["target"])
+    if isinstance(apply, dict):
+        return apply
+    return {**prepared, "apply": apply}
+
+
+def _row_selected(view: QAbstractItemView, target: Any) -> bool:
+    """``target`` の行（画面で押すセル）が選ばれているか。"""
+    selection = view.selectionModel()
+    if selection is None or not target.isValid():
+        return False
+    row = view.model().index(target.row(), target.column(), target.parent())
+    return bool(selection.isSelected(_visible_cell(view, row) or row))
+
+
+def _by_hand(widget: Any, steps: Callable[[], dict | None]) -> Callable[[], dict]:
+    """人の道の ``apply``：窓をアクティブにして ``steps`` を走らせ、あとで戻す（D8）。
+
+    ``steps`` は道の途中で合わなかったとき失敗の dict を返す。
+    """
+
+    def apply() -> dict:
+        with acting_as_a_person(widget, restore=True) as info:
+            failed = steps()
+        keys = _window_keys(info)
+        return {**failed, **keys} if failed is not None else keys
+
+    return apply
+
+
+def _combo_by_hand(widget: QComboBox, idx: int) -> Callable[[], dict] | dict:
+    """コンボ：一覧を開き、今の項目を狙いの項目にして、一覧に Return（D3）。
+
+    開くアニメーション（``UI_AnimateCombo``）があると、Windows 系のスタイルでは約 150ms
+    後に一覧が現れて開いたまま残るので、``showPopup()`` の間だけ止めて、すぐ戻す。
+    無効な項目は一覧の今の項目にならず、Return で前の項目が選ばれてしまうので先に断る。
+    """
+    model, root = widget.model(), widget.rootModelIndex()
+    item = model.index(idx, widget.modelColumn(), root)
+    if not item.flags() & Qt.ItemIsEnabled:
+        return _item_refused(widget, "item_disabled", f"item {idx} of the combo box is disabled")
+    if _list_row_hidden(widget.view(), idx, root):
+        return _item_refused(widget, "item_hidden", f"item {idx} of the combo box is hidden")
+
+    def steps() -> dict | None:
+        focus_like_a_click(widget)
+        animate = QApplication.isEffectEnabled(Qt.UI_AnimateCombo)
+        QApplication.setEffectEnabled(Qt.UI_AnimateCombo, False)
+        try:
+            widget.showPopup()
+        finally:
+            QApplication.setEffectEnabled(Qt.UI_AnimateCombo, animate)
+        view = widget.view()
+        if not view.isVisible():
+            return _user_path_failed(widget, "the list of the combo box did not open")
+        target = model.index(idx, widget.modelColumn(), root)
+        view.setCurrentIndex(target)
+        if view.currentIndex() != target:
+            widget.hidePopup()
+            return _user_path_failed(widget, f"item {idx} did not become the list's current item")
+        for kind in (QEvent.KeyPress, QEvent.KeyRelease):
+            QApplication.sendEvent(view, QKeyEvent(kind, Qt.Key_Return, Qt.NoModifier))
+        if view.isVisible():
+            widget.hidePopup()
+            return _user_path_failed(widget, "the list of the combo box stayed open after Return")
+        return None
+
+    return _by_hand(widget, steps)
+
+
+def _list_row_hidden(view: Any, row: int, root: Any) -> bool:
+    """コンボの一覧の行が隠れているか（一覧の view の種類で引数が違う）。"""
+    if isinstance(view, QTreeView):
+        return bool(view.isRowHidden(row, root))
+    if isinstance(view, (QListView, QTableView)):
+        return bool(view.isRowHidden(row))
+    return False
+
+
+def _tab_by_hand(widget: QTabWidget, idx: int) -> Callable[[], dict] | dict:
+    """タブ：タブバーのそのタブの位置にマウス（D3）。"""
+    if not widget.isTabEnabled(idx):
+        return _item_refused(widget, "item_disabled", f"tab {idx} is disabled")
+    refused = _tab_unreachable(widget, idx)
+    if refused is not None:
+        return refused
+
+    def steps() -> dict | None:
+        refused = _tab_unreachable(widget, idx)
+        if refused is not None:
+            return refused
+        bar = widget.tabBar()
+        pos = bar.tabRect(idx).intersected(bar.rect()).center()
+        covered = covered_point(bar, pos)
+        if covered is not None:
+            return covered
+        focus_like_a_click(bar)
+        _send_mouse(bar, pos, "left")
+        return None
+
+    return _by_hand(widget, steps)
+
+
+def _tab_unreachable(widget: QTabWidget, idx: int) -> dict | None:
+    """タブバーが隠れている・タブが隠れている・スクロールで見えていない、は人には押せない。"""
+    bar = widget.tabBar()
+    if not bar.isVisible():
+        return _item_refused(widget, "item_hidden", "the tab bar is hidden")
+    is_visible = getattr(widget, "isTabVisible", None)  # Qt 5.15 から
+    if is_visible is not None and not is_visible(idx):
+        return _item_refused(widget, "item_hidden", f"tab {idx} is hidden")
+    if bar.tabRect(idx).intersected(bar.rect()).isEmpty():
+        return _item_refused(widget, "item_hidden", f"tab {idx} is scrolled out of the tab bar")
+    return None
+
+
+def _row_by_hand(widget: QAbstractItemView, target: Any) -> Callable[[], dict] | dict:
+    """行：行のセルにマウス（``click(cell=)`` と同じ道、D3）。押したあと選ばれたかも確かめる。
+
+    複数選択（``MultiSelection``）では選ばれている行を押すと外れるので、もう選ばれて
+    いれば押さない（D2.8）。
+    """
+    current = widget.model().index(target.row(), target.column(), target.parent())
+    path = _row_path(widget, current)
+    press, error = _mouse_press(widget, "left", {"path": path} if len(path) > 1 else path[0], {})
+    if error is not None:
+        return error
+
+    def steps() -> dict | None:
+        if not target.isValid():
+            return _missed(widget, "row_gone", "the row was removed before it was selected")
+        multi = widget.selectionMode() == QAbstractItemView.MultiSelection
+        if multi and _row_selected(widget, target):
+            return None
+        missed = press()
+        if missed is not None:
+            return missed
+        if widget.selectionModel() is not None and not _row_selected(widget, target):
+            return {
+                "success": False,
+                "error": "value_not_applied",
+                "message": "the row became current but is not selected",
+                "hint": "the app may have changed the selection when the row was clicked",
+                "widget": _widget_summary(widget),
+            }
+        return None
+
+    return _by_hand(widget, steps)
+
+
+def _prepare_toggle(widget: Any, value: Any) -> dict:
+    """チェックボックス・ラジオ：``checkState()`` が望む状態になるまで ``click()``（D3）。
+
+    三状態なら最大 2 回。すでに望む状態なら何もしない（D2.8）。ならなければ読み直しで
+    ``value_not_applied``（グループの中で排他のラジオは外せない）。三状態のチェックは
+    「一部チェック」を ``"partial"`` と読む（``isChecked()`` は一部でも True）。
+    """
+    prepared = _prepare_widget_value(widget, value)
+    if "error" in prepared:
+        return prepared
+    wanted = prepared["expected"]
+    tristate = isinstance(widget, QCheckBox) and widget.isTristate()
+
+    def state() -> Any:
+        if tristate and widget.checkState() == Qt.PartiallyChecked:
+            return "partial"
+        return widget.isChecked()
+
+    def steps() -> dict | None:
+        focus_like_a_click(widget)
+        for _ in range(2 if tristate else 1):
+            widget.click()
+            if state() == wanted:
+                break
+        return None
+
+    by_hand = _by_hand(widget, steps)
+
+    def apply() -> dict:
+        return {} if state() == wanted else by_hand()
+
+    return {**prepared, "apply": apply, "read": state}
+
+
+def _row_check_by_hand(widget: QAbstractItemView, prepared: dict) -> Callable[[], dict]:
+    """行のチェック：チェックの印の位置にマウス（D3）。
+
+    delegate が人のクリックと同じ道でモデルの ``setData`` を呼び、``clicked`` も出る。
+    すでに望む状態なら何もしない（D2.8）。状態が変わらなければ読み直しで
+    ``value_not_applied``。
+    """
+    target, read, wanted = prepared["target"], prepared["read"], prepared["expected"]
+    viewport = widget.viewport()
+
+    def steps() -> dict | None:
+        if not target.isValid():
+            return _missed(widget, "row_gone", "the row was removed before it was checked")
+        index = widget.model().index(target.row(), target.column(), target.parent())
+        _expand_ancestors(widget, index)  # 人と同じく、畳まれた段を開いてから押す
+        widget.scrollTo(index)
+        tristate = bool(index.flags() & Qt.ItemIsUserTristate)
+        for _ in range(2 if tristate else 1):
+            index = widget.model().index(target.row(), target.column(), target.parent())
+            pos = _check_indicator_center(widget, index)
+            if not viewport.rect().contains(pos):
+                return _missed(widget, "click_missed", "the check box is not on the screen")
+            covered = covered_point(viewport, pos)
+            if covered is not None:
+                return covered
+            focus_like_a_click(viewport)
+            _send_mouse(viewport, pos, "left")
+            if read() == wanted:
+                break
+        return None
+
+    by_hand = _by_hand(widget, steps)
+
+    def apply() -> dict:
+        return {} if read() == wanted else by_hand()
+
+    return apply
+
+
+def _check_indicator_center(view: QAbstractItemView, index: Any) -> Any:
+    """行のチェックの印の中心（viewport の座標）。
+
+    delegate の描き方は C++ が作った view では Python から呼べないので、Qt の
+    ``QStyledItemDelegate`` と同じ形の ``QStyleOptionViewItem`` を組み、style に印の位置を
+    聞く（Windows 既定と fusion のスタイルで、リスト・ツリーの子の行・表の 2 列目とも
+    当たることを確かめた）。
+    """
+    option = QStyleOptionViewItem()
+    option.initFrom(view.viewport())
+    option.rect = view.visualRect(index)
+    option.features |= QStyleOptionViewItem.HasCheckIndicator
+    text = index.data(Qt.DisplayRole)
+    if text is not None:
+        option.features |= QStyleOptionViewItem.HasDisplay
+        option.text = str(text)
+    if index.data(Qt.DecorationRole) is not None:
+        option.features |= QStyleOptionViewItem.HasDecoration
+    option.checkState = Qt.CheckState(index.data(Qt.CheckStateRole) or 0)
+    option.font = view.font()
+    style = view.style()
+    return style.subElementRect(QStyle.SE_ItemViewItemCheckIndicator, option, view).center()
+
+
+def _item_refused(widget: Any, error: str, message: str) -> dict:
+    """人には選べない項目・タブ（無効・隠れている）。待てば直る（D2.5）。"""
+    return {"success": False, "error": error, "message": message, "widget": _widget_summary(widget)}
+
+
+def _user_path_failed(widget: Any, message: str) -> dict:
+    """人の道のあとの状態が合わない（下位クラスの作りの違いなど、D3）。setter には切り替えない。"""
+    return {
+        "success": False,
+        "error": "user_path_failed",
+        "message": message,
+        "hint": "the widget does not behave like its Qt base class on a person's path",
+        "widget": _widget_summary(widget),
+    }
+
+
 def _prepare_cell_check(widget: Any, cell: Any, value: Any) -> dict:
     """表・ツリー・リストの行のチェックを付け外す前の確認（``cell`` 付きの値の設定）。
 
     人がそのチェックを押せるときだけ入れる：項目が有効（``ItemIsEnabled``）で、人が
     チェックできる（``ItemIsUserCheckable`` で、チェックの欄が出ている）、列が見えて
     いる。行の指定・隠した行・開けないツリーの扱いは ``click`` の ``cell`` と同じ。
-    入れるのはモデルの
-    ``setData``（delegate がクリックで呼ぶのと同じ）なので、``itemChanged`` /
-    ``dataChanged`` も、QGIS のレイヤツリーなら凡例の分類の表示の切り替えも、人の
-    クリックと同じく起きる。
+    ``apply`` はモデルの ``setData``（``set_value`` の道。delegate がクリックで呼ぶのと
+    同じなので ``itemChanged`` / ``dataChanged`` は出るが、``clicked`` は出ない）。
+    ``check`` / ``uncheck`` は :func:`_row_check_by_hand` で印の位置へのマウスに替える。
     """
     if not isinstance(widget, QAbstractItemView) or widget.model() is None:
         return {"success": False, "error": "cell_needs_a_view", "widget": _widget_summary(widget)}
@@ -1986,6 +2309,7 @@ def _prepare_cell_check(widget: Any, cell: Any, value: Any) -> dict:
         "expected": "checked" if checked else "unchecked",
         "read": read,
         "cell": summary,
+        "target": persistent,
     }
     if collapsed:
         prepared["expanded"] = collapsed
@@ -2029,24 +2353,29 @@ def _date_time_value(widget: Any, value: Any) -> tuple[Any, str]:
     return (moment if moment.isValid() else None), form
 
 
-_file_widget_class: Any = None  # 未調査は None、無ければ False、あればクラス
+_qgis_gui_classes: dict[str, Any] = {}  # 名前 → クラス（無ければ None）
 
 
-def _is_file_widget(widget: Any) -> bool:
-    """QGIS のファイル・フォルダ選択の部品 ``QgsFileWidget`` か（#25）。
+def _is_qgis_widget(widget: Any, name: str) -> bool:
+    """``qgis.gui`` の ``name`` の部品か。
 
     ``qgis.gui`` は QGIS の中でしか無いので、ここで初めて import する（Qt だけの
     環境では常に False）。
     """
-    global _file_widget_class
-    if _file_widget_class is None:
+    if name not in _qgis_gui_classes:
         try:
-            from qgis.gui import QgsFileWidget
+            import qgis.gui
 
-            _file_widget_class = QgsFileWidget
+            _qgis_gui_classes[name] = getattr(qgis.gui, name, None)
         except ImportError:
-            _file_widget_class = False
-    return bool(_file_widget_class) and isinstance(widget, _file_widget_class)
+            _qgis_gui_classes[name] = None
+    cls = _qgis_gui_classes[name]
+    return cls is not None and isinstance(widget, cls)
+
+
+def _is_file_widget(widget: Any) -> bool:
+    """QGIS のファイル・フォルダ選択の部品 ``QgsFileWidget`` か（#25）。"""
+    return _is_qgis_widget(widget, "QgsFileWidget")
 
 
 # QgsFileWidget.StorageMode の番号 → 名前（enum の .name が PyQt5 では無いことがある）
