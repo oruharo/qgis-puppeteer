@@ -150,7 +150,9 @@ def _selection() -> dict[str, dict]:
         if isinstance(layer, QgsVectorLayer):
             ids = sorted(layer.selectedFeatureIds())
             if ids:
-                digest = hashlib.sha1(",".join(map(str, ids)).encode()).hexdigest()[:16]
+                digest = hashlib.sha1(
+                    ",".join(map(str, ids)).encode(), usedforsecurity=False
+                ).hexdigest()[:16]
                 found[layer_id] = {"name": layer.name(), "count": len(ids), "ids": digest}
     return found
 

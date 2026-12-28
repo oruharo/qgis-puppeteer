@@ -32,10 +32,12 @@ import sys
 from collections.abc import Mapping, Sequence
 
 # ADR-0005 D6: plugin が読む env キー（qgis_plugin/plugin.py と一致）。
-ENV_LAUNCH_TOKEN = "QPUPPETEER_LAUNCH_TOKEN"
+ENV_LAUNCH_HANDLE = "QPUPPETEER_LAUNCH_TOKEN"
+# 旧名。版の違う pytest-qgis-puppeteer がこの名前で import するので残す。
+ENV_LAUNCH_TOKEN = ENV_LAUNCH_HANDLE
 ENV_WORKER_LABEL = "QPUPPETEER_WORKER_LABEL"
 
-_TOKEN_PREFIX = "lt-"
+_LAUNCH_PREFIX = "lt-"
 
 
 def generate_launch_token() -> str:
@@ -44,7 +46,7 @@ def generate_launch_token() -> str:
     ``lt-<80bit hex>``。1 起動につき 1 個。instance_id（``w-``）とは prefix で
     区別でき、selector 解決時に launch_token tier だと判別しやすい。
     """
-    return _TOKEN_PREFIX + secrets.token_hex(10)
+    return _LAUNCH_PREFIX + secrets.token_hex(10)
 
 
 def inject_launch_token(
@@ -60,7 +62,7 @@ def inject_launch_token(
     安定ロール名を併用したい場合）。
     """
     merged = dict(env)
-    merged[ENV_LAUNCH_TOKEN] = token
+    merged[ENV_LAUNCH_HANDLE] = token
     if label:
         merged[ENV_WORKER_LABEL] = label
     return merged

@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 from qgis_puppeteer.hub_file import HubFileError, HubFileInfo
 from qgis_puppeteer.hub_remote import (
+    AUTH_FILE,
     CERT_FILE,
     KEY_FILE,
-    TOKEN_FILE,
     default_remote_dir,
     load_or_create_remote_identity,
     normalize_fingerprint,
@@ -43,7 +43,7 @@ class TestLoadOrCreate:
     def test_the_first_call_creates_token_key_and_certificate(self, tmp_path: Path) -> None:
         directory = tmp_path / "remote"
         ident = load_or_create_remote_identity(directory)
-        assert (directory / TOKEN_FILE).read_text(encoding="utf-8").strip() == ident.token
+        assert (directory / AUTH_FILE).read_text(encoding="utf-8").strip() == ident.token
         assert (directory / KEY_FILE).read_text(encoding="utf-8") == ident.key_pem
         assert (directory / CERT_FILE).read_text(encoding="utf-8") == ident.cert_pem
         assert ident.fingerprint_sha256.count(":") == 31
@@ -71,7 +71,7 @@ class TestLoadOrCreate:
 
     def test_an_empty_token_makes_a_new_identity(self, tmp_path: Path) -> None:
         first = load_or_create_remote_identity(tmp_path)
-        (tmp_path / TOKEN_FILE).write_text("\n", encoding="utf-8")
+        (tmp_path / AUTH_FILE).write_text("\n", encoding="utf-8")
         assert load_or_create_remote_identity(tmp_path).token not in ("", first.token)
 
 

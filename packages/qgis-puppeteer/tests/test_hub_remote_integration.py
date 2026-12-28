@@ -29,6 +29,8 @@ import pytest
 pytest.importorskip("PyQt5.QtWebSockets")
 
 from PyQt5.QtCore import QCoreApplication  # noqa: E402
+from PyQt5.QtNetwork import QHostAddress  # noqa: E402
+from qgis_puppeteer import hub as hub_module  # noqa: E402
 from qgis_puppeteer.client import AutomationClient, HubAuthError  # noqa: E402
 from qgis_puppeteer.hub import Hub, HubFileWriteError, RemoteListen, network_addresses  # noqa: E402
 from qgis_puppeteer.hub_file import HubFileInfo, read_hub_file, write_hub_file  # noqa: E402
@@ -359,6 +361,33 @@ class TestListenArguments:
 # ============================================================
 # 127.0.0.1 以外のアドレス
 # ============================================================
+
+
+class TestNetworkAddresses:
+    @pytest.mark.parametrize(
+        ("host", "expected"),
+        [
+            ("0.0.0.0", ("192.0.2.5:9000",)),
+            ("::", ("192.0.2.5:9000", "[2001:db8::5]:9000")),
+            ("::0", ("192.0.2.5:9000", "[2001:db8::5]:9000")),
+            ("0:0:0:0:0:0:0:0", ("192.0.2.5:9000", "[2001:db8::5]:9000")),
+            ("192.0.2.7", ("192.0.2.7:9000",)),
+            ("2001:db8::7", ("[2001:db8::7]:9000",)),
+        ],
+    )
+    def test_addresses_written_for_a_listen_host(
+        self, monkeypatch: pytest.MonkeyPatch, host: str, expected: tuple[str, ...]
+    ) -> None:
+        """全アドレスの指定なら、書き方によらずこの機械のアドレスを並べる。"""
+
+        class _Interfaces:
+            @staticmethod
+            def allAddresses() -> list[QHostAddress]:  # noqa: N802 - Qt の名前
+                found = ("127.0.0.1", "192.0.2.5", "::1", "fe80::5", "2001:db8::5")
+                return [QHostAddress(a) for a in found]
+
+        monkeypatch.setattr(hub_module, "QNetworkInterface", _Interfaces)
+        assert network_addresses(host, 9000) == expected
 
 
 class TestLanAddress:

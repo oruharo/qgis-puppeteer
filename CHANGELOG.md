@@ -929,6 +929,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **`--listen` with another spelling of `::`, such as `[::0]:9876`, writes
+  usable addresses.** The Hub wrote `[::0]:9876` itself into
+  `remote/hub.json`, which no other machine can connect to. It now lists the
+  addresses of the machine, as it does for `::`.
+
 - **The Hub no longer crashes when a connection closes.** It let go of a
   closed connection while that connection was still delivering its
   `disconnected` signal, which could free the socket under Qt and crash the

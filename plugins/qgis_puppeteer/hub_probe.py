@@ -297,7 +297,9 @@ class _WebSocket:
             name, _, value = line.partition(":")
             headers[name.strip().lower()] = value.strip()
         expected = base64.b64encode(
-            hashlib.sha1((key + _WS_GUID).encode("ascii")).digest()  # noqa: S324 - RFC 6455
+            hashlib.sha1(
+                (key + _WS_GUID).encode("ascii"), usedforsecurity=False
+            ).digest()  # RFC 6455
         ).decode("ascii")
         if headers.get("sec-websocket-accept") != expected:
             raise ConnectionError("WebSocket handshake: bad Sec-WebSocket-Accept")

@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import ipaddress
 import logging
 import logging.handlers
 import os
@@ -1048,11 +1049,17 @@ class Hub(QObject):
 # ============================================================
 
 
+def _is_any_address(host: str) -> bool:
+    """全部のアドレスで待ち受ける指定（``0.0.0.0`` / ``::``）か。"""
+    try:
+        return ipaddress.ip_address(host).is_unspecified
+    except ValueError:
+        return False
+
+
 def _listen_host_address(host: str) -> QHostAddress:
-    if host == "0.0.0.0":
-        return QHostAddress(QHostAddress.AnyIPv4)
-    if host == "::":
-        return QHostAddress(QHostAddress.Any)
+    if _is_any_address(host):
+        return QHostAddress(QHostAddress.Any if ":" in host else QHostAddress.AnyIPv4)
     return QHostAddress(host)
 
 
@@ -1066,7 +1073,7 @@ def network_addresses(host: str, port: int) -> tuple[str, ...]:
     ``0.0.0.0`` ならこの機械のループバック以外の IPv4 のアドレスを、``::`` なら
     IPv6（リンクローカルを除く）も並べる。それ以外は ``host`` そのもの。
     """
-    if host not in ("0.0.0.0", "::"):
+    if not _is_any_address(host):
         return (_format_address(host, port),)
     found: list[str] = []
     for address in QNetworkInterface.allAddresses():
@@ -1075,7 +1082,7 @@ def network_addresses(host: str, port: int) -> tuple[str, ...]:
         protocol = address.protocol()
         ipv4 = protocol == QAbstractSocket.IPv4Protocol
         ipv6 = (
-            host == "::" and protocol == QAbstractSocket.IPv6Protocol and not address.isLinkLocal()
+            ":" in host and protocol == QAbstractSocket.IPv6Protocol and not address.isLinkLocal()
         )
         if ipv4 or ipv6:
             found.append(_format_address(address.toString(), port))
@@ -1094,7 +1101,7 @@ def parse_listen(value: str) -> tuple[str, int]:
             f"--listen needs a fixed port from 1 to 65535, not {port} (a port the OS "
             "picks would change on each start and break the copied Hub file)"
         )
-    if host not in ("0.0.0.0", "::") and QHostAddress(host).isNull():
+    if not _is_any_address(host) and QHostAddress(host).isNull():
         raise ValueError(f"--listen needs an IP address, not {host!r}")
     return host, port
 

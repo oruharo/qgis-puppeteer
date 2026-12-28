@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from qgis_puppeteer.launcher import (
+    ENV_LAUNCH_HANDLE,
     ENV_LAUNCH_TOKEN,
     ENV_WORKER_LABEL,
     _parse_args,
@@ -32,11 +33,15 @@ class TestGenerateLaunchToken:
 
 
 class TestInjectLaunchToken:
+    def test_old_constant_name_is_kept(self) -> None:
+        # pytest-qgis-puppeteer が旧名で import する
+        assert ENV_LAUNCH_TOKEN == ENV_LAUNCH_HANDLE == "QPUPPETEER_LAUNCH_TOKEN"
+
     def test_does_not_mutate_source(self) -> None:
         src = {"PATH": "/bin"}
         out = inject_launch_token(src, "lt-x")
-        assert out[ENV_LAUNCH_TOKEN] == "lt-x"
-        assert ENV_LAUNCH_TOKEN not in src  # 元 dict は不変
+        assert out[ENV_LAUNCH_HANDLE] == "lt-x"
+        assert ENV_LAUNCH_HANDLE not in src  # 元 dict は不変
         assert out["PATH"] == "/bin"
 
     def test_label_optional(self) -> None:

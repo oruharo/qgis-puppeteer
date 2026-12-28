@@ -39,7 +39,7 @@ logger = logging.getLogger("qgis_puppeteer.hub_remote")
 
 _DIR_NAME = "qgis_puppeteer"
 _REMOTE_DIR_NAME = "remote"
-TOKEN_FILE = "token"
+AUTH_FILE = "token"
 KEY_FILE = "hub.key"
 CERT_FILE = "hub.crt"
 REMOTE_HUB_FILE = "hub.json"
@@ -97,11 +97,11 @@ def _read_identity(directory: Path) -> RemoteIdentity:
         OSError: どれかが無い・読めない
         ValueError: 中身が壊れている
     """
-    token = (directory / TOKEN_FILE).read_text(encoding="utf-8").strip()
+    token = (directory / AUTH_FILE).read_text(encoding="utf-8").strip()
     key_pem = (directory / KEY_FILE).read_text(encoding="utf-8")
     cert_pem = (directory / CERT_FILE).read_text(encoding="utf-8")
     if not token:
-        raise ValueError(f"{directory / TOKEN_FILE} is empty")
+        raise ValueError(f"{directory / AUTH_FILE} is empty")
     pem_to_der(key_pem, "RSA PRIVATE KEY")
     cert_der = pem_to_der(cert_pem, "CERTIFICATE")
     return RemoteIdentity(
@@ -143,7 +143,7 @@ def load_or_create_remote_identity(
     # 指紋が変わったことは分かる（写したファイルを配り直す）
     _write_private(target / KEY_FILE, ident.key_pem)
     _write_private(target / CERT_FILE, ident.cert_pem)
-    _write_private(target / TOKEN_FILE, token + "\n")
+    _write_private(target / AUTH_FILE, token + "\n")
     return RemoteIdentity(
         token=token,
         key_pem=ident.key_pem,

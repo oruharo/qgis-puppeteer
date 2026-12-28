@@ -90,7 +90,7 @@ def safe_jsonify(value: Any) -> Any:
         return "<unrepresentable>"
 
 
-SECRET_PLACEHOLDER = "***"
+REDACTED = "***"
 
 
 def redact_secret_value(params: Any, result: Any) -> Any:
@@ -99,11 +99,11 @@ def redact_secret_value(params: Any, result: Any) -> Any:
     相手がパスワード欄かは、値を入れる前には分からない。Worker は相手が
     パスワード欄なら結果に ``masked: true``（または widget の要約に
     ``masked: true``）を付けるので、それを見て ``params["value"]`` を
-    `SECRET_PLACEHOLDER` に置き換える。``params`` は書き換えずに新しい dict を返す。
+    `REDACTED` に置き換える。``params`` は書き換えずに新しい dict を返す。
     """
     if not isinstance(params, dict) or "value" not in params or not _reports_masked(result):
         return params
-    return {**params, "value": SECRET_PLACEHOLDER}
+    return {**params, "value": REDACTED}
 
 
 def _reports_masked(result: Any) -> bool:
