@@ -172,6 +172,38 @@ class TestRecorder:
         assert line["params"]["value"] == "***"
         assert "s3cret" not in Path(path).read_text(encoding="utf-8")
 
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            # 時間切れ：相手が何だったか分からない
+            (json.dumps({"error": {"code": "instance_timeout", "details": {}}}), "***"),
+            # JSON でない失敗
+            ("something broke", "***"),
+            # 切り詰める長さでも、本文の masked を見る
+            (
+                json.dumps({"error": {"details": {"pad": "x" * 5000, "widget": {"masked": True}}}}),
+                "***",
+            ),
+            # ふつうの欄の失敗は、記録から調べられるように残す
+            (json.dumps({"error": {"details": {"widget": {"class": "QLineEdit"}}}}), "typed"),
+        ],
+        ids=["timeout", "not_json", "long_masked", "ordinary_field"],
+    )
+    def test_value_of_a_failed_call(self, tmp_path: Path, text: str, expected: str) -> None:
+        r = rec.McpRecorder(tmp_path)
+        path = r.start("fail")["path"]
+        r.record(
+            command="qgis_fill",
+            params={"selector": {"object_name": "field"}, "value": "typed"},
+            result=text,
+            is_error=True,
+            instance=None,
+            duration_ms=0,
+        )
+        r.stop()
+        [line] = _lines(path)
+        assert line["params"]["value"] == expected
+
 
 class TestSummarizeResult:
     def test_json_text_is_parsed(self) -> None:

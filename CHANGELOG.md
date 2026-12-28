@@ -929,6 +929,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A password could stay in the action logs when a call failed without an
+  answer.** The pytest `actions.jsonl` and the MCP action log redact the
+  `value` put into a password field when the result says it is one, but a
+  timeout, a lost connection or a widget that was not found says nothing
+  about the field, so the value was written in clear text. The same
+  happened in the MCP log when a long error was cut off before `masked`.
+  `value` is now `"***"` in any failure that does not show which widget it
+  was for (`true` / `false` are kept).
+
 - **`--listen` with another spelling of `::`, such as `[::0]:9876`, writes
   usable addresses.** The Hub wrote `[::0]:9876` itself into
   `remote/hub.json`, which no other machine can connect to. It now lists the

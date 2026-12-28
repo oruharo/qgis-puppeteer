@@ -1515,7 +1515,7 @@ expect(table).to_have_row_count(2500)            # 行の数を待つ
 - click / 値の操作 / actionability の結果に入る widget の要約にも `text` は入らない
 - selector の `text` は、パスワード欄の中身とは一致しない
 - 値の操作（`qgis_fill` / `qgis_set_value` など）は入れられる。戻り値の `prior_value` / `value_after` は `null`、`masked` は `true`（`value_not_applied` で失敗しても、頼んだ値と入った値は返さない）
-- 入れた値（`value`）は、pytest の `actions.jsonl` と MCP の操作記録では `"***"` に置き換える
+- 入れた値（`value`）は、pytest の `actions.jsonl` と MCP の操作記録では `"***"` に置き換える。時間切れや切断、widget が見つからないなど、相手がパスワード欄だったか分からない失敗でも置き換える（ふつうの欄に入れた値も、そのときは記録に残らない）
 
 中身を確かめる必要があるテストは、`execute_python` で明示的に読む
 （`_result = dlg.findChild(QLineEdit, "password").text()` など）。そのコードと

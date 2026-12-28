@@ -100,8 +100,16 @@ def redact_secret_value(params: Any, result: Any) -> Any:
     パスワード欄なら結果に ``masked: true``（または widget の要約に
     ``masked: true``）を付けるので、それを見て ``params["value"]`` を
     `REDACTED` に置き換える。``params`` は書き換えずに新しい dict を返す。
+
+    時間切れや切断のように、相手が何だったか分からない失敗でも伏せる（パスワード欄
+    だったかもしれない）。真偽値はパスワードではないので残す。失敗は、Worker の
+    ``{"success": False, ...}`` か、``{"error": {"details": ...}}`` の形で渡す。
     """
-    if not isinstance(params, dict) or "value" not in params or not _reports_masked(result):
+    if not isinstance(params, dict) or "value" not in params:
+        return params
+    if not _reports_masked(result) and (
+        isinstance(params["value"], bool) or not _failed_on_unknown_widget(result)
+    ):
         return params
     return {**params, "value": REDACTED}
 
@@ -118,6 +126,17 @@ def _reports_masked(result: Any) -> bool:
     # （#23）。パスワード欄の失敗では masked がその details の下にある
     error = result.get("error")
     return isinstance(error, dict) and _reports_masked(error.get("details"))
+
+
+def _failed_on_unknown_widget(result: Any) -> bool:
+    """失敗で、相手の widget の要約も無いか（あれば ``masked`` の有無で分かる）。"""
+    if not isinstance(result, dict):
+        return False
+    error = result.get("error")
+    if isinstance(error, dict):
+        details = error.get("details")
+        return not (isinstance(details, dict) and isinstance(details.get("widget"), dict))
+    return result.get("success") is False and not isinstance(result.get("widget"), dict)
 
 
 def format_error(exc: BaseException) -> dict[str, str]:

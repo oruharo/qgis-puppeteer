@@ -20,6 +20,8 @@ from pytest_qgis_puppeteer._action_recorder import (
     _format_error,
     _safe_jsonify,
 )
+from qgis_puppeteer.client import RequestError
+from qgis_puppeteer.protocol import Error, ErrorCode
 
 # ============================================================
 # record の基本動作
@@ -87,6 +89,50 @@ class TestRecordBasic:
             },
         )
         assert r.actions()[0].params["value"] == "***"
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            ConnectionError("the Hub went away"),
+            RequestError(Error(code=ErrorCode.INSTANCE_TIMEOUT, message="no answer")),
+        ],
+    )
+    def test_value_is_redacted_when_the_call_ends_without_an_answer(self, error: Exception) -> None:
+        """時間切れや切断では、相手がパスワード欄だったか分からない。"""
+        r = ActionRecorder()
+        r.record(
+            command="qgis_fill",
+            params={"selector": {"object_name": "password"}, "value": "s3cret"},
+            error=error,
+        )
+        assert r.actions()[0].params["value"] == "***"
+
+    def test_value_is_redacted_when_the_widget_was_not_found(self) -> None:
+        r = ActionRecorder()
+        r.record(
+            command="qgis_fill",
+            params={"selector": {"object_name": "passwrod"}, "value": "s3cret"},
+            result={"success": False, "error": "widget_not_found", "diagnostics": {}},
+        )
+        assert r.actions()[0].params["value"] == "***"
+
+    def test_failure_on_an_ordinary_field_keeps_its_value(self) -> None:
+        r = ActionRecorder()
+        r.record(
+            command="qgis_fill",
+            params={"selector": {"object_name": "name"}, "value": "Tokyo"},
+            result={
+                "success": False,
+                "error": "widget_readonly",
+                "widget": {"class": "QLineEdit"},
+            },
+        )
+        assert r.actions()[0].params["value"] == "Tokyo"
+
+    def test_a_bool_is_kept_when_the_call_ends_without_an_answer(self) -> None:
+        r = ActionRecorder()
+        r.record(command="qgis_check", params={"value": True}, error=ConnectionError("gone"))
+        assert r.actions()[0].params["value"] is True
 
     def test_ordinary_field_keeps_its_value(self) -> None:
         r = ActionRecorder()

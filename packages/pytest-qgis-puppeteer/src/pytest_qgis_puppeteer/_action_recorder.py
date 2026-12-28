@@ -185,13 +185,17 @@ class ActionRecorder:
         max_actions を超えたら oldest を 1 件捨てて新規を append。
 
         パスワード欄に入れた値は、結果の ``masked`` を見て ``"***"`` に置き換える
-        （`qgis_puppeteer.action_log.redact_secret_value`）。
+        （`qgis_puppeteer.action_log.redact_secret_value`）。例外で終わったときも、
+        相手がパスワード欄でないと分からなければ置き換える。
         """
+        outcome = result
+        if error is not None:
+            outcome = {"error": {"details": getattr(error, "details", None)}}
         record = ActionRecord(
             ts=ts or _now_iso(),
             duration_ms=max(0.0, float(duration_ms)),
             command=str(command),
-            params=_safe_jsonify(redact_secret_value(params, result)),
+            params=_safe_jsonify(redact_secret_value(params, outcome)),
             result=_safe_jsonify(result) if error is None else None,
             error=_format_error(error) if error is not None else None,
             instance=str(instance) if instance is not None else None,

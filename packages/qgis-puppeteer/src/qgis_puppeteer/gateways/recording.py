@@ -140,7 +140,7 @@ class McpRecorder:
             ts=now_iso(),
             duration_ms=max(0.0, round(duration_ms, 3)),
             command=command,
-            params=safe_jsonify(redact_secret_value(given, rendered)),
+            params=safe_jsonify(redact_secret_value(given, _body_of(result, is_error=is_error))),
             result=None if is_error else rendered,
             error={"type": "tool_error", "message": _text_of(result)} if is_error else None,
             instance=instance,
@@ -171,6 +171,17 @@ class McpRecorder:
         self._count = 0
         self._step = ()
         return closed
+
+
+def _body_of(result: Any, *, is_error: bool) -> Any:
+    """伏せるかを決めるための、切り詰める前の本文。読めない失敗は中身の無い失敗にする。"""
+    try:
+        body = json.loads(_text_of(result))
+    except ValueError:
+        body = None
+    if is_error and not (isinstance(body, dict) and isinstance(body.get("error"), dict)):
+        return {"error": {}}
+    return body
 
 
 def _text_of(result: Any) -> str:
