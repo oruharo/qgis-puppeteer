@@ -80,7 +80,7 @@ jobs:
           PY
 
   lint:
-    name: lint (ruff)
+    name: lint (ruff, plugin scan)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -106,3 +106,8 @@ jobs:
       - name: ruff format --check
         # ruff format baseline applied repo-wide; this is now a hard gate.
         run: uv run ruff format --check packages plugins scripts
+
+      - name: Scan the plugin as plugins.qgis.org does
+        # The plugin repository blocks a version on any Bandit or
+        # detect-secrets finding, so catch it before the upload.
+        run: uv run python scripts/scan_plugin.py

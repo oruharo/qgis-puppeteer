@@ -117,15 +117,23 @@ the Worker disconnects without `bye` (`instance_disconnected` with
 - Python ≥ 3.10. Type hints required on public APIs.
 - Formatter: `ruff format` (line length 100, configured in root
   `pyproject.toml`).
-- Linter: `ruff check`. CI currently runs lint as a soft gate
-  (`continue-on-error`) while we work down the existing baseline; once
-  clean, it will become a hard gate.
+- Linter: `ruff check`.
+- Plugin scan: `scripts/scan_plugin.py` runs Bandit and detect-secrets on
+  `plugins/qgis_puppeteer/`, as plugins.qgis.org does on upload. The site
+  blocks a version on any finding. Fix the code first; mark a line with
+  `# nosec <rule>` only when the use is intended and cannot be written
+  another way, and say why in a comment.
 - Tests use `pytest`. Mock `subprocess.Popen` / `subprocess.run` rather
   than spawning real processes.
 
+Run these after every change, together with the tests above. CI fails on
+any of them:
+
 ```bash
-uv run ruff check packages plugins
-uv run ruff format packages plugins
+uv run ruff format packages plugins scripts
+uv run ruff check packages plugins scripts
+uv run python scripts/sync_plugin.py    # after editing the library
+uv run python scripts/scan_plugin.py
 ```
 
 ## ADR workflow

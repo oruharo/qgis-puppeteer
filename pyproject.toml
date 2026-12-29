@@ -73,5 +73,8 @@ dev = [
     "pytest-asyncio>=0.21",
     "ruff>=0.5",
     "pyright>=1.1",
+    # scripts/scan_plugin.py（plugins.qgis.org と同じ検査）
+    "bandit>=1.8",
+    "detect-secrets>=1.5",
     "pyqt5>=5.15.10 ; sys_platform == 'linux'",
 ]
