@@ -287,14 +287,12 @@ def find_in_snapshot(snapshot: dict[str, Any], selector: dict[str, Any]) -> dict
         leaf = {k: v for k, v in selector.items() if k != "_scope_chain"}
         # 各 step を順に解決し、結果 node を次の探索 root にする
         roots: list[dict[str, Any]] = snapshot_roots(snapshot)
-        parent_node: dict[str, Any] | None = None
         for step in chain:
-            search_roots = roots if parent_node is None else [parent_node]
-            parent_node = _find_first_in_subtree(search_roots, step)
-            if parent_node is None:
+            node = _find_first_in_subtree(roots, step)
+            if node is None:
                 return None
-        assert parent_node is not None
-        return _find_first_in_subtree([parent_node], leaf)
+            roots = [node]
+        return _find_first_in_subtree(roots, leaf)
 
     return _find_first_in_subtree(snapshot_roots(snapshot), selector)
 

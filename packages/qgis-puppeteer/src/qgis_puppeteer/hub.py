@@ -321,9 +321,9 @@ class Hub(QObject):
             )
         port = self._server.serverPort()
         logger.info("Hub listening on 127.0.0.1:%d", port)
-        if self._remote is not None:
+        if self._remote is not None and self._remote_server is not None:
             try:
-                self._listen_remote(self._remote)
+                self._listen_remote(self._remote_server, self._remote)
             except OSError:
                 self._server.close()
                 raise
@@ -354,7 +354,7 @@ class Hub(QObject):
             self._wrote_hub_file = True
             logger.info("Hub file: %s", self._hub_file)
         if self._remote is not None and self._remote.hub_file is not None:
-            self._write_remote_hub_file(self._remote)
+            self._write_remote_hub_file(self._remote, self._remote.hub_file)
 
         # 起動直後は全接続 0 なので idle 自動終了タイマーを起動
         self._reassess_idle_shutdown()
@@ -377,13 +377,12 @@ class Hub(QObject):
             self._wrote_hub_file = False
         logger.info("Hub stopped")
 
-    def _listen_remote(self, remote: RemoteListen) -> None:
+    def _listen_remote(self, server: QWebSocketServer, remote: RemoteListen) -> None:
         """ネットワーク側の TLS の待ち受けを始める。
 
         Raises:
             OSError: TLS を使えない・鍵か証明書を読めない・bind に失敗した
         """
-        assert self._remote_server is not None
         if not QSslSocket.supportsSsl():
             raise OSError(
                 "This Qt has no TLS support (OpenSSL not found), so the Hub cannot listen "
@@ -398,11 +397,11 @@ class Hub(QObject):
         config.setPrivateKey(key)
         config.setPeerVerifyMode(QSslSocket.VerifyNone)
         config.setProtocol(QSsl.TlsV1_2OrLater)
-        self._remote_server.setSslConfiguration(config)
-        if not self._remote_server.listen(_listen_host_address(remote.host), remote.port):
+        server.setSslConfiguration(config)
+        if not server.listen(_listen_host_address(remote.host), remote.port):
             raise OSError(
                 f"Hub failed to bind to {_format_address(remote.host, remote.port)}: "
-                f"{self._remote_server.errorString()}"
+                f"{server.errorString()}"
             )
         logger.info(
             "Hub listening for network clients on %s (TLS, certificate %s)",
@@ -410,23 +409,22 @@ class Hub(QObject):
             remote.identity.fingerprint_sha256,
         )
 
-    def _write_remote_hub_file(self, remote: RemoteListen) -> None:
+    def _write_remote_hub_file(self, remote: RemoteListen, hub_file: Path) -> None:
         """別の機械へ写す接続情報ファイルを書く（pid は無い）。
 
         Raises:
             HubFileWriteError: 書けなかった（待ち受けはやめている）
         """
-        assert remote.hub_file is not None
         addresses = network_addresses(remote.host, remote.port)
         if not addresses:
             logger.warning(
                 "No network address found for %s; edit the addresses in %s by hand",
                 remote.host,
-                remote.hub_file,
+                hub_file,
             )
         try:
             write_hub_file(
-                remote.hub_file,
+                hub_file,
                 HubFileInfo(
                     addresses=addresses,
                     token=remote.identity.token,
@@ -438,9 +436,9 @@ class Hub(QObject):
         except OSError as e:
             self.stop()
             raise HubFileWriteError(
-                f"Hub could not write the network Hub file {remote.hub_file}: {e}"
+                f"Hub could not write the network Hub file {hub_file}: {e}"
             ) from e
-        logger.info("Network Hub file (copy it to the client machine): %s", remote.hub_file)
+        logger.info("Network Hub file (copy it to the client machine): %s", hub_file)
 
     # ------------------------------------------------------------
     # Origin 検証（ハンドシェイク時）
@@ -556,8 +554,11 @@ class Hub(QObject):
             self._close(conn_id)
             return
 
+        if msg.nonce is None:  # pragma: no cover - check_register が断っている
+            self._refuse_before_register(conn_id, msg.id)
+            return
+
         del self._hello_nonces[conn_id]
-        assert msg.nonce is not None  # check_register が確かめた
         self._sessions[conn_id] = _Session(
             hub_nonce=hub_nonce, client_nonce=msg.nonce, protocol_version=msg.protocol_version
         )

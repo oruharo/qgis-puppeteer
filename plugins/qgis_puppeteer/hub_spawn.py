@@ -302,6 +302,14 @@ def _build_popen_kwargs(
     return kwargs
 
 
+def _taskkill_path() -> str:
+    """Windows の taskkill の絶対パス。
+
+    名前だけで起こすと、実行ファイルの検索順で先に見つかった別の taskkill.exe が動きうる。
+    """
+    return os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", "taskkill.exe")
+
+
 def kill_process_tree(proc: subprocess.Popen[bytes]) -> None:
     """起こした Hub をプロセスの木ごと止める。
 
@@ -314,8 +322,9 @@ def kill_process_tree(proc: subprocess.Popen[bytes]) -> None:
     """
     if sys.platform == "win32":
         try:
-            subprocess.run(
-                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+            # シェルを通さず、引数は自分で起こしたプロセスの pid だけ
+            subprocess.run(  # nosec B603
+                [_taskkill_path(), "/PID", str(proc.pid), "/T", "/F"],
                 check=False,
                 capture_output=True,
                 timeout=10,

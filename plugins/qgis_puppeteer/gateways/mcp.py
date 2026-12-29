@@ -400,8 +400,8 @@ def _format_unreachable(gateway: GatewayContext, exc: BaseException) -> CallTool
 
 async def _get_client_or_error(
     gateway: GatewayContext,
-) -> tuple[AutomationClient | None, CallToolResult | None]:
-    """Hub 接続を試み、成功なら (client, None)、失敗なら (None, tool error)。
+) -> AutomationClient | CallToolResult:
+    """Hub 接続を試み、成功なら client、失敗なら tool error を返す。
 
     接続エラーのみ catch：`RequestError` などの business error は上位で扱う。
 
@@ -410,23 +410,23 @@ async def _get_client_or_error(
       （`AutomationClient.connect` で ConnectionRefusedError に変換済みだが、
       二重に安全側へ倒して catch する）
     """
-    client, exc = await _connect_or_exc(gateway)
-    if exc is not None:
-        return None, _format_unreachable(gateway, exc)
-    return client, None
+    connected = await _connect_or_exc(gateway)
+    if isinstance(connected, BaseException):
+        return _format_unreachable(gateway, connected)
+    return connected
 
 
 async def _connect_or_exc(
     gateway: GatewayContext,
-) -> tuple[AutomationClient | None, BaseException | None]:
-    """Hub 接続を試み、成功なら (client, None)、接続失敗なら (None, exc)。
+) -> AutomationClient | BaseException:
+    """Hub 接続を試み、成功なら client、接続失敗ならその例外を（投げずに）返す。
 
     TCP / ハンドシェイク / register のどこで失敗しても「Hub が使えない」に
     畳む。register 失敗（`RegisterError`）は再接続で新しい Hub に弾かれた
     ケースで、ここで拾わないと tool の外へ抜けて本文の無いエラーになる。
     """
     try:
-        client = await gateway.get_client()
+        return await gateway.get_client()
     except (
         ConnectionRefusedError,
         OSError,
@@ -438,8 +438,7 @@ async def _connect_or_exc(
         logger.warning(
             "Hub unreachable (Hub file %s): %s: %s", gateway.hub_location, type(e).__name__, e
         )
-        return None, e
-    return client, None
+        return e
 
 
 # 送ったあとで Hub との接続が切れた。要求は QGIS で実行されたかもしれない。
@@ -479,10 +478,9 @@ async def _with_client(
     （RequestError 等）は ``op`` 側で結果に変換すること。
     """
     for attempt in (0, 1):
-        client, err = await _get_client_or_error(gateway)
-        if err is not None:
-            return err
-        assert client is not None
+        client = await _get_client_or_error(gateway)
+        if isinstance(client, CallToolResult):
+            return client
         try:
             return await op(client)
         except RequestNotSentError as e:
@@ -680,10 +678,10 @@ async def _wait_for(
 
     判定は :mod:`qgis_puppeteer.waiting`。QGIS 側の business error（RequestError）は
     呼び出し側で tool error にする。時間切れは TimeoutError にしない（`_with_client` が
-    接続切れと取り違えるので、ここで結果にする）。
+    接続切れと取り違えるので、ここで結果にする）。引数の組み合わせは
+    ``waiting.validate`` を通っている（selector が無いのは窓の条件だけ）。
     """
-    if until in waiting.NODE_CONDITIONS:
-        assert selector is not None
+    if selector is not None and until in waiting.NODE_CONDITIONS:
         keys = live_only_keys(selector)
         if keys:
             return _error_result(
@@ -705,8 +703,7 @@ async def _wait_for(
     snapshot_params = {"max_depth": 8, "include_invisible": False}
     while True:
         observed: dict[str, Any]
-        if until in waiting.CHECK_CONDITIONS or until in waiting.NODE_CONDITIONS:
-            assert selector is not None
+        if selector is not None and until in waiting.CHECK_CONDITIONS | waiting.NODE_CONDITIONS:
             check = await client.call(
                 "qgis_check_actionability", {"selector": selector}, instance=target
             )
@@ -739,8 +736,7 @@ async def _wait_for(
                 found, value = waiting.read_node(until, snapshot, selector)
                 observed = {"found": found, "value": value}
                 matched = waiting.evaluate_node(until, value, expected, found=found)
-        elif until in waiting.COUNT_CONDITIONS:
-            assert selector is not None
+        elif selector is not None and until in waiting.COUNT_CONDITIONS:
             check = await client.call(
                 "qgis_check_actionability",
                 {"selector": waiting.count_selector(selector)},
@@ -1104,8 +1100,8 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         # Hub がまだ listen していない間はここで待つ。起動直後に「まずこれを呼べ」と
         # 言っている以上、1 回目が hub_unreachable で落ちるのでは説明と合わない。
         while True:
-            client, exc = await _connect_or_exc(gateway)
-            if exc is None:
+            exc = await _connect_or_exc(gateway)
+            if not isinstance(exc, BaseException):
                 break
             remaining = deadline - loop.time()
             if remaining <= 0:

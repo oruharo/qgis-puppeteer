@@ -135,7 +135,7 @@ def _modal_to_record(modal: Any, *, popup: bool = False) -> dict | None:
             if title:
                 record["title"] = title
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Could not read the window title of the modal", exc_info=True)
     return record
 
 

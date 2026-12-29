@@ -492,8 +492,7 @@ def encode_message(message: Message) -> str:
     QVariant を含むハンドラ戻り値で `TypeError: cannot pickle 'QVariant'`
     を踏む。ここでは自前で再帰的に辞書化して安全側に倒す。
     """
-    payload = _to_jsonable(message)
-    assert isinstance(payload, dict)
+    payload = {f.name: _to_jsonable(getattr(message, f.name)) for f in fields(message)}
     payload["type"] = message.type.value
     return json.dumps(payload, ensure_ascii=False)
 

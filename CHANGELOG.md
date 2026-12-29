@@ -933,6 +933,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A Worker no longer takes a register_ack without an `instance_id` as a
+  registration.** It raised an `AssertionError` in QGIS; it now hangs up and
+  reconnects.
+
+- **On Windows, stopping a Hub that failed to start runs the `taskkill.exe` of
+  Windows itself.** It was looked up by name, so another `taskkill.exe` found
+  first could run instead.
+
 - **A password could stay in the action logs when a call failed without an
   answer.** The pytest `actions.jsonl` and the MCP action log redact the
   `value` put into a password field when the result says it is one, but a

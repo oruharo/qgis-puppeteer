@@ -453,10 +453,14 @@ class Worker(QObject):
             self.register_failed.emit(reason)
             self._ws.close()
             return
-        assert self._state.instance_id is not None
+        instance_id = self._state.instance_id
+        if instance_id is None:
+            logger.warning("The Hub accepted register without an instance_id; will reconnect")
+            self._ws.close()
+            return
         self._reconnect_failures = 0
-        logger.info("Worker registered as %s", self._state.instance_id)
-        self.registered.emit(self._state.instance_id)
+        logger.info("Worker registered as %s", instance_id)
+        self.registered.emit(instance_id)
 
     def _handle_request(self, req: Request) -> None:
         """Request を dispatch → Response を JSON 化して送信する。

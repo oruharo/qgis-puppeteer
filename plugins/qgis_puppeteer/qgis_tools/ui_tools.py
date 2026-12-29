@@ -8,6 +8,7 @@ Qt ウィジェットツリー（active modal / 可視ダイアログ / メイ�
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from collections.abc import Callable, Iterator
@@ -66,6 +67,8 @@ from qgis_puppeteer.selector_match import (
     record_matches_selector,
     resolve_with_index,
 )
+
+logger = logging.getLogger("qgis_puppeteer.qgis_tools.ui_tools")
 
 # ADR-0002 §8.4 入れ子 modal: scope="modal_stack[N]" を parse する。N は負も可。
 _MODAL_STACK_RE = re.compile(r"^modal_stack\[(-?\d+)\]$")
@@ -1123,7 +1126,7 @@ def _fetch_children(model: Any, parent: Any) -> bool:
             model.fetchMore(parent)
             fetched = True
     except Exception:  # noqa: BLE001 - 読めないモデルは、今ある行で探す
-        pass
+        logger.debug("Could not fetch more rows from the model", exc_info=True)
     return fetched
 
 
@@ -1230,7 +1233,7 @@ def _cell_matches(view: QAbstractItemView, index: Any, text: str) -> bool:
         if delegate is not None and hasattr(delegate, "displayText"):
             forms.add(delegate.displayText(value, view.locale()))
     except Exception:  # noqa: BLE001 - delegate が無い・合わない型は生の値で比べる
-        pass
+        logger.debug("Could not read the text the delegate shows", exc_info=True)
     return text in forms
 
 
@@ -2740,7 +2743,7 @@ def _list_modal_stack() -> list[QWidget]:
             if w.isVisible() and hasattr(w, "isModal") and w.isModal():
                 modals.append(w)
         except Exception:  # noqa: BLE001 - visibility / modality check は防御的
-            continue
+            logger.debug("Skipping a window whose modality cannot be read", exc_info=True)
 
     def _depth(widget: QWidget) -> int:
         d = 0
@@ -2817,6 +2820,7 @@ def _build_buddy_label_map(roots: list[QWidget]) -> dict[int, str]:
             try:
                 buddy = label.buddy()
             except Exception:  # noqa: BLE001
+                logger.debug("Skipping a label whose buddy cannot be read", exc_info=True)
                 continue
             if buddy is not None:
                 mapping[id(buddy)] = label.text()
@@ -2893,23 +2897,16 @@ def _find_widget(selector: dict) -> tuple[QWidget | None, dict]:
     # 適用するので深さ N でも O(N) 回の Worker 内呼び出しで済む。
     chain = selector.get("_scope_chain") or []
     if chain:
-        parent_widget: QWidget | None = None
-        for step_index, step in enumerate(chain):
-            if parent_widget is None:
-                step_widget, step_diag = _find_widget(step)
-            else:
-                step_widget, step_diag = _find_widget_within(parent_widget, step)
+        parent_widget, step_diag = _find_widget(chain[0])
+        if parent_widget is None:
+            return None, _chain_step_not_found(0, chain[0], step_diag)
+        for step_index, step in enumerate(chain[1:], start=1):
+            step_widget, step_diag = _find_widget_within(parent_widget, step)
             if step_widget is None:
-                return None, {
-                    "reason": "chain_step_not_found",
-                    "step_index": step_index,
-                    "step_selector": step,
-                    "step_diagnostics": step_diag,
-                }
+                return None, _chain_step_not_found(step_index, step, step_diag)
             parent_widget = step_widget
         # leaf 部分（chain を除いた残り）を innermost parent 内で解決
         leaf = {k: v for k, v in selector.items() if k != "_scope_chain"}
-        assert parent_widget is not None
         return _find_widget_within(parent_widget, leaf)
 
     scope = selector.get("scope", "modal")
@@ -2998,6 +2995,15 @@ def _widgets_named(app: Any, name: str) -> list[QWidget]:
     return found
 
 
+def _chain_step_not_found(step_index: int, step: dict, step_diag: dict) -> dict:
+    return {
+        "reason": "chain_step_not_found",
+        "step_index": step_index,
+        "step_selector": step,
+        "step_diagnostics": step_diag,
+    }
+
+
 def _find_widget_within(root: QWidget, selector: dict) -> tuple[QWidget | None, dict]:
     """指定 root 配下に閉じて selector を解決する（Locator chain 内部用）。
 
@@ -3010,20 +3016,13 @@ def _find_widget_within(root: QWidget, selector: dict) -> tuple[QWidget | None, 
     # 内部からさらに chain がネストしている場合は再帰的に解決する
     chain = selector.get("_scope_chain") or []
     if chain:
-        parent_widget: QWidget | None = root
+        parent_widget = root
         for step_index, step in enumerate(chain):
-            assert parent_widget is not None
             step_widget, step_diag = _find_widget_within(parent_widget, step)
             if step_widget is None:
-                return None, {
-                    "reason": "chain_step_not_found",
-                    "step_index": step_index,
-                    "step_selector": step,
-                    "step_diagnostics": step_diag,
-                }
+                return None, _chain_step_not_found(step_index, step, step_diag)
             parent_widget = step_widget
         leaf = {k: v for k, v in selector.items() if k != "_scope_chain"}
-        assert parent_widget is not None
         return _find_widget_within(parent_widget, leaf)
 
     roots = [root]
@@ -3077,6 +3076,7 @@ def _collect_candidates(roots: list[QWidget], selector: dict) -> list[QWidget]:
                     if widget.placeholderText() != placeholder:
                         continue
                 except Exception:  # noqa: BLE001
+                    logger.debug("Skipping a widget with no readable placeholder", exc_info=True)
                     continue
             if label_text is not None:
                 if buddy_map is None:
@@ -3613,10 +3613,11 @@ def _jsonable(value: Any) -> Any:
     if value is None or isinstance(value, (str, bool, int, float)):
         return value
     try:
-        if value.isNull():  # QVariant / QGIS の NULL、空の QDate など
+        is_null = getattr(value, "isNull", None)
+        if is_null is not None and is_null():  # QVariant / QGIS の NULL、空の QDate など
             return None
-    except Exception:  # noqa: BLE001 - isNull を持たない型
-        pass
+    except Exception:  # noqa: BLE001 - 引数の要る isNull など。値として扱う
+        logger.debug("isNull() of %s failed", type(value).__name__, exc_info=True)
     # QDate / QTime / QDateTime は ISO 形式に。str() だと "PyQt5.QtCore.QDate(...)" になる
     try:
         return value.toString(Qt.DateFormat.ISODate)

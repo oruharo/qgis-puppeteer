@@ -542,6 +542,28 @@ class TestWorkerHandshake:
         assert failed == [], "an untrusted ack must not stop the Worker (close QGIS)"
         assert worker.instance_id is None
 
+    def test_an_ack_without_an_instance_id_is_not_a_registration(self) -> None:
+        """本物の Hub でも instance_id の無い ok は登録とみなさず、切って再接続に任せる。"""
+        closed: list[bool] = []
+
+        async def handler(ws: Any, token: str) -> None:
+            hub_nonce, reg = await _greet(ws)
+            ack = RegisterAck(
+                id=reg["id"],
+                ok=True,
+                protocol_version=reg["protocol_version"],
+                package_version=__version__,
+                hub_proof=hub_proof(token, reg["nonce"], hub_nonce),
+            )
+            await ws.send(encode_message(ack))
+            closed.append(await _wait_closed(ws))
+
+        worker, registered, failed = self._run(handler)
+        assert closed == [True]
+        assert registered == []
+        assert failed == [], "the Worker must keep trying to reconnect"
+        assert not worker.is_registered
+
     def test_a_launch_abandoned_without_a_hub_proof_is_ignored(self) -> None:
         """偽の Hub に QGIS を閉じさせない：proof の無い launch_abandoned は無視する。"""
         closed: list[bool] = []

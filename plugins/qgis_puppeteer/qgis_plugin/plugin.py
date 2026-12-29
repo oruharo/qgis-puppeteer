@@ -213,7 +213,8 @@ class QgisPuppeteerPlugin:
         同一ハンドラの再登録は `HandlerAlreadyRegisteredError` で無害に skip
         されるので、2 回呼んでも副作用なし。
         """
-        assert self._worker is not None
+        if self._worker is None:
+            return
 
         # Tier 1 Core：遅延 import で qgis_tools の import 失敗を握る
         from .handlers import build_handlers
@@ -543,7 +544,7 @@ def _note_exit(text: str) -> None:
 
         QgsMessageLog.logMessage(text, "QGIS Puppeteer", Qgis.Critical)
     except Exception:  # pragma: no cover - ランタイム環境差
-        pass
+        logger.debug("Could not write to QgsMessageLog", exc_info=True)
     with contextlib.suppress(Exception):
         sys.stderr.write(text + "\n")
         sys.stderr.flush()

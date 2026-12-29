@@ -115,7 +115,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     child_env = inject_launch_token(os.environ, token, label=ns.label)
     # QGIS は長命プロセス。helper はトークンを出したら役目を終えるので、
     # 子の stdio を継承したまま起動して、その終了コードを返す。
-    completed = subprocess.run(cmd, env=child_env, check=False)  # noqa: S603
+    # 使う人がコマンドラインに書いたコマンドを、シェルを通さずに起こす
+    completed = subprocess.run(cmd, env=child_env, check=False)  # noqa: S603  # nosec B603
     return completed.returncode
 
 

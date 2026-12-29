@@ -374,14 +374,14 @@ class AutomationClient:
         self._closing = False
 
         addresses, token, fingerprint, path = self._resolve_target()
-        await self._open(addresses, fingerprint, path)
+        ws = await self._open(addresses, fingerprint, path)
 
         try:
             # 挨拶の 1 通目は reader を起こす前に自分で受ける
-            hello = await self._receive_hello()
+            hello = await self._receive_hello(ws)
             # reader タスクを起動してから register を送る
             self._reader_task = asyncio.create_task(
-                self._reader_loop(), name="AutomationClient.reader"
+                self._reader_loop(ws), name="AutomationClient.reader"
             )
             await self._register(hello, token)
         except BaseException:
@@ -407,32 +407,32 @@ class AutomationClient:
 
     async def _open(
         self, addresses: tuple[str, ...], fingerprint: str | None, path: object
-    ) -> None:
-        """アドレスを順に試し、最初につながった WebSocket を ``self._ws`` に置く。
+    ) -> ClientConnection:
+        """アドレスを順に試し、最初につながった WebSocket を ``self._ws`` に置いて返す。
 
         ``fingerprint`` があれば wss でつなぎ、証明書が合わなければ HubAuthError
         （ほかのアドレスは試さない。合わない相手が出たこと自体を知らせる）。
         """
-        last_error: OSError | None = None
+        last_error: OSError = ConnectionRefusedError("no Hub address to connect to")
         for address in addresses:
             self._address = address
             try:
                 # Origin ヘッダを明示（Hub 側で完全一致検証されるため）
                 if fingerprint is None:
-                    self._ws = await connect(
+                    ws = self._ws = await connect(
                         f"ws://{address}",
                         additional_headers={"Origin": self._origin},
                         open_timeout=self._connect_timeout,
                     )
                 else:
-                    self._ws = await connect(
+                    ws = self._ws = await connect(
                         f"wss://{address}",
                         additional_headers={"Origin": self._origin},
                         open_timeout=self._connect_timeout,
                         ssl=client_ssl_context(),
                     )
-                    await self._check_peer(address, fingerprint, path)
-                return
+                    await self._check_peer(ws, address, fingerprint, path)
+                return ws
             except (TimeoutError, asyncio.TimeoutError):
                 # Python 3.11+ では両者は同一だが、古い環境でも安全に拾えるよう両方 catch
                 last_error = ConnectionRefusedError(
@@ -441,13 +441,13 @@ class AutomationClient:
             except OSError as e:
                 last_error = e
             logger.debug("Could not connect to the Hub at %s: %s", address, last_error)
-        assert last_error is not None
         raise last_error
 
-    async def _check_peer(self, address: str, fingerprint: str, path: object) -> None:
+    async def _check_peer(
+        self, ws: ClientConnection, address: str, fingerprint: str, path: object
+    ) -> None:
         """つないだ相手の証明書を指紋と照合する。合わなければ切って HubAuthError。"""
-        assert self._ws is not None
-        ssl_object = self._ws.transport.get_extra_info("ssl_object")
+        ssl_object = ws.transport.get_extra_info("ssl_object")
         cert = None if ssl_object is None else ssl_object.getpeercert(binary_form=True)
         if peer_matches(cert, fingerprint):
             return
@@ -486,11 +486,10 @@ class AutomationClient:
     # register
     # ------------------------------------------------------------
 
-    async def _receive_hello(self) -> Hello:
+    async def _receive_hello(self, ws: ClientConnection) -> Hello:
         """Hub の挨拶（hello）を待つ。来ない・hello でなければ HubAuthError。"""
-        assert self._ws is not None
         try:
-            raw = await asyncio.wait_for(self._ws.recv(), timeout=self._register_timeout)
+            raw = await asyncio.wait_for(ws.recv(), timeout=self._register_timeout)
         except (TimeoutError, asyncio.TimeoutError) as e:
             raise HubAuthError(
                 f"{self._address} sent no hello within {self._register_timeout}s: it is not a "
@@ -882,8 +881,9 @@ class AutomationClient:
         websockets は閉じた（閉じかけの）接続への send を書き込む前に
         ConnectionClosed で断るので、ここで落ちた要求は Hub に届いていない。
         """
-        assert self._ws is not None
         try:
+            if self._ws is None:
+                raise ConnectionError("the connection is closed")
             await self._ws.send(encode_message(msg))
         except (websockets.exceptions.ConnectionClosed, OSError) as e:
             msg_id = getattr(msg, "id", None)
@@ -895,9 +895,7 @@ class AutomationClient:
     # reader：受信ループ
     # ------------------------------------------------------------
 
-    async def _reader_loop(self) -> None:
-        assert self._ws is not None
-        ws = self._ws
+    async def _reader_loop(self, ws: ClientConnection) -> None:
         try:
             async for raw in ws:
                 if isinstance(raw, bytes):

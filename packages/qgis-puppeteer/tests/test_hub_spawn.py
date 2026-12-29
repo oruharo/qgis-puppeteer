@@ -26,6 +26,7 @@ from qgis_puppeteer.hub_spawn import (
     hub_lock_path,
     hub_log_path,
     hub_spawn_log_path,
+    kill_process_tree,
     try_spawn_hub,
 )
 
@@ -352,6 +353,23 @@ class TestTrySpawnHub:
 # ============================================================
 # ensure_hub — 全体フロー
 # ============================================================
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="taskkill is Windows only")
+class TestKillProcessTree:
+    def test_runs_the_taskkill_of_windows_itself(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """検索順で先に見つかる別の taskkill.exe を動かさないよう、絶対パスで起こす。"""
+        runs: list[list[str]] = []
+        monkeypatch.setattr(subprocess, "run", lambda cmd, **_kw: runs.append(cmd))
+        proc = _FakePopen()
+        proc.pid = 4242
+        kill_process_tree(proc)  # type: ignore[arg-type]
+
+        [cmd] = runs
+        assert Path(cmd[0]).is_absolute()
+        assert Path(cmd[0]).is_file()
+        assert Path(cmd[0]).name.lower() == "taskkill.exe"
+        assert cmd[1:] == ["/PID", "4242", "/T", "/F"]
 
 
 class TestEnsureHub:
