@@ -38,7 +38,9 @@ def run_code(code: str, context: dict[str, Any]) -> dict[str, Any]:
             - ``result_serializable``: ``result`` が実値か（False=repr 退避）。
             - ``result_repr`` / ``result_type``: 非直列化時のみ付与（診断用）。
     """
-    exec(compile(code, _FILENAME, "exec"), context)  # noqa: S102 - 許可済みコード実行
+    # 受け取った Python を QGIS の中で動かすのがこのツールの機能なので、exec は意図したもの。
+    # 許可の判定は呼び出し側で済んでいる。
+    exec(compile(code, _FILENAME, "exec"), context)  # noqa: S102  # nosec B102
     if "_result" not in context:
         # 値を捕捉していない（副作用専用）。result_set=False で明示する。
         return {"result_set": False, "result": None, "result_serializable": True}

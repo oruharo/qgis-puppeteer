@@ -8,6 +8,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **The plugin's description says that it runs Python code.** The text in the
+  QGIS plugin manager now says that connected clients can run arbitrary Python
+  code in QGIS, and how that is permitted.
+
 - **A register timeout names PYTHONFAULTHANDLER when QGIS wrote nothing to
   stderr.** When QGIS starts without a stderr (for example, a launcher .bat
   that runs it with `start`, which gives a GUI program no standard handles)
