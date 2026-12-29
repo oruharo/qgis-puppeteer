@@ -136,13 +136,13 @@ environment. Tests are filtered by `--env=<name>`:
 ```python
 import pytest
 
+
 @pytest.mark.qgis_env("with_authentication")
-def test_login_flow(qgis):
-    ...
+def test_login_flow(qgis): ...
+
 
 @pytest.mark.qgis_env("qgis_lts", "smoke")  # opt-in cartesian
-def test_basic_open_project(qgis):
-    ...
+def test_basic_open_project(qgis): ...
 ```
 
 ```bash
@@ -170,6 +170,7 @@ of hiding it behind a fixture or `environments.toml`:
 from pytest_qgis_puppeteer import spawn_qgis
 
 QGIS_BIN = "C:/Program Files/QGIS 3.34.6/bin/qgis-ltr-bin.exe"
+
 
 def test_clean_canvas_clears_layers(automation_client):
     with spawn_qgis(
@@ -205,9 +206,7 @@ them with `automation_client.use_instance(worker.instance_id)`.
 ```python
 def test_login(qgis):
     # Open project, modal appears
-    qgis.execute_python(
-        "QgsProject.instance().read('test_project.qgs')"
-    )
+    qgis.execute_python("QgsProject.instance().read('test_project.qgs')")
     qgis.wait_for_modal(title_contains="Login")
 
     # Operate inside the modal (auto-wait built into Locator)
@@ -226,10 +225,10 @@ def test_login(qgis):
 
 ```python
 btn = qgis.locator({"object_name": "save_btn", "scope": "modal"})
-btn.click()                # auto-wait + click
-btn.fill("hello")          # for input widgets (auto-waits for editable=True)
-btn.select("option")       # ComboBox / Tab / List
-btn.check()                # CheckBox / RadioButton → True
+btn.click()  # auto-wait + click
+btn.fill("hello")  # for input widgets (auto-waits for editable=True)
+btn.select("option")  # ComboBox / Tab / List
+btn.check()  # CheckBox / RadioButton → True
 text = btn.get_text()
 visible = btn.is_visible()
 ```
