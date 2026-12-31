@@ -79,6 +79,41 @@ jobs:
           print(f"ok: {whl}, {sdist}")
           PY
 
+  tls:
+    # PyPI's PyQt5 for Linux is built for OpenSSL 1.x, which current Ubuntu does
+    # not have, so its Qt has no TLS and the matrix above skips the tests of
+    # `--listen`. The distribution's PyQt5, which QGIS uses on Linux, is built
+    # for OpenSSL 3: run those tests with it.
+    name: TLS tests (Ubuntu's PyQt5)
+    runs-on: ubuntu-24.04
+    env:
+      # The apt packages are for the system Python only.
+      UV_PYTHON: /usr/bin/python3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Install Ubuntu's PyQt5
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pyqt5 python3-pyqt5.qtwebsockets
+
+      - name: Install dependencies (without PyPI's PyQt5)
+        run: |
+          uv venv --system-site-packages
+          uv sync --all-packages --all-extras --dev --no-install-package pyqt5 --no-install-package pyqt5-qt5 --no-install-package pyqt5-sip
+
+      - name: This Qt has TLS
+        # Without this check the tests below would be skipped, not fail.
+        run: uv run --no-sync python -c "from PyQt5.QtNetwork import QSslSocket as S; print(S.sslLibraryVersionString()); assert S.supportsSsl()"
+
+      - name: Test the Hub's TLS side
+        run: uv run --no-sync pytest packages/qgis-puppeteer/tests/test_hub_remote_integration.py -v
+
   lint:
     name: lint (ruff, plugin scan)
     runs-on: ubuntu-latest

@@ -6,7 +6,9 @@
 証明書を読めて、TLS で実際につながることもここで確かめる。
 
 token・鍵・証明書のフォルダは必ず ``--remote-dir`` で一時フォルダを渡す（既定の
-場所に作らない）。PyQt5 が無い環境では全件 skip。
+場所に作らない）。PyQt5 が無い環境では全件 skip。Qt が TLS を使えない環境では、TLS で
+待ち受けるテストだけ skip（PyPI の Linux 用 PyQt5 は OpenSSL 1.x 用で、OpenSSL 3 しか
+無い所では TLS を使えない。CI では配布元の PyQt5 を使う ``tls`` ジョブが動かす）。
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ import pytest
 pytest.importorskip("PyQt5.QtWebSockets")
 
 from PyQt5.QtCore import QCoreApplication  # noqa: E402
-from PyQt5.QtNetwork import QHostAddress  # noqa: E402
+from PyQt5.QtNetwork import QHostAddress, QSslSocket  # noqa: E402
 from qgis_puppeteer import hub as hub_module  # noqa: E402
 from qgis_puppeteer.client import AutomationClient, HubAuthError  # noqa: E402
 from qgis_puppeteer.hub import Hub, HubFileWriteError, RemoteListen, network_addresses  # noqa: E402
@@ -42,6 +44,11 @@ from tests._handshake_helpers import ORIGIN_HEADERS, register_json, register_raw
 from tests._tls_helpers import tls_identity  # noqa: E402
 
 pytestmark = pytest.mark.integration
+
+needs_qt_tls = pytest.mark.skipif(
+    not QSslSocket.supportsSsl(),
+    reason=f"this Qt has no TLS (built for {QSslSocket.sslLibraryBuildVersionString()})",
+)
 
 # 初回は鍵を作るので（純 Python の RSA 2048）、起動を長めに待つ
 _START_TIMEOUT_S = 30.0
@@ -153,6 +160,7 @@ async def _register_over_tls(url: str, token: str, **fields: Any) -> dict[str, A
 # ============================================================
 
 
+@needs_qt_tls
 class TestNetworkClient:
     def test_the_network_hub_file_has_no_pid_and_a_fingerprint(self, tmp_path: Path) -> None:
         with _remote_hub(tmp_path) as hub:
@@ -218,6 +226,7 @@ class TestNetworkClient:
 # ============================================================
 
 
+@needs_qt_tls
 class TestNetworkSideRefusals:
     def test_a_worker_cannot_register_from_the_network(self, tmp_path: Path) -> None:
         with _remote_hub(tmp_path) as hub:
@@ -262,6 +271,7 @@ class TestNetworkSideRefusals:
 # ============================================================
 
 
+@needs_qt_tls
 class TestRemoteIdentity:
     def test_a_restarted_hub_keeps_the_token_and_the_certificate(self, tmp_path: Path) -> None:
         with _remote_hub(tmp_path) as hub:
@@ -297,6 +307,7 @@ class TestRemoteIdentity:
 # ============================================================
 
 
+@needs_qt_tls
 class TestStartFailure:
     def test_an_unwritable_hub_file_stops_the_network_side_too(self, tmp_path: Path) -> None:
         """Hub ファイルを書けなければ、ネットワーク側の待ち受けもやめる（プロセス内の Hub）。"""
@@ -390,6 +401,7 @@ class TestNetworkAddresses:
         assert network_addresses(host, 9000) == expected
 
 
+@needs_qt_tls
 class TestLanAddress:
     def test_a_client_connects_through_a_lan_address(self, tmp_path: Path) -> None:
         """``0.0.0.0`` で待ち、この機械の LAN のアドレスでつなぐ（無ければ skip）。"""

@@ -111,12 +111,15 @@ class TestRegisterWorkerNew:
     def test_instance_id_is_opaque_nonce(self) -> None:
         """ADR-0005 D1: instance_id は pid/label 非依存の不透明 nonce。"""
         state = HubState(clock=FakeClock())
-        r1 = state.register_worker("conn-1", _worker_req(label="A", pid=1234))
-        r2 = state.register_worker("conn-2", _worker_req(label="B", pid=1234))
+        # 乱数の 16 進 20 桁に偶然含まれないよう、それより長い pid にする
+        pid = 123456789012345678901
+        r1 = state.register_worker("conn-1", _worker_req(label="A", pid=pid))
+        r2 = state.register_worker("conn-2", _worker_req(label="B", pid=pid))
+        assert r1.instance_id is not None
         assert r1.instance_id.startswith("w-")
         # pid/label が同じでも instance_id は毎回ユニーク
         assert r1.instance_id != r2.instance_id
-        assert "1234" not in r1.instance_id
+        assert str(pid) not in r1.instance_id
 
     def test_label_auto_generated_when_omitted(self) -> None:
         state = HubState(clock=FakeClock())

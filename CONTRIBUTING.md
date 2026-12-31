@@ -102,7 +102,9 @@ with QGIS's Qt.
 
 On CI the Ubuntu jobs get PyQt5 as a dev dependency, so the Hub / Worker
 integration tests run there under `uv run pytest`. The tests that need `qgis`
-are skipped on CI too.
+are skipped on CI too. PyPI's PyQt5 for Linux is built for OpenSSL 1.x and has
+no TLS on a system with OpenSSL 3, so the tests of `--listen` are skipped in
+those jobs and run in the `TLS tests` job, with Ubuntu's own PyQt5.
 
 `test_worker_liveness_integration.py` reproduces what was found while testing
 against a real QGIS: the Hub dies (the Worker starts it again and registers
@@ -172,8 +174,8 @@ non-obvious. Keep summary lines under ~72 characters.
 - Target the `dev` branch. `main` tracks released versions.
 - One logical change per PR. Squash before merge if the PR has commit
   noise.
-- All CI matrix cells must be green (Ubuntu + Windows × Python
-  3.10/3.11/3.12).
+- All CI jobs must be green (Ubuntu + Windows × Python 3.10/3.11/3.12, TLS
+  tests, lint).
 - For new features, include tests. For bug fixes, include a regression
   test that fails before the fix.
 - Update `CHANGELOG.md` under `[Unreleased]` if the change is
