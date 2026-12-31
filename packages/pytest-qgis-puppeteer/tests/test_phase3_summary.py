@@ -402,6 +402,15 @@ def _unused() -> Any:
 class TestPrintEnvsAndExit:
     """``_print_envs_and_exit`` は pytest.exit を呼ぶので catch する形でテスト。"""
 
+    def test_prints_nothing_without_an_environments_toml(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from pytest_qgis_puppeteer.plugin import _print_envs_and_exit
+
+        with pytest.raises(pytest.exit.Exception):  # type: ignore[attr-defined]
+            _print_envs_and_exit(None)
+        assert capsys.readouterr().out == ""
+
     def test_prints_name_and_description(self, capsys: pytest.CaptureFixture[str]) -> None:
         from pytest_qgis_puppeteer._environments import (
             DefaultEnvironmentConfig,

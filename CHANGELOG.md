@@ -933,6 +933,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **`pytest --list-envs` works without an `environments.toml`.** It ended in an
+  `AttributeError`; it now prints nothing and exits with 0.
+
+- **A failing test item of another pytest plugin no longer breaks the report.**
+  Items without fixtures (for example, tests collected from YAML files) made
+  the pytest plugin raise an `AttributeError` when they failed.
+
 - **A Worker no longer takes a register_ack without an `instance_id` as a
   registration.** It raised an `AssertionError` in QGIS; it now hangs up and
   reconnects.

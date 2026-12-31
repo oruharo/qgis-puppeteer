@@ -80,6 +80,7 @@ class TestRestartSessionQgis:
         config = _Config()
         setattr(config, _CONFIG_ATTR_RESTART_SESSION_QGIS, True)
         _restart_session_qgis(config, session, "t.py::test_b")  # type: ignore[arg-type]
+        assert session.worker is not None
         assert session.worker.instance_id == "w-2"
         assert getattr(config, _CONFIG_ATTR_RESTART_SESSION_QGIS) is False
 
@@ -96,7 +97,8 @@ class TestRestartSessionQgis:
         assert session.worker is None  # 古い QGIS は閉じた
         # 次のテストで起こし直せる
         _restart_session_qgis(config, session, "t.py::test_c")  # type: ignore[arg-type]
-        assert session.worker.instance_id == "w-2"
+        restarted: Any = session.worker
+        assert restarted.instance_id == "w-2"
 
     @pytest.mark.parametrize("session", [None, object()], ids=["dev-mode", "overridden"])
     def test_unrestartable_session_warns_and_drops_the_flag(

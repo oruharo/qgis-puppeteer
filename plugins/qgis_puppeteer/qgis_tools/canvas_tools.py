@@ -122,7 +122,7 @@ def canvas_mouse(params: dict, iface: Any = None) -> dict:  # noqa: C901 - 引�
     if action == "wheel" and (not ui_tools._is_index(delta) or delta == 0):
         return _invalid_argument(f"delta must be a non-zero integer, not {delta!r}")
 
-    def pixels_now() -> tuple[list[QPointF] | None, dict | None]:
+    def pixels_now() -> tuple[list[QPointF], dict | None]:
         """今の地図で画素に直し、どの点も viewport の中にあるか確かめる。
 
         積んだ処理は、送る時点でもう一度呼ぶ（積んだあとに地図や CRS が変わりうる）。
@@ -132,27 +132,27 @@ def canvas_mouse(params: dict, iface: Any = None) -> dict:  # noqa: C901 - 引�
         """
         viewport = canvas.viewport()
         if viewport.width() <= 0 or viewport.height() <= 0 or not canvas.isVisible():
-            return None, {
+            return [], {
                 "success": False,
                 "error": "canvas_not_ready",
                 "canvas": _canvas_summary(canvas),
             }
         transform, error = _source_transform(canvas, crs)
         if error is not None:
-            return None, error
+            return [], error
         found = []
         for point in points:
             try:
                 pos = _to_pixel(canvas, point, transform, pixel_mode)
             except Exception as exc:  # noqa: BLE001 - QgsCsException（CRS の範囲外など）
-                return None, {
+                return [], {
                     "success": False,
                     "error": "transform_failed",
                     "point": list(point),
                     "message": str(exc),
                 }
             if not _inside(viewport, pos):
-                return None, {
+                return [], {
                     "success": False,
                     "error": "point_outside_canvas",
                     "point": list(point),
@@ -163,7 +163,7 @@ def canvas_mouse(params: dict, iface: Any = None) -> dict:  # noqa: C901 - 引�
             covered = ui_tools.covered_point(viewport, pos)
             if covered is not None:
                 covered["point"] = list(point)
-                return None, covered
+                return [], covered
             found.append(pos)
         return found, None
 
@@ -245,7 +245,9 @@ def press_key(params: dict, iface: Any = None) -> dict:
         return error
 
     def send() -> dict | None:
-        receiver = target() if callable(target) else target
+        receiver: Any = target
+        if callable(target):
+            receiver = target()
         if receiver is None:
             return _no_focus_widget()  # 積んだあとでフォーカスが外れた
         if isinstance(target_spec, dict):

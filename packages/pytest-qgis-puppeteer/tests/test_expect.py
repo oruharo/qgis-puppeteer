@@ -8,6 +8,9 @@
 を検証する。Worker / QGIS は使わず、フェイク client で振る舞いを差し込む。
 """
 
+# pyright: reportArgumentType=false
+# client の代わりに、使うメソッドだけのフェイクを渡すため
+
 from __future__ import annotations
 
 from typing import Any

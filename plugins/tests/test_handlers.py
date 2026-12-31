@@ -5,10 +5,14 @@ params dict からの引数分解 / iface の合流 / 結果の透過返却を�
 確認する。QGIS / PyQt5 は不要。
 """
 
+# pyright: reportAttributeAccessIssue=false
+# 空の module に関数を足してフェイクにするため
+
 from __future__ import annotations
 
 import sys
 import types
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -161,7 +165,7 @@ def _install_fake_tools() -> dict[str, Any]:
 
 
 @pytest.fixture
-def fake_tools() -> dict[str, Any]:
+def fake_tools() -> Iterator[dict[str, Any]]:
     """各テスト前にフェイクを注入し、終了後にクリーンアップする。"""
     refs = _install_fake_tools()
     yield refs

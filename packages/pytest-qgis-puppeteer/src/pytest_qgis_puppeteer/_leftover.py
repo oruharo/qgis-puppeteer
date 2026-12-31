@@ -155,7 +155,7 @@ def _selection(before: dict, after: dict) -> list[str]:
         old, new = before.get(lid), after.get(lid)
         old_n = old["count"] if old else 0
         new_n = new["count"] if new else 0
-        name = (new or old)["name"]
+        name = (new or old or {}).get("name")
         if old_n != new_n:
             found.append(f"selection on {name!r}: {old_n} -> {new_n} features")
         elif old and new and old.get("ids") != new.get("ids"):

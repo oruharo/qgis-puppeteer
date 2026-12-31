@@ -38,11 +38,14 @@ line-length = 100
 target-version = "py310"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "N", "UP", "B", "SIM"]
+# ANN: 引数と戻り値の型注釈を必須にする（テストと scripts も）
+select = ["E", "F", "I", "N", "UP", "B", "SIM", "ANN"]
 ignore = [
     # `WorkerRegisterTimeout` 等 stdlib 風命名を許す。Python 標準にも
     # `TimeoutError` / `KeyboardInterrupt` 等 -Error suffix なしの例があるため。
     "N818",
+    # `Any` は許す。JSON の値や、型情報の無い PyQt / QGIS のオブジェクトを受けるため。
+    "ANN401",
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -58,11 +61,29 @@ ignore = [
 "packages/qgis-puppeteer/tests/test_integration_hub_client.py" = ["B017"]
 
 [tool.pyright]
-include = ["packages"]
-strict = [
-    "packages/qgis-puppeteer/src",
-    "packages/pytest-qgis-puppeteer/src",
-]
+include = ["packages", "plugins/qgis_puppeteer/qgis_plugin", "plugins/tests", "scripts", "examples"]
+typeCheckingMode = "standard"
+# CI は Linux でも手元の Windows でも同じ結果にする
+pythonVersion = "3.10"
+pythonPlatform = "Windows"
+# typings/qgis: QGIS の代わりの型（qgis.PyQt は PyQt5-stubs、他は Any）
+stubPath = "typings"
+extraPaths = ["packages/qgis-puppeteer/src", "packages/pytest-qgis-puppeteer/src"]
+
+# テストは、None なら実行時に落ちるので、None の確かめを書かなくてよい
+[[tool.pyright.executionEnvironments]]
+root = "packages/qgis-puppeteer/tests"
+extraPaths = ["packages/qgis-puppeteer/src", "packages/qgis-puppeteer"]
+reportOptionalMemberAccess = false
+reportOptionalSubscript = false
+reportOptionalIterable = false
+
+[[tool.pyright.executionEnvironments]]
+root = "packages/pytest-qgis-puppeteer/tests"
+extraPaths = ["packages/qgis-puppeteer/src", "packages/pytest-qgis-puppeteer/src"]
+reportOptionalMemberAccess = false
+reportOptionalSubscript = false
+reportOptionalIterable = false
 
 # ----------------------------------------------------------------------
 # Dev dependencies (workspace 共通)
@@ -73,6 +94,7 @@ dev = [
     "pytest-asyncio>=0.21",
     "ruff>=0.5",
     "pyright>=1.1",
+    "PyQt5-stubs>=5.15.6",
     # scripts/scan_plugin.py（plugins.qgis.org と同じ検査）
     "bandit>=1.8",
     "detect-secrets>=1.5",

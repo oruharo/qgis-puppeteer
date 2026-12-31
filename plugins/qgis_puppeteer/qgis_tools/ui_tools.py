@@ -130,8 +130,8 @@ def snapshot_ui(
     if app is None:
         return result
 
-    active_modal = app.activeModalWidget()
-    active_popup = app.activePopupWidget()
+    active_modal = QApplication.activeModalWidget()
+    active_popup = QApplication.activePopupWidget()
 
     # snapshot を「互いに素な root の森」にするため、個別 root として報告する
     # live widget を先に確定する。各 root の subtree からは「他の root」を除外し、
@@ -147,14 +147,14 @@ def snapshot_ui(
     # ので、active_modal / visible_dialogs / main_window すべてを互いに除外する。
     dialog_widgets = [
         top
-        for top in app.topLevelWidgets()
+        for top in QApplication.topLevelWidgets()
         if top is not active_modal
         and isinstance(top, QDialog)
         and (include_invisible or top.isVisible())
     ]
     main_widget: QWidget | None = None
     if include_main_window:
-        for top in app.topLevelWidgets():
+        for top in QApplication.topLevelWidgets():
             if top.objectName() == "QgisApp":
                 main_widget = top
                 break
@@ -189,7 +189,7 @@ def snapshot_ui(
                 popup_node["title"] = active_popup.title()
         result["active_popup"] = popup_node
 
-    active_window = app.activeWindow()
+    active_window = QApplication.activeWindow()
     if active_window is not None:
         result["active_window"] = {
             "class": type(active_window).__name__,
@@ -261,16 +261,14 @@ _BLOCKED: dict[str, tuple[str, str, str | None]] = {
 }
 
 
-def _resolve_actionable_widget(
-    selector: dict, *, operation: str
-) -> tuple[QWidget | None, dict | None]:
+def _resolve_actionable_widget(selector: dict, *, operation: str) -> tuple[Any, dict | None]:
     """selector を解決し、``operation`` の条件（``_REQUIREMENTS``）を確かめる。
 
     `_find_widget` 失敗時のエラーコード変換（``selector_ambiguous`` /
     ``widget_not_found``）と、:func:`_blocked` の確かめをまとめる。
 
     Returns:
-        ``(widget, None)`` 成功時、または ``(None, error_dict)`` 失敗時。
+        成功時は ``(widget, None)``（``QWidget`` か ``QAction``）、失敗時は ``(None, error_dict)``。
         ``error_dict`` は ``{"success": False, "error": ..., ...}`` 形式で
         そのまま RPC 応答として返せる。
     """
@@ -362,7 +360,7 @@ _CLICK_KINDS = ("left", "double", "right")
 
 def click_widget(
     selector: dict,
-    iface=None,
+    iface: Any = None,
     *,
     wait: bool = True,
     kind: str = "left",
@@ -406,43 +404,47 @@ def click_widget(
         return error
 
     result: dict[str, Any] = {"success": True, "widget": _widget_summary(widget)}
+    click = getattr(widget, "click", None)
     if kind != "left" or cell is not None:
-        press, error = _mouse_press(widget, kind, cell, result)
-        if error is not None:
-            return error
-    elif isinstance(widget, QWidget) and hasattr(widget, "click") and callable(widget.click):
+        press = _mouse_press(widget, kind, cell, result)
+        if isinstance(press, dict):
+            return press
+    elif isinstance(widget, QWidget) and callable(click):
         button = widget
 
-        def press() -> None:
+        def click_button() -> None:
             focus_like_a_click(button)
-            button.click()
+            click()
 
+        press = click_button
     elif isinstance(widget, QComboBox):
         combo = widget
 
-        def press() -> None:
+        def open_list() -> None:
             # 部品自身の呼び出しに揃えて一覧を開く（D7）。開くのは待たない（メニューと同じく
             # scope="popup" の auto-wait が待つ）。開くのが目的なのでアニメーションも止めない
             focus_like_a_click(combo)
             combo.showPopup()
 
+        press = open_list
     elif isinstance(widget, QAction):
         menu = _menu_showing(widget)
         if menu is not None:
             # 開いているポップアップの項目は、メニューから選ぶ（#22）。trigger() では
             # `QMenu.exec()` がその項目を返さないので、選んだ項目で分岐する処理が進まない
-            def press() -> None:
+            def choose_item() -> None:
                 activate_menu_action(menu, widget)
 
+            press = choose_item
         else:
             press = widget.trigger
-    elif hasattr(widget, "click") and callable(widget.click):
-        press = widget.click
+    elif callable(click):
+        press = click
     elif isinstance(widget, QWidget):
         # click() を持たない独自の部品も、人は押せる。中心へのマウスで押す（D6）
-        press, error = _mouse_press(widget, "left", None, result)
-        if error is not None:
-            return error
+        press = _mouse_press(widget, "left", None, result)
+        if isinstance(press, dict):
+            return press
     else:
         return {
             "success": False,
@@ -467,8 +469,8 @@ def click_widget(
 
 def _mouse_press(
     widget: Any, kind: str, cell: Any, result: dict
-) -> tuple[Callable[[], dict | None] | None, dict | None]:
-    """Qt のマウスのイベントで押す処理を作る（#24）。
+) -> Callable[[], dict | None] | dict:
+    """Qt のマウスのイベントで押す処理を作る（#24）。押せないときは失敗の dict を返す。
 
     ``cell`` があれば、その行のセルの中心に送る（表示する位置まで scroll してから）。
     無ければ widget の中心。表・ツリー・リストは ``viewport()`` が受け手。
@@ -477,7 +479,7 @@ def _mouse_press(
     修飾キー（Ctrl / Shift の複数行の選択）は、ここに ``modifiers`` を足せば通る形。
     """
     if not isinstance(widget, QWidget):
-        return None, {
+        return {
             "success": False,
             "error": "widget_not_clickable",
             "widget": _widget_summary(widget),
@@ -485,26 +487,26 @@ def _mouse_press(
     index = None
     if cell is not None:
         if not isinstance(widget, QAbstractItemView):
-            return None, {
+            return {
                 "success": False,
                 "error": "cell_needs_a_view",
                 "widget": _widget_summary(widget),
             }
         index, error = _resolve_row(widget, cell)
         if error is not None:
-            return None, error
+            return error
         # 隠した列（ID の列など、行の目印にだけ使う）のセルは人には押せないので、
         # 同じ行の見えている最初の列に送る
         index = _visible_cell(widget, index)
         if index is None:
-            return None, {
+            return {
                 "success": False,
                 "error": "no_visible_column",
                 "widget": _widget_summary(widget),
             }
         if not index.flags() & Qt.ItemIsEnabled:
             # 無効な項目は、押しても Qt が黙って無視する
-            return None, {
+            return {
                 "success": False,
                 "error": "cell_disabled",
                 "cell": _cell_summary(widget, index),
@@ -513,29 +515,28 @@ def _mouse_press(
         result["cell"] = _cell_summary(widget, index)
         collapsed, error = _collapsed_ancestors(widget, index)
         if error is not None:
-            return None, error
+            return error
         if collapsed:
             result["expanded"] = collapsed
     target = widget.viewport() if isinstance(widget, QAbstractItemView) else widget
     # 積んでから押すまでにモデルが変わっても、同じ項目を追えるように
     persistent = QPersistentModelIndex(index) if index is not None else None
+    view: Any = widget  # persistent があるのは、表・ツリー・リストのときだけ
 
     def press() -> dict | None:
         pos = target.rect().center()
         if persistent is not None:
             if not persistent.isValid():
                 return _missed(widget, "row_gone", "the row was removed before the click")
-            current = widget.model().index(
-                persistent.row(), persistent.column(), persistent.parent()
-            )
-            _expand_ancestors(widget, current)  # 人と同じく、畳まれた段を開いてから押す
-            widget.scrollTo(current)
+            current = view.model().index(persistent.row(), persistent.column(), persistent.parent())
+            _expand_ancestors(view, current)  # 人と同じく、畳まれた段を開いてから押す
+            view.scrollTo(current)
             # セルが viewport より広いと、中心が画面の外になる。見えている部分の中心へ
-            rect = widget.visualRect(current).intersected(target.rect())
+            rect = view.visualRect(current).intersected(target.rect())
             if rect.isEmpty():
                 return _missed(widget, "click_missed", "the cell is not on the screen")
             pos = rect.center()
-            hit = widget.indexAt(pos)
+            hit = view.indexAt(pos)
             if hit.row() != current.row() or hit.parent() != current.parent():
                 return _missed(widget, "click_missed", f"the point hits row {hit.row()}")
         covered = covered_point(target, pos)
@@ -545,7 +546,7 @@ def _mouse_press(
         _send_mouse(target, pos, kind)
         return None
 
-    return press, None
+    return press
 
 
 # read_rows が 1 回に返す行の上限（pytest 側は分けて読む）
@@ -806,11 +807,10 @@ def acting_as_a_person(widget: QWidget, *, restore: bool) -> Iterator[dict]:
     ``restored``（戻したか）を入れる。結果に載せると、記録から ``scope="active_window"``
     の指す先が分かる。
     """
-    app = QApplication.instance()
-    before = app.activeWindow()
+    before = QApplication.activeWindow()
     before_focus = before.focusWidget() if before is not None else None
-    modal = app.activeModalWidget()
-    popup = app.activePopupWidget()
+    modal = QApplication.activeModalWidget()
+    popup = QApplication.activePopupWidget()
     window = activate_window(widget)
     info: dict[str, Any] = {"window": {**_widget_summary(window), "title": window.windowTitle()}}
     try:
@@ -818,7 +818,7 @@ def acting_as_a_person(widget: QWidget, *, restore: bool) -> Iterator[dict]:
     finally:
         if restore:
             _settle(window)
-            info["restored"] = _give_back(app, before, before_focus, modal, popup, widget)
+            info["restored"] = _give_back(before, before_focus, modal, popup, widget)
 
 
 def _settle(window: QWidget) -> None:
@@ -838,15 +838,16 @@ def _settle(window: QWidget) -> None:
         )
 
 
-def _give_back(
-    app: Any, before: Any, before_focus: Any, modal: Any, popup: Any, widget: Any
-) -> bool:
+def _give_back(before: Any, before_focus: Any, modal: Any, popup: Any, widget: Any) -> bool:
     """:func:`acting_as_a_person` の戻し方。戻したら True。
 
     操作した部品（とその中）へはフォーカスを戻さない（``fill(commit=False)`` のあとの
     ``fill`` / ``blur`` は、その欄を離れるのが目的）。
     """
-    if app.activeModalWidget() is not modal or app.activePopupWidget() is not popup:
+    if (
+        QApplication.activeModalWidget() is not modal
+        or QApplication.activePopupWidget() is not popup
+    ):
         return False
     if before is None:
         _set_active_window(None)
@@ -940,12 +941,12 @@ def _visible_cell(view: QAbstractItemView, index: Any) -> Any:
     return None
 
 
-def _column_header(view: QAbstractItemView) -> Any:
+def _column_header(view: Any) -> Any:
     """表・ツリーの横の見出し（列の幅と画面の並びを持つ）。"""
     return view.horizontalHeader() if isinstance(view, QTableView) else view.header()
 
 
-def _column_shown(view: QAbstractItemView, header: Any, column: int) -> bool:
+def _column_shown(view: Any, header: Any, column: int) -> bool:
     """列が画面に出ているか。``setColumnHidden`` の列も、幅を 0 にした列
     （``setColumnWidth(c, 0)``。ID の列をこうして隠す表がある）も、人には押せない。"""
     return not view.isColumnHidden(column) and header.sectionSize(column) > 0
@@ -1229,9 +1230,9 @@ def _cell_matches(view: QAbstractItemView, index: Any, text: str) -> bool:
     if isinstance(value, bool):
         forms.add("true" if value else "false")
     try:
-        delegate = view.itemDelegate(index)
-        if delegate is not None and hasattr(delegate, "displayText"):
-            forms.add(delegate.displayText(value, view.locale()))
+        display_text = getattr(view.itemDelegate(index), "displayText", None)
+        if display_text is not None:
+            forms.add(display_text(value, view.locale()))
     except Exception:  # noqa: BLE001 - delegate が無い・合わない型は生の値で比べる
         logger.debug("Could not read the text the delegate shows", exc_info=True)
     return text in forms
@@ -1282,7 +1283,7 @@ def _row_hidden(view: QAbstractItemView, row: int, root: Any) -> bool:
 def fill(
     selector: dict,
     value: Any,
-    iface=None,
+    iface: Any = None,
     *,
     wait: bool = True,
     verify: bool = True,
@@ -1313,7 +1314,7 @@ def fill(
     return _value_operation("fill", selector, value, wait=wait, verify=verify, commit=commit)
 
 
-def blur(selector: dict, iface=None) -> dict:
+def blur(selector: dict, iface: Any = None) -> dict:
     """欄を離れる（``fill(commit=False)`` のあと。ADR-0007 D4）。
 
     :func:`fill` の確定と同じく、補完の一覧を閉じてから ``clearFocus()`` する。途中の
@@ -1343,7 +1344,7 @@ def blur(selector: dict, iface=None) -> dict:
 
 
 def select(
-    selector: dict, value: Any, iface=None, *, wait: bool = True, verify: bool = True
+    selector: dict, value: Any, iface: Any = None, *, wait: bool = True, verify: bool = True
 ) -> dict:
     """コンボの項目・タブ・表やツリーやリストの行を、人と同じ道で選ぶ（人の操作の段、D3）。
 
@@ -1363,7 +1364,7 @@ def select(
 
 
 def check(
-    selector: dict, iface=None, *, wait: bool = True, verify: bool = True, cell: Any = None
+    selector: dict, iface: Any = None, *, wait: bool = True, verify: bool = True, cell: Any = None
 ) -> dict:
     """チェックボックス・ラジオボタン、または ``cell`` の行のチェックを付ける（人の操作の段）。
 
@@ -1376,7 +1377,7 @@ def check(
 
 
 def uncheck(
-    selector: dict, iface=None, *, wait: bool = True, verify: bool = True, cell: Any = None
+    selector: dict, iface: Any = None, *, wait: bool = True, verify: bool = True, cell: Any = None
 ) -> dict:
     """チェックボックス、または ``cell`` の行のチェックを外す（人の操作の段）。
 
@@ -1390,7 +1391,7 @@ def uncheck(
 def set_value(
     selector: dict,
     value: Any,
-    iface=None,
+    iface: Any = None,
     *,
     wait: bool = True,
     verify: bool = True,
@@ -1710,7 +1711,8 @@ def _prepare_widget_value(widget: Any, value: Any) -> dict:  # noqa: C901 - widg
         items = [i for i in widget.findItems(value, Qt.MatchExactly) if not i.isHidden()]
         if not items:
             count = widget.count()
-            texts = [widget.item(i).text() for i in range(min(count, _MAX_ITEM_ROWS))]
+            items = [widget.item(i) for i in range(min(count, _MAX_ITEM_ROWS))]
+            texts = [item.text() for item in items if item is not None]
             return _not_found("list_item_not_found", widget, value, texts)
         if len(items) > 1:
             return {
@@ -2033,7 +2035,8 @@ def _combo_by_hand(widget: QComboBox, idx: int) -> Callable[[], dict] | dict:
     """
     model, root = widget.model(), widget.rootModelIndex()
     item = model.index(idx, widget.modelColumn(), root)
-    if not item.flags() & Qt.ItemIsEnabled:
+    # PyQt5-stubs では ItemFlags の真偽が int になっている
+    if not item.flags() & Qt.ItemIsEnabled:  # pyright: ignore[reportGeneralTypeIssues]
         return _item_refused(widget, "item_disabled", f"item {idx} of the combo box is disabled")
     if _list_row_hidden(widget.view(), idx, root):
         return _item_refused(widget, "item_hidden", f"item {idx} of the combo box is hidden")
@@ -2118,9 +2121,9 @@ def _row_by_hand(widget: QAbstractItemView, target: Any) -> Callable[[], dict] |
     """
     current = widget.model().index(target.row(), target.column(), target.parent())
     path = _row_path(widget, current)
-    press, error = _mouse_press(widget, "left", {"path": path} if len(path) > 1 else path[0], {})
-    if error is not None:
-        return error
+    press = _mouse_press(widget, "left", {"path": path} if len(path) > 1 else path[0], {})
+    if isinstance(press, dict):
+        return press
 
     def steps() -> dict | None:
         if not target.isValid():
@@ -2512,9 +2515,10 @@ def _as_bool(value: Any) -> bool | None:
     return None
 
 
-def _as_number(value: Any, *, integer: bool) -> int | float | None:
-    """数の欄の値。数か数の文字だけ受ける（真偽値は受けない）。
+def _as_number(value: Any, *, integer: bool) -> Any:
+    """数の欄の値（``int`` か ``float``、だめなら None）。
 
+    数か数の文字だけ受ける（真偽値は受けない）。
     整数の欄に整数でない数を渡すと、``int()`` で黙って切り捨てて、読み直しても
     一致してしまうので断る。
     """
@@ -2566,8 +2570,7 @@ def _invalid(widget: Any, value: Any, expected_form: str) -> dict:
 
 def _menu_showing(action: Any) -> QMenu | None:
     """``action`` を項目に持つ、いま開いているポップアップのメニュー（無ければ None）。"""
-    app = QApplication.instance()
-    popup = app.activePopupWidget() if app is not None else None
+    popup = QApplication.activePopupWidget()
     if isinstance(popup, QMenu) and any(a is action for a in popup.actions()):
         return popup
     return None
@@ -2613,7 +2616,7 @@ def _menu_items(menu: QMenu) -> list[dict]:
     return items
 
 
-def check_actionability(selector: dict, iface=None, *, operation: str | None = None) -> dict:
+def check_actionability(selector: dict, iface: Any = None, *, operation: str | None = None) -> dict:
     """Evaluate all actionability checks for a selector in a single round-trip.
 
     ADR-0002 §8.3 / §11.2 で要求される auto-wait 用の判定をまとめる。Client が
@@ -2738,7 +2741,7 @@ def _list_modal_stack() -> list[QWidget]:
     if app is None:
         return []
     modals: list[QWidget] = []
-    for w in app.topLevelWidgets():
+    for w in QApplication.topLevelWidgets():
         try:
             if w.isVisible() and hasattr(w, "isModal") and w.isModal():
                 modals.append(w)
@@ -2770,7 +2773,7 @@ def _is_not_covered_by_modal(widget: Any) -> bool:
     app = QApplication.instance()
     if app is None:
         return True
-    modal = app.activeModalWidget()
+    modal = QApplication.activeModalWidget()
     if modal is None:
         return True
 
@@ -2827,7 +2830,7 @@ def _build_buddy_label_map(roots: list[QWidget]) -> dict[int, str]:
     return mapping
 
 
-def _find_widget(selector: dict) -> tuple[QWidget | None, dict]:
+def _find_widget(selector: dict) -> tuple[Any, dict]:
     """Resolve a widget by selector.
 
     Selector keys (all optional; combined with AND semantics):
@@ -2915,12 +2918,12 @@ def _find_widget(selector: dict) -> tuple[QWidget | None, dict]:
 
     if "root_object_name" in selector:
         name = selector["root_object_name"]
-        for top in app.topLevelWidgets():
+        for top in QApplication.topLevelWidgets():
             if top.objectName() == name:
                 roots.append(top)
         if not roots:
             # 一番上の窓に無ければ、窓の中の widget（ドック、パネルなど）を根にする（#20）
-            inner = _widgets_named(app, name)
+            inner = _widgets_named(name)
             if len(inner) > 1:
                 return None, {
                     "reason": "selector_ambiguous",
@@ -2931,11 +2934,11 @@ def _find_widget(selector: dict) -> tuple[QWidget | None, dict]:
                 }
             roots.extend(inner)
     elif scope == "modal":
-        modal = app.activeModalWidget()
+        modal = QApplication.activeModalWidget()
         if modal is not None:
             roots.append(modal)
         else:
-            win = app.activeWindow()
+            win = QApplication.activeWindow()
             if win is not None:
                 roots.append(win)
     elif modal_stack_match:
@@ -2955,18 +2958,18 @@ def _find_widget(selector: dict) -> tuple[QWidget | None, dict]:
                 "stack_size": len(stack),
             }
     elif scope == "active_window":
-        win = app.activeWindow()
+        win = QApplication.activeWindow()
         if win is not None:
             roots.append(win)
     elif scope == "popup":
         # 開いているポップアップ（QMenu.exec() のメニューなど）。モーダルではないので
         # "modal" では届かない（#22）
-        popup = app.activePopupWidget()
+        popup = QApplication.activePopupWidget()
         if popup is None:
             return None, {"reason": "no_popup", "scope": scope}
         roots.append(popup)
     elif scope == "any":
-        roots = [w for w in app.topLevelWidgets() if w.isVisible()]
+        roots = [w for w in QApplication.topLevelWidgets() if w.isVisible()]
     else:
         return None, {"reason": "invalid_scope", "scope": scope}
 
@@ -2977,7 +2980,7 @@ def _find_widget(selector: dict) -> tuple[QWidget | None, dict]:
     return _finalize_match(candidates, selector, roots)
 
 
-def _widgets_named(app: Any, name: str) -> list[QWidget]:
+def _widgets_named(name: str) -> list[QWidget]:
     """一番上の窓の中から、objectName が ``name`` の見えている widget を集める（重複なし）。
 
     見えていないものは入れない。閉じたあとまだ消えていない窓の中の widget まで
@@ -2985,7 +2988,7 @@ def _widgets_named(app: Any, name: str) -> list[QWidget]:
     """
     found: list[QWidget] = []
     seen: set[int] = set()
-    for top in app.topLevelWidgets():
+    for top in QApplication.topLevelWidgets():
         for widget in top.findChildren(QWidget, name):
             if not widget.isVisible():
                 continue
@@ -3004,7 +3007,7 @@ def _chain_step_not_found(step_index: int, step: dict, step_diag: dict) -> dict:
     }
 
 
-def _find_widget_within(root: QWidget, selector: dict) -> tuple[QWidget | None, dict]:
+def _find_widget_within(root: QWidget, selector: dict) -> tuple[Any, dict]:
     """指定 root 配下に閉じて selector を解決する（Locator chain 内部用）。
 
     `_find_widget` の scope/root_object_name 解決を skip し、与えられた root
@@ -3030,7 +3033,7 @@ def _find_widget_within(root: QWidget, selector: dict) -> tuple[QWidget | None, 
     return _finalize_match(candidates, selector, roots)
 
 
-def _collect_candidates(roots: list[QWidget], selector: dict) -> list[QWidget]:
+def _collect_candidates(roots: list[QWidget], selector: dict) -> list[QWidget | QAction]:
     """selector の match キーで roots 配下の QWidget / QAction を絞り込む。
 
     `_find_widget` と `_find_widget_within` で共有する純粋なフィルタ。scope /
@@ -3056,7 +3059,7 @@ def _collect_candidates(roots: list[QWidget], selector: dict) -> list[QWidget]:
     live_only = {k: selector[k] for k in LIVE_ONLY_KEYS if k in selector}
 
     buddy_map: dict[int, str] | None = None
-    candidates: list[QWidget] = []
+    candidates: list[QWidget | QAction] = []
     for root in roots:
         for widget in _walk_widgets(root):
             if class_name is not None and type(widget).__name__ != class_name:
@@ -3070,10 +3073,11 @@ def _collect_candidates(roots: list[QWidget], selector: dict) -> list[QWidget]:
             if title is not None and _title_of(widget) != title:
                 continue
             if placeholder is not None:
-                if not hasattr(widget, "placeholderText"):
+                read_placeholder = getattr(widget, "placeholderText", None)
+                if read_placeholder is None:
                     continue
                 try:
-                    if widget.placeholderText() != placeholder:
+                    if read_placeholder() != placeholder:
                         continue
                 except Exception:  # noqa: BLE001
                     logger.debug("Skipping a widget with no readable placeholder", exc_info=True)
@@ -3124,7 +3128,7 @@ def _collect_candidates(roots: list[QWidget], selector: dict) -> list[QWidget]:
     # 誤判定して click/fill が selector_ambiguous で失敗するのを防ぐ
     # （snapshot 側 snapshot_ui の root 分離と対になる live tree 側の対策）。
     seen: set[int] = set()
-    unique: list[QWidget] = []
+    unique: list[QWidget | QAction] = []
     for cand in candidates:
         cid = id(cand)
         if cid in seen:
@@ -3135,8 +3139,8 @@ def _collect_candidates(roots: list[QWidget], selector: dict) -> list[QWidget]:
 
 
 def _finalize_match(
-    candidates: list[QWidget], selector: dict, roots: list[QWidget]
-) -> tuple[QWidget | None, dict]:
+    candidates: list[QWidget | QAction], selector: dict, roots: list[QWidget]
+) -> tuple[Any, dict]:
     """候補リスト → 確定 widget + diagnostics への変換（strict / index 解釈含む）。
 
     `selector_match.resolve_with_index` に委譲することで snapshot 側
@@ -3248,7 +3252,7 @@ def _is_secret_widget(widget: Any) -> bool:
         return True
 
 
-def _widget_text(widget: QWidget) -> str | None:
+def _widget_text(widget: Any) -> str | None:
     """widget の表示文字列。パスワード欄は None（要約にも探索にも使わせない）。"""
     if _is_secret_widget(widget):
         return None
@@ -3293,11 +3297,12 @@ def _widget_role(widget: Any) -> str | None:
     `role()` を enum 名（例: "Button", "EditableText", "ComboBox"）に変換する。
     accessible interface を持たない widget（例: QAction）は None。
 
-    Qt 5 / Qt 6 で enum 取得 API が違うので両対応する（``QAccessible.Role(int).name``
-    は両方で動く前提）。失敗は best-effort で None。
+    PyQt5（QGIS 3）には ``QAccessible`` が無いので、常に None になる。
+    失敗は best-effort で None。
     """
     try:
-        from qgis.PyQt.QtGui import QAccessible
+        # PyQt5 には無い
+        from qgis.PyQt.QtGui import QAccessible  # pyright: ignore[reportAttributeAccessIssue]
     except ImportError:
         return None
     try:
@@ -3392,13 +3397,13 @@ def _describe_widget(
     return info
 
 
-def _populate_widget_value(widget: QWidget, info: dict) -> None:
+def _populate_widget_value(widget: Any, info: dict) -> None:
     """Attach value/state fields based on widget class."""
     if _is_file_widget(widget):
         info["file_path"] = widget.filePath()
         info["storage_mode"] = _storage_mode(widget)
         return
-    handlers: list[tuple[type, Callable[[QWidget, dict], None]]] = [
+    handlers: list[tuple[type, Callable[[Any, dict], None]]] = [
         (QPushButton, _fill_button),
         (QToolButton, _fill_button),
         (QCheckBox, _fill_checkable),

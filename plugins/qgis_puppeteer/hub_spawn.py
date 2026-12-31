@@ -41,6 +41,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import Any, cast
 
 from qgis_puppeteer.hub_file import HubFileInfo
 from qgis_puppeteer.hub_probe import find_live_hub
@@ -247,7 +248,7 @@ def _retain_child(proc: object) -> None:
     _SPAWNED_CHILDREN.append(proc)
 
 
-def _close_inherited_log_handle(popen_kwargs: dict[str, object]) -> None:
+def _close_inherited_log_handle(popen_kwargs: dict[str, Any]) -> None:
     """`_build_popen_kwargs` が開いた log file を親側で閉じる。
 
     Popen に渡したファイル記述子は OS レベルで子に継承されているので、
@@ -264,15 +265,13 @@ def _close_inherited_log_handle(popen_kwargs: dict[str, object]) -> None:
             logger.debug("Failed to close inherited log handle", exc_info=True)
 
 
-def _build_popen_kwargs(
-    log_file: Path | None, env: dict[str, str] | None = None
-) -> dict[str, object]:
+def _build_popen_kwargs(log_file: Path | None, env: dict[str, str] | None = None) -> dict[str, Any]:
     """プラットフォーム別の Popen kwargs を構築する。
 
     DETACHED で起動し、ログは指定ファイル（なければ DEVNULL）に流す。
     `env` が指定されていれば Popen に渡す（`None` なら親環境を継承）。
     """
-    kwargs: dict[str, object] = {"stdin": subprocess.DEVNULL}
+    kwargs: dict[str, Any] = {"stdin": subprocess.DEVNULL}
     if log_file is not None:
         log_file.parent.mkdir(parents=True, exist_ok=True)
         f = log_file.open("ab")
@@ -369,7 +368,7 @@ def try_spawn_hub(
     """
     path = Path(hub_file)
     cmd = list(command) if command is not None else default_hub_command(hub_file=path)
-    popen_fn = popen if popen is not None else subprocess.Popen
+    popen_fn = popen if popen is not None else cast("PopenFactory", subprocess.Popen)
     lock_path = hub_lock_path(path)
 
     with _exclusive_nonblocking_lock(lock_path) as locked:

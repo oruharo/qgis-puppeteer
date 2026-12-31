@@ -65,7 +65,7 @@ def close_qgis(
             return
         discard_changes()
         app = QApplication.instance()
-        modal = app.activeModalWidget() if app is not None else None
+        modal = QApplication.activeModalWidget()
         main = iface.mainWindow() if iface is not None else None
         if modal is not None:
             # reject() は中で確認を出すと戻ってこないので、積んで呼ぶ

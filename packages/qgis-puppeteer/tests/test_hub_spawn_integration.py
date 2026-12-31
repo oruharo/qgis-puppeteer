@@ -10,8 +10,9 @@ from __future__ import annotations
 import socket
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -46,9 +47,11 @@ def spawned() -> Iterator[list[subprocess.Popen[bytes]]]:
             proc.wait(timeout=5.0)
 
 
-def _tracking_popen(procs: list[subprocess.Popen[bytes]]):  # noqa: ANN202
-    def popen(*args: object, **kwargs: object) -> subprocess.Popen[bytes]:
-        proc = subprocess.Popen(*args, **kwargs)  # type: ignore[call-overload]
+def _tracking_popen(
+    procs: list[subprocess.Popen[bytes]],
+) -> Callable[..., subprocess.Popen[bytes]]:
+    def popen(*args: Any, **kwargs: Any) -> subprocess.Popen[bytes]:
+        proc = cast("subprocess.Popen[bytes]", subprocess.Popen(*args, **kwargs))
         procs.append(proc)
         return proc
 

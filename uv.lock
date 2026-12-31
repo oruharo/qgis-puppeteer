@@ -824,6 +824,15 @@ wheels = [
 ]
 
 [[package]]
+name = "pyqt5-stubs"
+version = "5.15.6.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/e7/5b/f96312e01661dff7320366fc948f7597d3e3e28ff7116e9e77dbf41ab937/PyQt5-stubs-5.15.6.0.tar.gz", hash = "sha256:91270ac23ebf38a1dc04cd97aa852cd08af82dc839100e5395af1447e3e99707", size = 395647, upload-time = "2022-04-23T09:53:56.785Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/33/d5/9b8482ed572be40d51c3fcbb87451e446e56b5e19487cd60340b8ef51eb4/PyQt5_stubs-5.15.6.0-py3-none-any.whl", hash = "sha256:7fb8177c72489a8911f021b7bd7c33f12c87f6dba92dcef3fdcdb5d9400f0f3f", size = 433328, upload-time = "2022-04-23T09:53:52.107Z" },
+]
+
+[[package]]
 name = "pyright"
 version = "1.1.409"
 source = { registry = "https://pypi.org/simple" }
@@ -1032,6 +1041,7 @@ dev = [
     { name = "bandit" },
     { name = "detect-secrets" },
     { name = "pyqt5", marker = "sys_platform == 'linux'" },
+    { name = "pyqt5-stubs" },
     { name = "pyright" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -1045,6 +1055,7 @@ dev = [
     { name = "bandit", specifier = ">=1.8" },
     { name = "detect-secrets", specifier = ">=1.5" },
     { name = "pyqt5", marker = "sys_platform == 'linux'", specifier = ">=5.15.10" },
+    { name = "pyqt5-stubs", specifier = ">=5.15.6" },
     { name = "pyright", specifier = ">=1.1" },
     { name = "pytest", specifier = ">=8.4" },
     { name = "pytest-asyncio", specifier = ">=0.21" },

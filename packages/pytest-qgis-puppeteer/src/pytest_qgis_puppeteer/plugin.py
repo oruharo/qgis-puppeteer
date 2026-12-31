@@ -56,7 +56,7 @@ import threading
 import time
 import warnings
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -541,14 +541,14 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 # ==============================================================
 
 
-def _print_envs_and_exit(envs_config: EnvironmentsConfig) -> None:
+def _print_envs_and_exit(envs_config: EnvironmentsConfig | None) -> None:
     """``--list-envs`` 用に env 一覧を stdout に出して exit 0 する（ADR-0003 Phase 4）。
 
     pytest 外部からも grep / shell completion で読みやすい形式（``name<TAB>description``）。
-    description が空の env は名前のみを出す。
+    description が空の env は名前のみを出す。environments.toml が無ければ何も出さない。
     """
     lines: list[str] = []
-    for env in envs_config.environments:
+    for env in envs_config.environments if envs_config is not None else ():
         if env.description:
             lines.append(f"{env.name}\t{env.description}")
         else:
@@ -960,7 +960,7 @@ def _not_run_reason(env_stats: dict[str, Any]) -> str | None:
     return None
 
 
-def _merge_env_junit_reports(entries: Sequence[_EnvJunitEntry]) -> ET.ElementTree:
+def _merge_env_junit_reports(entries: Sequence[_EnvJunitEntry]) -> ET.ElementTree[ET.Element]:
     """env ごとの JUnit XML を、env ごとの ``<testsuite>`` を並べた 1 つにまとめる。
 
     - ``<testsuite name>`` は env 名、``<testcase classname>`` は ``<env>::<元の classname>``
@@ -2500,10 +2500,10 @@ def _dump_diagnostic_bundle(
       （schema_version=1。``ts`` / ``command`` / ``params`` / ``result`` /
       ``error`` / ``duration_ms`` / ``step_path`` / ``instance``）
     """
-    if "automation_client" not in item.fixturenames:
+    if not _uses_automation_client(item):
         return
     try:
-        client = item.funcargs.get("automation_client")
+        client = getattr(item, "funcargs", {}).get("automation_client")
     except Exception:  # noqa: BLE001
         return
     if client is None:
@@ -2708,7 +2708,7 @@ def _dump_diagnostic_bundle(
 
 
 @pytest.hookimpl(hookwrapper=True)
-def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:  # type: ignore[misc]
+def pytest_runtest_call(item: pytest.Item) -> Generator[None, Any, None]:
     """test の call phase 直前に Worker 側の例外バッファをクリアする（ADR-0002 §17）。
 
     setup/teardown phase の Qt slot 例外までは追わない（teardown は次テストにキャリー
@@ -2866,6 +2866,11 @@ def _qgis_leftover_check(request: pytest.FixtureRequest) -> Iterator[None]:
         pytest.fail(_leftover.format_leftovers(item.nodeid, failed), pytrace=False)
 
 
+def _uses_automation_client(item: pytest.Item) -> bool:
+    """fixture を持つのは関数のテストだけ。ほかのプラグインの独自の Item には無い。"""
+    return "automation_client" in getattr(item, "fixturenames", ())
+
+
 def _try_get_automation_client(item: pytest.Item) -> Any | None:
     """fixture 解決済みなら ``automation_client`` を返す。なければ None。
 
@@ -2873,19 +2878,21 @@ def _try_get_automation_client(item: pytest.Item) -> Any | None:
     ``item.funcargs.get("automation_client")`` で取れる。fixture を使わない test
     では None を返す。
     """
-    if "automation_client" not in item.fixturenames:
+    if not _uses_automation_client(item):
         return None
     try:
-        return item.funcargs.get("automation_client")
+        return getattr(item, "funcargs", {}).get("automation_client")
     except Exception:  # noqa: BLE001
         return None
 
 
 @pytest.hookimpl(hookwrapper=True)
-def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo) -> Iterator[None]:  # type: ignore[misc]
+def pytest_runtest_makereport(
+    item: pytest.Item, call: pytest.CallInfo
+) -> Generator[None, Any, None]:
     outcome = yield
     report = outcome.get_result()
-    if report.when == "teardown" and report.failed and "automation_client" in item.fixturenames:
+    if report.when == "teardown" and report.failed and _uses_automation_client(item):
         # QGIS を使ったテストの後片付けの失敗（残った状態、#28、や fixture の後片付けの
         # エラー）も、QGIS の状態が分からなくなるので、起こし直しの「落ちた」に数える
         _flag_restart_after_failure(item)

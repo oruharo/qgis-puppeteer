@@ -6,7 +6,7 @@ stop_spy の挙動を検証する。
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
@@ -45,7 +45,7 @@ class _FakeWidget:
 
 
 @pytest.fixture(autouse=True)
-def _reset_registry() -> None:
+def _reset_registry() -> Iterator[None]:
     signal_spy.get_registry().clear()
     yield
     signal_spy.get_registry().clear()

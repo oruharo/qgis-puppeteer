@@ -82,16 +82,15 @@ def _window(widget: Any, *, modal: bool) -> dict:
 
 def _dialogs() -> list[dict]:
     """見えているダイアログとモーダル（ドックは入らない）。"""
-    app = QApplication.instance()
-    if app is None:
+    if QApplication.instance() is None:
         return []
     found: list[dict] = []
     seen: set[int] = set()
-    modal = app.activeModalWidget()
+    modal = QApplication.activeModalWidget()
     if modal is not None:
         found.append(_window(modal, modal=True))
         seen.add(id(modal))
-    for top in app.topLevelWidgets():
+    for top in QApplication.topLevelWidgets():
         if id(top) in seen or not isinstance(top, QDialog) or not top.isVisible():
             continue
         found.append(_window(top, modal=top.isModal()))
@@ -99,12 +98,11 @@ def _dialogs() -> list[dict]:
 
 
 def _popup() -> dict | None:
-    app = QApplication.instance()
-    popup = app.activePopupWidget() if app is not None else None
+    popup = QApplication.activePopupWidget()
     if popup is None:
         return None
     info = {"class": type(popup).__name__, "object_name": popup.objectName()}
-    title = popup.title() if hasattr(popup, "title") else popup.windowTitle()
+    title = getattr(popup, "title", popup.windowTitle)()
     if title:
         info["title"] = title
     return info

@@ -78,7 +78,7 @@ def _register_resolving(
     req: RegisterRequest,
     *,
     incumbent_responds: bool,
-):
+) -> RegisterOutcome:
     """ADR-0005 C1=(b): register → (pending なら) probe をシミュレートして finalize。
 
     ``incumbent_responds=True`` は pong 受信を模擬（probe 中に各 incumbent の
@@ -91,7 +91,9 @@ def _register_resolving(
     if incumbent_responds:
         for inc in outcome.liveness_probe_conn_ids:
             state.mark_seen(inc)
-    return state.finalize_pending_registration(conn_id)
+    finalized = state.finalize_pending_registration(conn_id)
+    assert finalized is not None
+    return finalized
 
 
 # ============================================================
@@ -129,6 +131,7 @@ class TestRegisterWorkerNew:
         )
         assert outcome.ok is True
         # {project_basename}-{pid 下4桁} 形式
+        assert outcome.assigned_label is not None
         assert "myproject" in outcome.assigned_label.lower()
         assert "1234" in outcome.assigned_label
 

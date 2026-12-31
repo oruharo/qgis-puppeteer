@@ -20,7 +20,7 @@ import asyncio
 import contextlib
 import json
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -651,7 +651,9 @@ class TestMcpGatewayStickyInstance:
                 w_a = _FakeWorker(hub_url, label="a", pid=1)
                 w_b = _FakeWorker(hub_url, label="b", pid=2)
 
-                def make_responder(marker: str):
+                def make_responder(
+                    marker: str,
+                ) -> Callable[[dict[str, Any]], dict[str, Any]]:
                     def responder(req: dict[str, Any]) -> dict[str, Any]:
                         return {
                             "type": "response",
@@ -688,7 +690,9 @@ class TestMcpGatewayStickyInstance:
                 w_a = _FakeWorker(hub_url, label="a", pid=1)
                 w_b = _FakeWorker(hub_url, label="b", pid=2)
 
-                def make_responder(marker: str):
+                def make_responder(
+                    marker: str,
+                ) -> Callable[[dict[str, Any]], dict[str, Any]]:
                     def responder(req: dict[str, Any]) -> dict[str, Any]:
                         return {
                             "type": "response",
@@ -1787,7 +1791,9 @@ class TestMcpGatewayLegacyHandshake:
                 w_a = _FakeWorker(hub_url, label="a", pid=1)
                 w_b = _FakeWorker(hub_url, label="b", pid=2)
 
-                def make_responder(marker: str):
+                def make_responder(
+                    marker: str,
+                ) -> Callable[[dict[str, Any]], dict[str, Any]]:
                     def responder(req: dict[str, Any]) -> dict[str, Any]:
                         return {
                             "type": "response",

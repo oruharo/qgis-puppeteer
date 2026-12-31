@@ -1786,7 +1786,7 @@ class TestReleaseDialogHandlersAtTheEndOfATest:
         from pytest_qgis_puppeteer.plugin import _release_dialog_handlers
 
         with pytest.warns(QgisUnusedDialogHandlerWarning) as record:
-            _release_dialog_handlers(self._Item(failed=False), self._client())
+            _release_dialog_handlers(self._Item(failed=False), self._client())  # type: ignore[arg-type]
         assert len(record) == 1
         message = str(record[0].message)
         assert message.startswith("test_x.py::test_save: dialog handler 'unused'")
@@ -1795,5 +1795,5 @@ class TestReleaseDialogHandlersAtTheEndOfATest:
     def test_a_failed_test_does_not_warn(self, recwarn: pytest.WarningsRecorder) -> None:
         from pytest_qgis_puppeteer.plugin import _release_dialog_handlers
 
-        _release_dialog_handlers(self._Item(failed=True), self._client())
+        _release_dialog_handlers(self._Item(failed=True), self._client())  # type: ignore[arg-type]
         assert not [w for w in recwarn if w.category is QgisUnusedDialogHandlerWarning]

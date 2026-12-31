@@ -142,7 +142,7 @@ def record(message: Any, tag: Any, level: Any) -> None:
     global _SEQ
     try:
         tag_text = str(tag or "")
-        entry = {
+        entry: dict[str, Any] = {
             "ts": datetime.now().isoformat(timespec="microseconds"),
             "level": level_name(level),
             "tag": tag_text,

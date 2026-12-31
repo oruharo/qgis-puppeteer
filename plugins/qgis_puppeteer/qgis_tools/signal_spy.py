@@ -93,7 +93,7 @@ class Spy:
 
     def handle(self, *args: Any, **kwargs: Any) -> None:
         """signal が emit された時に呼ばれる slot 本体。"""
-        record = {"args": serialize_args(args)}
+        record: dict[str, Any] = {"args": serialize_args(args)}
         if kwargs:
             record["kwargs"] = {str(k): _safe_repr(v) for k, v in kwargs.items()}
         self.emissions.append(record)

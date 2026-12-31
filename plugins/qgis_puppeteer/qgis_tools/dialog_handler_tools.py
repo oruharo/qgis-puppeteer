@@ -284,8 +284,8 @@ def tick(iface: Any = None) -> dict:
         return {"applied": False}
 
     # ポップアップは、開いていれば一番上にある（モーダルの上に開くこともある）
-    popup = app.activePopupWidget()
-    modal = popup if popup is not None else app.activeModalWidget()
+    popup = QApplication.activePopupWidget()
+    modal = popup if popup is not None else QApplication.activeModalWidget()
     modal_id = _modal_key(modal) if modal is not None else None
     record = _modal_to_record(modal, popup=popup is not None)
 

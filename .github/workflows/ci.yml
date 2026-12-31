@@ -115,7 +115,7 @@ jobs:
         run: uv run --no-sync pytest packages/qgis-puppeteer/tests/test_hub_remote_integration.py -v
 
   lint:
-    name: lint (ruff, plugin scan)
+    name: lint (ruff, pyright, plugin scan)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -141,6 +141,9 @@ jobs:
       - name: ruff format --check
         # ruff format baseline applied repo-wide; this is now a hard gate.
         run: uv run ruff format --check packages plugins scripts
+
+      - name: pyright
+        run: uv run pyright
 
       - name: Scan the plugin as plugins.qgis.org does
         # The plugin repository blocks a version on any Bandit or

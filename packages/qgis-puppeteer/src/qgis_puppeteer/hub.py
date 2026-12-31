@@ -253,20 +253,21 @@ class Hub(QObject):
         self._server.originAuthenticationRequired.connect(self._on_origin_auth)
         self._remote_server: QWebSocketServer | None = None
         if remote is not None:
-            self._remote_server = QWebSocketServer(
+            remote_server = QWebSocketServer(
                 "qgis-puppeteer-hub", QWebSocketServer.SecureMode, self
             )
-            self._remote_server.newConnection.connect(
-                lambda: self._on_new_connection(self._remote_server, True)
+            self._remote_server = remote_server
+            remote_server.newConnection.connect(
+                lambda: self._on_new_connection(remote_server, True)
             )
-            self._remote_server.originAuthenticationRequired.connect(self._on_origin_auth)
-            self._remote_server.sslErrors.connect(
+            remote_server.originAuthenticationRequired.connect(self._on_origin_auth)
+            remote_server.sslErrors.connect(
                 lambda errors: logger.warning(
                     "TLS errors on a network connection: %s",
                     "; ".join(e.errorString() for e in errors),
                 )
             )
-            self._remote_server.acceptError.connect(
+            remote_server.acceptError.connect(
                 lambda err: logger.warning("Network accept error: %s", err)
             )
 

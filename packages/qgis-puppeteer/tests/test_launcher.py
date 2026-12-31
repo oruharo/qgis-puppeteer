@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import pytest
 from qgis_puppeteer.launcher import (
     ENV_LAUNCH_HANDLE,
     ENV_LAUNCH_TOKEN,
@@ -65,13 +66,15 @@ class TestParseArgs:
 
 
 class TestMainPrintToken:
-    def test_print_token_only_emits_and_returns_zero(self, capsys) -> None:
+    def test_print_token_only_emits_and_returns_zero(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         rc = main(["--print-token"])
         assert rc == 0
         out = capsys.readouterr().out.strip()
         assert out.startswith("launch_token=lt-")
 
-    def test_no_command_is_usage_error(self, capsys) -> None:
+    def test_no_command_is_usage_error(self, capsys: pytest.CaptureFixture[str]) -> None:
         rc = main([])
         assert rc == 2
         captured = capsys.readouterr()

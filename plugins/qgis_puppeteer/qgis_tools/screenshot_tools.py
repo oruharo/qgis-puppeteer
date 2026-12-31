@@ -9,6 +9,7 @@ import contextlib
 import os
 import tempfile
 import uuid
+from typing import Any
 
 from qgis.core import QgsProject
 from qgis.gui import QgisInterface, QgsMapCanvas
@@ -114,7 +115,7 @@ def _render_project_headless(output_path: str, width: int | None, height: int | 
     from qgis_puppeteer.qgis_tools.render_tools import render_map
 
     # 以前と同じく、片方だけの指定は既定サイズ扱い
-    size = {"width": width, "height": height} if width and height else {}
+    size: dict[str, Any] = {"width": width, "height": height} if width and height else {}
     result = render_map(output_path, **size)
     if not result.get("success"):
         return result

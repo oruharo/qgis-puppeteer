@@ -26,7 +26,7 @@ if os.environ.get("COVERAGE_PROCESS_START"):
     try:
         import coverage
 
-        coverage.process_startup()
+        coverage.process_startup()  # pyright: ignore[reportAttributeAccessIssue]
     except Exception as exc:  # never block QGIS startup over coverage
         import sys
 

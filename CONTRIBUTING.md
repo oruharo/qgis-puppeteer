@@ -116,7 +116,15 @@ the Worker disconnects without `bye` (`instance_disconnected` with
 
 ## Code style
 
-- Python ≥ 3.10. Type hints required on public APIs.
+- Python ≥ 3.10. Type hints are required on every parameter and return
+  value, private functions and tests included (ruff's `ANN` rules). `Any` is
+  allowed, for JSON values and for QGIS objects, which have no type
+  information.
+- Type checker: `pyright` (`standard` mode, configured in root
+  `pyproject.toml`). PyQt5 is typed by `PyQt5-stubs`; `typings/qgis` maps
+  `qgis.PyQt` to it and makes every other QGIS name `Any`. Fix the code
+  first; use `# pyright: ignore[<rule>]` only where the checker or a stub is
+  wrong.
 - Formatter: `ruff format` (line length 100, configured in root
   `pyproject.toml`).
 - Linter: `ruff check`.
@@ -134,6 +142,7 @@ any of them:
 ```bash
 uv run ruff format packages plugins scripts
 uv run ruff check packages plugins scripts
+uv run pyright
 uv run python scripts/sync_plugin.py    # after editing the library
 uv run python scripts/scan_plugin.py
 ```

@@ -5,6 +5,9 @@ ADR-0001 §4 "Hub の起動競合回避" を Qt 非依存で検証する。
 確かめを偽物に差し替える）の各層を単体テスト。ロックの取り合いは別プロセスで確かめる。
 """
 
+# pyright: reportArgumentType=false
+# Popen の代わりに、使うメソッドだけのフェイクを渡すため
+
 from __future__ import annotations
 
 import subprocess

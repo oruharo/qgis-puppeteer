@@ -343,6 +343,11 @@ async def _default_lifespan(
 # ============================================================
 
 
+def _gateway_of(ctx: Context[Any, Any]) -> GatewayContext:
+    """lifespan で作った共有状態。"""
+    return ctx.request_context.lifespan_context
+
+
 def _resolve_target(gateway: GatewayContext, instance: str | None) -> str | None:
     """引数優先、未指定時は sticky（GatewayContext）を返す。"""
     if instance is not None:
@@ -595,7 +600,7 @@ def _record_call(
     if ctx is None:
         return
     try:
-        gateway: GatewayContext = ctx.request_context.lifespan_context
+        gateway = _gateway_of(ctx)
         recorder = gateway.recorder
         if not recorder.active:
             return
@@ -638,7 +643,7 @@ async def _call(
     立てた tool error として返す。接続まわりは `_with_client` 参照。
     ``present`` は成功時の結果の見せ方（既定は JSON テキスト 1 本）。
     """
-    gateway: GatewayContext = ctx.request_context.lifespan_context
+    gateway = _gateway_of(ctx)
     target = _resolve_target(gateway, instance)
 
     async def op(client: AutomationClient) -> str | CallToolResult:
@@ -981,7 +986,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         Hub が再接続を待っている状態で、grace_expires_in 秒後に登録が消える。
         last_seen_ago は最後に応答を確認してからの秒数。
         """
-        gateway: GatewayContext = ctx.request_context.lifespan_context
+        gateway = _gateway_of(ctx)
 
         async def op(client: AutomationClient) -> str | CallToolResult:
             instances = await client.list_instances(include_disconnected=True)
@@ -1006,7 +1011,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         # instance_id）を保持する。各 dispatch で Hub が再解決するため、worker を
         # 再起動しても「現在 live なそのロール」へ自動追従する（instance_id 凍結
         # による再起動失効を回避）。
-        gateway: GatewayContext = ctx.request_context.lifespan_context
+        gateway = _gateway_of(ctx)
 
         async def op(client: AutomationClient) -> str | CallToolResult:
             all_instances = await client.list_instances(include_disconnected=True)
@@ -1091,7 +1096,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         isError と code=not_ready、その時点の一覧（Hub に繋がらなかった場合はその理由）
         を返す。
         """
-        gateway: GatewayContext = ctx.request_context.lifespan_context
+        gateway = _gateway_of(ctx)
         target = _resolve_target(gateway, instance)
         loop = asyncio.get_running_loop()
         started = loop.time()
@@ -1692,7 +1697,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         problem = waiting.validate(until, selector, expected, title_contains)
         if problem is not None:
             return _error_result({"error": {"code": "invalid_params", "message": problem}})
-        gateway: GatewayContext = ctx.request_context.lifespan_context
+        gateway = _gateway_of(ctx)
         target = _resolve_target(gateway, instance)
 
         async def op(client: AutomationClient) -> str | CallToolResult:
@@ -2095,7 +2100,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         error / instance / duration_ms / step_path）。結果の path が保存先。
         記録中に呼ぶと、前の記録を閉じて新しく始める。
         """
-        gateway: GatewayContext = ctx.request_context.lifespan_context
+        gateway = _gateway_of(ctx)
         try:
             return _format_result(gateway.recorder.start(name))
         except OSError as e:
@@ -2110,13 +2115,13 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         ],
     ) -> str | CallToolResult:
         """これ以降の記録をステップ name に属させる（例: 'レイヤを開く'）。"""
-        gateway: GatewayContext = ctx.request_context.lifespan_context
+        gateway = _gateway_of(ctx)
         return _format_result(gateway.recorder.step(name))
 
     @mcp.tool(title="操作の記録を止める", annotations=_RECORDING, structured_output=False)
     async def qgis_record_stop(ctx: Context) -> str | CallToolResult:
         """記録を止め、保存先の path と記録した件数（actions）を返す。"""
-        gateway: GatewayContext = ctx.request_context.lifespan_context
+        gateway = _gateway_of(ctx)
         return _format_result(gateway.recorder.stop())
 
     # ------------------------------------------------------------

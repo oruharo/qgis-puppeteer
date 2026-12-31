@@ -170,14 +170,14 @@ class CodeAnalyzer:
 class CodeVisitor(ast.NodeVisitor):
     """AST visitor to collect information about code."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.methods: set[str] = set()
         self.dangerous_ops: set[str] = set()
         self.imports: set[str] = set()
         self.has_file_io = False
         self.has_db_ops = False
 
-    def visit_Call(self, node):
+    def visit_Call(self, node: ast.Call) -> None:
         """Visit function/method calls."""
         # Extract method name
         method_name = self._get_call_name(node)
@@ -202,13 +202,13 @@ class CodeVisitor(ast.NodeVisitor):
 
         self.generic_visit(node)
 
-    def visit_Import(self, node):
+    def visit_Import(self, node: ast.Import) -> None:
         """Visit import statements."""
         for alias in node.names:
             self.imports.add(alias.name)
         self.generic_visit(node)
 
-    def visit_ImportFrom(self, node):
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         """Visit from...import statements."""
         if node.module:
             self.imports.add(node.module)

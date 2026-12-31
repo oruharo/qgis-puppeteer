@@ -28,7 +28,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any, Literal
 
 from qgis_puppeteer.client import RegistrationRejectedError, find_rejection
 from qgis_puppeteer.hub_state import LABEL_MAX_LENGTH, validate_label
@@ -397,7 +397,7 @@ def _start_drain_threads(
     return threads
 
 
-def _drain_pipe(stream, buf: list[str], stream_name: str) -> None:
+def _drain_pipe(stream: IO[bytes], buf: list[str], stream_name: str) -> None:
     """PIPE を line ごとに read して decode & buffer に append。
 
     EOF（プロセス終了 → close）で抜ける。decode 失敗は ``replace`` で潰す
@@ -1118,7 +1118,7 @@ def _stop_unlisted_qgis_posix(known: _KnownQgis, pid: int, *, graceful_timeout_s
     import signal as _signal
 
     try:
-        if os.getpgid(pid) != known.group:
+        if os.getpgid(pid) != known.group:  # pyright: ignore[reportAttributeAccessIssue]
             return
     except OSError:
         return  # もう居ない
@@ -1335,7 +1335,7 @@ def _terminate_worker(proc: subprocess.Popen[bytes], *, graceful_timeout_s: floa
 
 def spawn_qgis_fixture(
     *,
-    scope: str = "module",
+    scope: Literal["session", "package", "module", "class", "function"] = "module",
     name: str | None = None,
     yield_client: bool = False,
     qgis_bin: str | Path | None = None,
@@ -1345,7 +1345,7 @@ def spawn_qgis_fixture(
     register_timeout_s: float = 60.0,
     graceful_shutdown_timeout_s: float = 15.0,
     label: str | None = None,
-):
+) -> Any:  # pytest.fixture() の戻り値の型は pytest の版で違う
     """``spawn_qgis()`` を任意 scope の pytest fixture として生やす factory（ADR-0004 P3）。
 
     `with spawn_qgis(...)` を毎テストで書くより、module / class / session 単位で

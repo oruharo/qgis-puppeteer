@@ -7,6 +7,9 @@ Locator の auto-wait と各操作メソッドのコマンド配線だけを検�
 進めて poll loop の deadline 判定だけテストする。
 """
 
+# pyright: reportArgumentType=false
+# client の代わりに、使うメソッドだけのフェイクを渡すため
+
 from __future__ import annotations
 
 from typing import Any

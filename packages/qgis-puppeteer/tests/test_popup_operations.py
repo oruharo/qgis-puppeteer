@@ -103,7 +103,7 @@ def _menu(env: dict[str, Any], *labels: str) -> Any:
     return menu
 
 
-def _open(menu: Any, chosen: list[str]) -> None:
+def _open(menu: Any, chosen: list[str | None]) -> None:
     """``exec()`` でメニューを開き、返った項目の文言（閉じたら None）を積む。"""
 
     def run() -> None:
@@ -125,7 +125,7 @@ def test_snapshot_shows_the_open_menu_and_its_items(env: dict[str, Any]) -> None
     check.setCheckable(True)
     check.setChecked(True)
     menu.addMenu("More")
-    chosen: list[str] = []
+    chosen: list[str | None] = []
     snaps: list[dict] = []
 
     def probe() -> None:
@@ -158,7 +158,7 @@ def test_clicking_a_popup_item_chooses_it_in_the_menu(
 ) -> None:
     """``exec()`` が選んだ項目を返す（trigger() では返らない）。"""
     menu = _menu(env, label, "Delete")
-    chosen: list[str] = []
+    chosen: list[str | None] = []
     results: list[dict] = []
 
     def probe() -> None:
@@ -178,7 +178,7 @@ def test_items_of_a_closed_submenu_are_not_candidates(env: dict[str, Any]) -> No
     menu = _menu(env, "Copy")
     sub = menu.addMenu("More")
     sub.addAction("Copy")
-    chosen: list[str] = []
+    chosen: list[str | None] = []
     checks: list[dict] = []
 
     def probe() -> None:
@@ -195,7 +195,7 @@ def test_items_of_a_closed_submenu_are_not_candidates(env: dict[str, Any]) -> No
 def test_a_popup_item_is_actionable_and_a_disabled_one_is_not(env: dict[str, Any]) -> None:
     menu = _menu(env, "Copy", "Delete")
     menu.actions()[1].setEnabled(False)
-    chosen: list[str] = []
+    chosen: list[str | None] = []
     checks: list[dict] = []
 
     def probe() -> None:
@@ -256,7 +256,7 @@ def test_a_popup_handler_chooses_an_item_and_a_dialog_handler_answers_what_follo
 def test_a_popup_title_selector_matches_the_menu_title(env: dict[str, Any]) -> None:
     """実ツリーの selector の title も QMenu.title()（snapshot と dialog handler と同じ）。"""
     menu = _menu(env, "Copy")
-    chosen: list[str] = []
+    chosen: list[str | None] = []
     checks: list[dict] = []
 
     def probe() -> None:
@@ -273,7 +273,7 @@ def test_a_popup_title_selector_matches_the_menu_title(env: dict[str, Any]) -> N
 def test_a_hidden_menu_item_is_not_a_candidate(env: dict[str, Any]) -> None:
     menu = _menu(env, "Copy", "Copy")
     menu.actions()[0].setVisible(False)
-    chosen: list[str] = []
+    chosen: list[str | None] = []
     results: list[dict] = []
 
     def probe() -> None:
@@ -290,7 +290,7 @@ def test_a_hidden_menu_item_is_not_a_candidate(env: dict[str, Any]) -> None:
 def test_a_once_handler_without_its_item_stays_for_the_right_menu(env: dict[str, Any]) -> None:
     """項目が無くて当てられなかった once の handler は、使い切らずに残る。"""
     first = _menu(env, "Copy")
-    chosen: list[str] = []
+    chosen: list[str | None] = []
     dialog_handler_tools.register_dialog_handler(
         {
             "name": "m",
@@ -337,7 +337,7 @@ def test_no_handlers_means_nothing_is_written_to_the_modal(env: dict[str, Any]) 
 def test_a_catch_all_handler_leaves_popups_alone(env: dict[str, Any]) -> None:
     """``{}`` の handler は、ポップアップ（コンボのドロップダウンなど）を閉じない。"""
     menu = _menu(env, "Copy")
-    chosen: list[str] = []
+    chosen: list[str | None] = []
     still_open: list[bool] = []
     dialog_handler_tools.register_dialog_handler(
         {"name": "any", "predicate": {}, "action": "close"}
@@ -356,7 +356,7 @@ def test_a_catch_all_handler_leaves_popups_alone(env: dict[str, Any]) -> None:
 
 def test_a_missing_menu_item_is_recorded(env: dict[str, Any]) -> None:
     menu = _menu(env, "Copy")
-    chosen: list[str] = []
+    chosen: list[str | None] = []
     dialog_handler_tools.register_dialog_handler(
         {"name": "m", "predicate": {"popup": True}, "action": "button", "button": "Paste"}
     )

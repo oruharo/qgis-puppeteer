@@ -8,6 +8,7 @@ ADR-0001 §3 のプロトコル仕様を満たすかを検証する。
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 from qgis_puppeteer.protocol import (
@@ -362,7 +363,9 @@ class TestWireFormat:
         text = encode_message(msg)
         # エスケープされていない（ASCII escape でない）
         assert "足立区プロジェクト" in text
-        assert decode_message(text).label == "足立区プロジェクト"
+        decoded = decode_message(text)
+        assert isinstance(decoded, RegisterRequest)
+        assert decoded.label == "足立区プロジェクト"
 
 
 # ============================================================
@@ -533,7 +536,7 @@ class TestTypeProperty:
             (Bye(id="x", instance_id="i"), MessageType.BYE),
         ],
     )
-    def test_type_property(self, message, expected: MessageType) -> None:
+    def test_type_property(self, message: Any, expected: MessageType) -> None:
         assert message.type == expected
 
 

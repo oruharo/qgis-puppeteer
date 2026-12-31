@@ -674,7 +674,7 @@ class TestSpawnQgisContextManager:
                     continue
                 if sig == _signal.SIGTERM:
                     proc.terminate()
-                elif sig == _signal.SIGKILL:
+                elif sig == _signal.SIGKILL:  # pyright: ignore[reportAttributeAccessIssue]
                     proc.kill()
 
         monkeypatch.setattr("pytest_qgis_puppeteer.spawn.subprocess.Popen", _fake_popen)
@@ -1257,7 +1257,8 @@ class TestForceKillPid:
         calls: list[tuple[int, int]] = []
         monkeypatch.setattr(spawn_module.os, "kill", lambda pid, sig: calls.append((pid, sig)))
         spawn_module._force_kill_pid(23456)
-        assert calls == [(23456, signal.SIGKILL)]
+        sigkill = signal.SIGKILL  # pyright: ignore[reportAttributeAccessIssue]
+        assert calls == [(23456, sigkill)]
 
 
 class TestShutdownRegisteredWorkers:
@@ -1313,7 +1314,7 @@ class TestSpawnQgisFixture:
         assert f._fixture_function_marker.scope == "module"
 
     @pytest.mark.parametrize("scope", ["function", "class", "module", "session"])
-    def test_scope_propagates(self, scope: str) -> None:
+    def test_scope_propagates(self, scope: Any) -> None:
         from pytest_qgis_puppeteer.spawn import spawn_qgis_fixture
 
         f = spawn_qgis_fixture(scope=scope, qgis_bin="x")

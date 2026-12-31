@@ -8,7 +8,9 @@ PyQt5 / QGIS / qgis_puppeteer は不要（helper が PyQt5 非依存な点が売
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, NoReturn
 
 import pytest
 from qgis_puppeteer.qgis_plugin import plugin_helpers as ph
@@ -308,7 +310,7 @@ class TestResolveHubLogFile:
 class _FakeModule:
     """importlib.import_module が返すモックモジュール。"""
 
-    def __init__(self, build_handlers=None):
+    def __init__(self, build_handlers: Callable[[Any], Any] | None = None) -> None:
         if build_handlers is not None:
             self.build_handlers = build_handlers
 
@@ -321,11 +323,11 @@ class TestDiscoverExtensions:
     """
 
     @pytest.fixture
-    def mock_importer(self, monkeypatch: pytest.MonkeyPatch):
+    def mock_importer(self, monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
         """モジュール名 → モック module の dict を差し替えるヘルパ。"""
         modules: dict[str, object] = {}
 
-        def fake_import(name: str):
+        def fake_import(name: str) -> object:
             if name in modules:
                 return modules[name]
             raise ImportError(name)
@@ -333,11 +335,11 @@ class TestDiscoverExtensions:
         monkeypatch.setattr(ph.importlib, "import_module", fake_import)
         return modules
 
-    def test_skips_self_plugin(self, mock_importer) -> None:
+    def test_skips_self_plugin(self, mock_importer: dict[str, object]) -> None:
         """skip パラメータに一致するプラグインは import しない。"""
         called: list[str] = []
 
-        def build_handlers(iface):
+        def build_handlers(iface: object) -> dict[str, Callable[[Any], Any]]:
             called.append("built")
             return {"sample.x": lambda p: None}
 
@@ -353,14 +355,16 @@ class TestDiscoverExtensions:
         assert register_calls == []
         assert result == []
 
-    def test_registers_handlers_from_multiple_plugins(self, mock_importer) -> None:
+    def test_registers_handlers_from_multiple_plugins(
+        self, mock_importer: dict[str, object]
+    ) -> None:
         iface = object()
 
-        def build_sample(iface_arg):
+        def build_sample(iface_arg: object) -> dict[str, Callable[[Any], Any]]:
             assert iface_arg is iface
             return {"sample.a": lambda p: "a", "sample.b": lambda p: "b"}
 
-        def build_region(iface_arg):
+        def build_region(iface_arg: object) -> dict[str, Callable[[Any], Any]]:
             return {"extensions.region.c": lambda p: "c"}
 
         mock_importer["sample_plugin.puppeteer_api"] = _FakeModule(build_sample)
@@ -376,7 +380,9 @@ class TestDiscoverExtensions:
         assert registered_commands == {"sample.a", "sample.b", "extensions.region.c"}
         assert len(result) == 3
 
-    def test_plugin_without_puppeteer_api_is_skipped(self, mock_importer) -> None:
+    def test_plugin_without_puppeteer_api_is_skipped(
+        self, mock_importer: dict[str, object]
+    ) -> None:
         """該当モジュール無し（ImportError）は正常系として無視。"""
         register_calls: list = []
         result = ph.discover_extensions(
@@ -387,7 +393,7 @@ class TestDiscoverExtensions:
         assert register_calls == []
         assert result == []
 
-    def test_missing_build_handlers_is_skipped(self, mock_importer) -> None:
+    def test_missing_build_handlers_is_skipped(self, mock_importer: dict[str, object]) -> None:
         """puppeteer_api.py はあるが build_handlers が無い → warning skip。"""
         mock_importer["bad_plugin.puppeteer_api"] = _FakeModule(build_handlers=None)
         register_calls: list = []
@@ -399,8 +405,8 @@ class TestDiscoverExtensions:
         assert register_calls == []
         assert result == []
 
-    def test_build_handlers_exception_skips_plugin(self, mock_importer) -> None:
-        def boom(iface):
+    def test_build_handlers_exception_skips_plugin(self, mock_importer: dict[str, object]) -> None:
+        def boom(iface: object) -> NoReturn:
             raise RuntimeError("build failed")
 
         mock_importer["raising_plugin.puppeteer_api"] = _FakeModule(boom)
@@ -413,7 +419,7 @@ class TestDiscoverExtensions:
         assert register_calls == []
         assert result == []
 
-    def test_non_dict_return_is_skipped(self, mock_importer) -> None:
+    def test_non_dict_return_is_skipped(self, mock_importer: dict[str, object]) -> None:
         mock_importer["bogus.puppeteer_api"] = _FakeModule(lambda iface: ["not a dict"])
         register_calls: list = []
         result = ph.discover_extensions(
@@ -424,7 +430,7 @@ class TestDiscoverExtensions:
         assert register_calls == []
         assert result == []
 
-    def test_non_callable_handler_value_is_skipped(self, mock_importer) -> None:
+    def test_non_callable_handler_value_is_skipped(self, mock_importer: dict[str, object]) -> None:
         mock_importer["mixed.puppeteer_api"] = _FakeModule(
             lambda iface: {"sample.ok": lambda p: 1, "sample.bad": "not callable"}
         )
@@ -437,7 +443,9 @@ class TestDiscoverExtensions:
         assert [cmd for cmd, _ in register_calls] == ["sample.ok"]
         assert result == [("mixed", "sample.ok")]
 
-    def test_register_failure_isolates_single_handler(self, mock_importer) -> None:
+    def test_register_failure_isolates_single_handler(
+        self, mock_importer: dict[str, object]
+    ) -> None:
         """register が失敗した handler は skip、他は続行。"""
         mock_importer["multi.puppeteer_api"] = _FakeModule(
             lambda iface: {
@@ -447,7 +455,7 @@ class TestDiscoverExtensions:
             }
         )
 
-        def register(cmd, handler):
+        def register(cmd: str, handler: object) -> None:
             if cmd == "sample.bad":
                 raise ValueError("simulated registration failure")
 
@@ -458,7 +466,9 @@ class TestDiscoverExtensions:
         )
         assert sorted(cmd for _, cmd in result) == ["sample.ok1", "sample.ok2"]
 
-    def test_returned_list_preserves_plugin_and_command_names(self, mock_importer) -> None:
+    def test_returned_list_preserves_plugin_and_command_names(
+        self, mock_importer: dict[str, object]
+    ) -> None:
         mock_importer["sample_plugin.puppeteer_api"] = _FakeModule(
             lambda iface: {"sample.cmd1": lambda p: None}
         )

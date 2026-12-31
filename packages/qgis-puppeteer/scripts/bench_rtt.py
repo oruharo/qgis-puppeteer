@@ -12,8 +12,7 @@ import statistics
 from time import perf_counter
 
 from qgis_puppeteer.client import AutomationClient
-
-HUB_URL = "ws://127.0.0.1:9876"
+from qgis_puppeteer.hub_file import resolve_hub_file_path
 
 
 async def _timed(client: AutomationClient, label: str, command: str, params: dict) -> float:
@@ -25,7 +24,7 @@ async def _timed(client: AutomationClient, label: str, command: str, params: dic
 
 
 async def main() -> None:
-    client = AutomationClient(url=HUB_URL)
+    client = AutomationClient(hub_file=resolve_hub_file_path())
     t0 = perf_counter()
     await client.connect()
     print(f"connect: {(perf_counter() - t0) * 1000:.2f} ms\n")

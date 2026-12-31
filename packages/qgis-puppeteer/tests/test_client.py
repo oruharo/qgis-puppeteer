@@ -373,7 +373,7 @@ class _FakeWorker:
         from websockets.asyncio.client import connect
 
         self._ws = await connect(self.url, additional_headers={"Origin": "http://localhost"})
-        hello = decode_message(await self._ws.recv())
+        hello = decode_message(await self._ws.recv())  # type: ignore[arg-type]
         assert isinstance(hello, Hello)
         await self._ws.send(
             encode_message(

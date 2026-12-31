@@ -133,7 +133,10 @@ def classFactory(iface: Any) -> Any:
     # 遅延 import：PyQt5 / QGIS のロードを classFactory の呼び出しまで遅らせる
     # （QGIS の外から `import qgis_puppeteer` したときに Qt を要求しない）。
     try:
-        from qgis_puppeteer.qgis_plugin.plugin import QgisPuppeteerPlugin
+        # qgis_plugin はプラグインのフォルダーにだけある（plugins/qgis_puppeteer/）
+        from qgis_puppeteer.qgis_plugin.plugin import (  # pyright: ignore[reportMissingImports]
+            QgisPuppeteerPlugin,
+        )
     except ModuleNotFoundError as exc:
         if exc.name != "qgis_puppeteer.qgis_plugin":
             raise

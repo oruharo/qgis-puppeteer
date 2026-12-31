@@ -7,7 +7,7 @@ makereport での格上げ・setup でのマーカー検証）を stub の item 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 import pytest
@@ -129,7 +129,9 @@ class _Client:
 
 
 class _Item:
-    def __init__(self, ini: dict[str, Any], client: _Client, markers: list[_Marker] = ()) -> None:
+    def __init__(
+        self, ini: dict[str, Any], client: _Client, markers: Sequence[_Marker] = ()
+    ) -> None:
         self.nodeid = "tests/test_x.py::test_y"
         self.config = _Config(ini)
         self.fixturenames = ["automation_client"]
@@ -262,6 +264,25 @@ class TestMakereport:
         client = _Client([CRITICAL])
         assert _makereport(_Item(LEVEL, client), _Report()).passed
         assert client.asked_levels == []
+
+
+class TestItemsWithoutFixtures:
+    """ほかのプラグインの独自の Item（YAML のテストなど）は fixturenames / funcargs を持たない。"""
+
+    def test_a_failure_of_such_an_item_is_reported_as_it_is(self) -> None:
+        class CustomItem:
+            nodeid = "case.yaml::a"
+            config = _Config({})
+            stash = pytest.Stash()
+
+        for when in ("call", "teardown"):
+            report = _Report("failed")
+            report.when = when
+            gen = plugin.pytest_runtest_makereport(CustomItem(), None)  # type: ignore[arg-type]
+            next(gen)
+            with pytest.raises(StopIteration):
+                gen.send(_Outcome(report))
+            assert report.failed
 
 
 class TestRuntestCall:

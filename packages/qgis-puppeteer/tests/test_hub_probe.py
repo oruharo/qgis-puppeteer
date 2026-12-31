@@ -72,7 +72,7 @@ class _FakeHub:
             )
         )
         with contextlib.suppress(ConnectionClosed, TimeoutError):
-            req = decode_message(ws.recv(timeout=5.0))
+            req = decode_message(ws.recv(timeout=5.0))  # type: ignore[arg-type]
             assert isinstance(req, RegisterRequest)
             refused = check_register(req, token=self.token, hub_nonce=hub_nonce)
             if refused is not None:

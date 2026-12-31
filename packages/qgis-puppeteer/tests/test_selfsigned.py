@@ -160,8 +160,7 @@ class TestCertificate:
                 client_ctx.wrap_socket(raw) as tls,
             ):
                 assert tls.recv(2) == b"ok"
-                assert (
-                    fingerprint_sha256(tls.getpeercert(binary_form=True))
-                    == tls_identity().fingerprint_sha256
-                )
+                peer = tls.getpeercert(binary_form=True)
+                assert peer is not None
+                assert fingerprint_sha256(peer) == tls_identity().fingerprint_sha256
             thread.join(timeout=10)
