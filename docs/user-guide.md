@@ -846,10 +846,31 @@ selector dict の全キー。複数キー指定は AND セマンティクス。
 | `placeholder` | str | LineEdit/TextEdit の `placeholderText()` 完全一致 |
 | `text_contains` | str | 文字の部分一致 |
 | `text_re` | str | 文字の正規表現（`re.search`） |
-| `role` | str | snapshot の `role`（Qt のアクセシビリティの役割） |
+| `role` | str | snapshot の `role`（Qt のアクセシビリティの役割。下の表） |
 | `attr` | dict | snapshot の node の任意のキーの完全一致（`{"enabled": False}` など） |
 | `window` | bool | `True` でトップレベルの窓（`isWindow()`）だけ、`False` で窓の中の部品だけ |
 | `class_inherits` | str | Qt の型がこのクラスか、それを継承している（`QObject.inherits()`）。`class` と違い、C++ が作って sip が基底の型で包んだ widget（Python からは `QDialog` に見える `QgsAttributeDialog` など）にも、Python のサブクラスにも当たる。Python に型の無い Qt の中の部品（`QAbstractButton` に見える、タブの × の `CloseButton` や表の角の `QTableCornerButton`）も、この名前で分けられる |
+
+主な `role` の値。Python やプラグインのサブクラスは、元の Qt のクラスと同じ役割になる。
+
+| `role` | 部品 |
+|---|---|
+| `Button` | チェックできないボタン |
+| `CheckBox` | チェックボックス。チェックできるボタンと `QGroupBox` も |
+| `RadioButton` | ラジオボタン。チェックできて、1 つだけ選べる（`autoExclusive`）ボタンも |
+| `ButtonMenu` / `ButtonDropDown` | メニューの付いたボタン（`ButtonDropDown` は長押しで開く `QToolButton`） |
+| `EditableText` | `QLineEdit` / `QTextEdit` / `QPlainTextEdit`（読み取り専用でも） |
+| `StaticText` | 文字の `QLabel` / `QTextBrowser` |
+| `Graphic` / `Animation` | 画像の `QLabel` / 動く画像（`QMovie`）の `QLabel` |
+| `ComboBox` / `SpinBox` / `Slider` / `ProgressBar` | それぞれの部品。日付と時刻の欄は `SpinBox` |
+| `List` / `Tree` / `Table` | 一覧・ツリー・表 |
+| `PageTabList` | タブの並び（`QTabBar`） |
+| `Dialog` / `AlertMessage` / `Window` | ダイアログ / `QMessageBox` / メインウィンドウとドック |
+| `PopupMenu` / `MenuBar` / `ToolBar` / `StatusBar` | それぞれの部品 |
+| `Grouping` | `QGroupBox` / `QDialogButtonBox` |
+
+ただの `QWidget`・`QTabWidget`・`QScrollArea` など、Qt が決まった役割を持たせていない部品と
+QAction には `role` が無い。
 
 `object_name_re` / `title_contains` / `text_contains` / `text_re` / `role` / `attr` は、snapshot の node と
 同じ形の情報で判定する。`expect` や `wait_for_widget`（snapshot で探す）でも、`click()`

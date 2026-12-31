@@ -26,8 +26,8 @@ dict で以下のキーを持つ（無いものは None / 欠落で OK）:
 - ``title``: window title (str | None)
 - ``label``: QLabel.buddy() で対応付けられた label テキスト (str | None)
 - ``placeholder``: LineEdit の placeholderText() (str | None)
-- ``role``: ARIA / Qt accessible role 名 (str | None) — Worker 側 widget summary に
-  ``QAccessibleInterface`` 経由で埋める想定（実 record 生成は次フェーズ）
+- ``role``: Qt のアクセシビリティの役割の名前 (str | None)。Worker 側の
+  ``qgis_tools/widget_role.py`` が決める
 - ``menu_item``: 開いているメニューの項目なら True。``text`` を
   :func:`label_forms` で比べる（``"Copy"`` で ``"&Copy"`` に当たる、#22）
 - ``is_window``: ``QWidget.isWindow()``（selector の ``window``、#38）

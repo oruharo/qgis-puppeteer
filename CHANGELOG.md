@@ -933,6 +933,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The `role` selector key matches.** The role was read through
+  `QAccessible`, which neither PyQt5 nor PyQt6 has, so no widget ever had a
+  `role` and a selector with it matched nothing. The Worker now works the role
+  out as Qt does, from the widget's Qt class and, for buttons, whether they are
+  checkable or have a menu. Snapshot nodes and widget summaries carry `role`
+  (`Button`, `EditableText`, `ComboBox`, ...); widgets to which Qt gives no
+  particular role (`Client`) have none.
+
 - **`pytest --list-envs` works without an `environments.toml`.** It ended in an
   `AttributeError`; it now prints nothing and exits with 0.
 

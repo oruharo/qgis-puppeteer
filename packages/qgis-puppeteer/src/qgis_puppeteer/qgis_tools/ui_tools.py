@@ -61,6 +61,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from qgis_puppeteer.qgis_tools import queued
+from qgis_puppeteer.qgis_tools.widget_role import widget_role
 from qgis_puppeteer.selector_match import (
     LIVE_ONLY_KEYS,
     label_forms,
@@ -3284,42 +3285,10 @@ def _widget_summary(widget: Any) -> dict:
         info["text"] = text
     if _is_secret_widget(widget):
         info["masked"] = True
-    role = _widget_role(widget)
+    role = widget_role(widget)
     if role is not None:
         info["role"] = role
     return info
-
-
-def _widget_role(widget: Any) -> str | None:
-    """Qt accessible role 名を文字列で返す（ADR-0002 §8.4 getByRole）。
-
-    `QAccessible.queryAccessibleInterface(widget)` で interface を取り、その
-    `role()` を enum 名（例: "Button", "EditableText", "ComboBox"）に変換する。
-    accessible interface を持たない widget（例: QAction）は None。
-
-    PyQt5（QGIS 3）には ``QAccessible`` が無いので、常に None になる。
-    失敗は best-effort で None。
-    """
-    try:
-        # PyQt5 には無い
-        from qgis.PyQt.QtGui import QAccessible  # pyright: ignore[reportAttributeAccessIssue]
-    except ImportError:
-        return None
-    try:
-        iface = QAccessible.queryAccessibleInterface(widget)
-        if iface is None:
-            return None
-        role = iface.role()
-    except Exception:  # noqa: BLE001 - best-effort, role は補助情報
-        return None
-    # enum -> name
-    try:
-        return QAccessible.Role(role).name
-    except (AttributeError, ValueError, TypeError):
-        try:
-            return str(role)
-        except Exception:  # noqa: BLE001
-            return None
 
 
 def _describe_widget(
@@ -3364,8 +3333,8 @@ def _describe_widget(
         if label_text:
             info["label"] = label_text
 
-    # ADR-0002 §8.4 getByRole: Qt accessible role 名（例: "Button" / "ComboBox"）
-    role = _widget_role(widget)
+    # アクセシビリティの役割（ADR-0002 §8.4 getByRole。例: "Button" / "ComboBox"）
+    role = widget_role(widget)
     if role is not None:
         info["role"] = role
 

@@ -525,11 +525,16 @@ ADR-0001 §Performance の実測値では定常コマンドの RTT が 10〜140m
   将来 record に新キーを追加した時の前方互換口）
 - ~~Child selector chain~~ ✅ 実装済（`parent.locator(child)`）
 - ダブルクリック / 右クリック / キー入力の専用コマンド（現状 `click_widget` のみ）
-- ~~`getByRole`: Qt accessible role（`QAccessibleInterface`）経由の selector~~ ✅ 実装済
+- ~~`getByRole`: Qt のアクセシビリティの役割による selector~~ ✅ 実装済
   - `record_matches_selector` で `role` キーをサポート
-  - Worker 側 `_widget_summary` / `_describe_widget` が `QAccessible.queryAccessibleInterface(widget)`
-    から enum 名（"Button" / "ComboBox" / "EditableText" 等）を埋める
-  - QAction や accessible interface を持たない widget は role=None で不一致扱い
+  - Worker 側 `_widget_summary` / `_describe_widget` が `qgis_tools/widget_role.py` で
+    `QAccessible::Role` の名前（"Button" / "ComboBox" / "EditableText" 等）を埋める
+  - QAction と、決まった役割の無い widget（Qt では `Client`）は role=None で不一致扱い
+
+> **注記（2027-01-01 訂正）**: 当初は `QAccessible.queryAccessibleInterface(widget)` から
+> 役割を取る実装だったが、PyQt5 にも PyQt6 にも `QAccessible` が無いので、role はいつも
+> 空で、`role` の selector は何にも当たっていなかった。Qt の役割はクラスの系譜とボタンの
+> 状態だけで決まるので、同じ決め方を Python で持つ形に直した。
 
 ### 9. execute_python の権限制御（E2E 信頼モード）
 
@@ -1436,7 +1441,7 @@ Diagnostic bundles: outputs/2026-04-24T10-15-33_abc123/
 - `text_re`: 正規表現マッチ（動的テキスト「項目 12 件」等）
 - `attr`: 任意プロパティマッチ
 - ダブルクリック / 右クリック / キー入力の専用コマンド
-- ~~**`getByRole` 相当**: Qt Accessible role / `QAccessibleInterface` 経由の selector~~
+- ~~**`getByRole` 相当**: Qt のアクセシビリティの役割による selector~~
   ✅ 実装済（§8.4 記載）
 
 ### ~~Locator chain (`parent.locator(child)`)~~ — dev で実装済み

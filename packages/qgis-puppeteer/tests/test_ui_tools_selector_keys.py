@@ -16,12 +16,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 QtWidgets = pytest.importorskip("qgis.PyQt.QtWidgets")
 QtCore = pytest.importorskip("qgis.PyQt.QtCore")
+QtGui = pytest.importorskip("qgis.PyQt.QtGui")
 
 from qgis_puppeteer.qgis_tools.ui_tools import (  # noqa: E402
     _describe_widget,
     _find_widget,
     click_widget,
 )
+from qgis_puppeteer.qgis_tools.widget_role import widget_role  # noqa: E402
 
 QApplication = QtWidgets.QApplication
 
@@ -77,13 +79,96 @@ def test_attr_and_role_narrow_the_match(dialog: Any) -> None:
     assert _name({"class": "QPushButton", "text": "削除", "attr": {"enabled": True}}) is None
 
 
-def test_role_matches_what_the_snapshot_shows(dialog: Any) -> None:
-    # role は snapshot に出る値と同じ（Qt の版で名前か番号かが違う。accessibility が
-    # 効いていない環境では出ない）
-    record = _describe_widget(dialog.findChild(QtWidgets.QPushButton, "save"), 0, True)
-    if "role" not in record:
-        pytest.skip("no accessible role in this environment")
-    assert _name({"role": record["role"], "text_contains": "保存"}) == "save"
+def test_role_picks_a_widget_and_is_in_the_snapshot(dialog: Any) -> None:
+    edit = QtWidgets.QLineEdit(dialog)
+    edit.setObjectName("name")
+
+    assert _name({"role": "EditableText"}) == "name"
+    assert _name({"role": "Button", "text_contains": "保存"}) == "save"
+    assert _name({"role": "ComboBox"}) is None
+    record = _describe_widget(dialog, 1, True)
+    assert record["role"] == "Dialog"
+    assert [child["role"] for child in record["children"]] == ["Button"] * 3 + ["EditableText"]
+
+
+def _checkable(cls: Any, *, exclusive: bool = False) -> Any:
+    button = cls()
+    button.setCheckable(True)
+    button.setAutoExclusive(exclusive)
+    return button
+
+
+def _with_menu(cls: Any, popup_mode: str | None = None) -> Any:
+    button = cls()
+    button.setMenu(QtWidgets.QMenu(button))
+    if popup_mode is not None:
+        button.setPopupMode(getattr(QtWidgets.QToolButton.ToolButtonPopupMode, popup_mode))
+    return button
+
+
+# 期待値は、QGIS 3.34 の Qt の QAccessible::queryAccessibleInterface() が返した役割
+@pytest.mark.parametrize(
+    ("make", "expected"),
+    [
+        (lambda: QtWidgets.QPushButton(), "Button"),
+        (lambda: QtWidgets.QToolButton(), "Button"),
+        (lambda: _checkable(QtWidgets.QPushButton), "CheckBox"),
+        (lambda: _checkable(QtWidgets.QPushButton, exclusive=True), "RadioButton"),
+        (lambda: _checkable(QtWidgets.QToolButton, exclusive=True), "CheckBox"),
+        (lambda: _with_menu(QtWidgets.QPushButton), "ButtonMenu"),
+        (lambda: _with_menu(QtWidgets.QToolButton, "DelayedPopup"), "ButtonDropDown"),
+        (lambda: _with_menu(QtWidgets.QToolButton, "InstantPopup"), "ButtonMenu"),
+        (lambda: QtWidgets.QCheckBox(), "CheckBox"),
+        (lambda: QtWidgets.QRadioButton(), "RadioButton"),
+        (lambda: QtWidgets.QGroupBox(), "Grouping"),
+        (lambda: _checkable_group_box(), "CheckBox"),
+        (lambda: QtWidgets.QDateEdit(), "SpinBox"),
+        (lambda: QtWidgets.QLabel("名前"), "StaticText"),
+        (lambda: _picture_label(), "Graphic"),
+        (lambda: _movie_label(), "Animation"),
+        (lambda: QtWidgets.QTextBrowser(), "StaticText"),
+        (lambda: QtWidgets.QTreeWidget(), "Tree"),
+        (lambda: QtWidgets.QMessageBox(), "AlertMessage"),
+        (lambda: QtWidgets.QFrame(), "Border"),
+        # Qt で Client になる部品（基底の QFrame の役割を引き継がない）
+        (lambda: QtWidgets.QScrollArea(), None),
+        (lambda: QtWidgets.QHeaderView(QtCore.Qt.Orientation.Horizontal), None),
+        (lambda: QtWidgets.QTabWidget(), None),
+        (lambda: QtWidgets.QWidget(), None),
+        (lambda: QtWidgets.QAction(), None),
+    ],
+)
+def test_role_is_the_one_qt_reports(app: Any, make: Any, expected: str | None) -> None:
+    assert widget_role(make()) == expected
+
+
+def _picture_label() -> Any:
+    label = QtWidgets.QLabel()
+    label.setPixmap(QtGui.QPixmap(4, 4))
+    return label
+
+
+def _movie_label() -> Any:
+    label = QtWidgets.QLabel()
+    label.setMovie(QtGui.QMovie(label))
+    return label
+
+
+def _checkable_group_box() -> Any:
+    box = QtWidgets.QGroupBox()
+    box.setCheckable(True)
+    return box
+
+
+def test_role_of_a_python_subclass_and_of_a_spin_box_line_edit(app: Any) -> None:
+    class MyEdit(QtWidgets.QLineEdit):
+        pass
+
+    spin = QtWidgets.QSpinBox()
+
+    assert widget_role(MyEdit()) == "EditableText"
+    # 中の入力欄は、Qt ではスピンボックスの一部
+    assert widget_role(spin.findChild(QtWidgets.QLineEdit)) is None
 
 
 def test_a_click_reaches_the_widget_matched_by_text_contains(dialog: Any) -> None:
