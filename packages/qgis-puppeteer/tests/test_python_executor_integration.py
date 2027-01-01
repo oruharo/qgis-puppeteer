@@ -66,3 +66,87 @@ def test_record_does_not_count_for_min_level(executed: dict[str, Any]) -> None:
 
 def test_confirmed_run_is_not_recorded(executed: dict[str, Any]) -> None:
     assert not [m for m in executed["all"] if "y = 2" in m["message"]]
+
+
+@pytest.mark.parametrize(
+    ("code", "fire"),
+    [
+        pytest.param(
+            "l = QgsProject.instance().mapLayersByName('L')[0]\n"
+            "l.nameChanged.connect(lambda: l.setCustomProperty('fired', '1'))",
+            "layer().setName('L2'); layer().setName('L')",
+            id="layer",
+        ),
+        pytest.param(
+            "p = QgsProject.instance()\n"
+            "def cb(*args): p.mapLayersByName('L')[0].setCustomProperty('fired', '1')\n"
+            "p.metadataChanged.connect(cb)\n"
+            "raise ValueError('after the connection')",
+            "QgsProject.instance().setTitle('t')",
+            id="project-and-an-error",
+        ),
+    ],
+)
+def test_a_connected_function_survives_garbage_collection(code: str, fire: str) -> None:
+    """残さないと、GC のあとのシグナルで QGIS がアクセス違反で落ちる。"""
+    result = run_in_qgis(
+        f"""
+import gc, os, tempfile
+from qgis.core import QgsProject, QgsVectorLayer
+from qgis_puppeteer.qgis_tools import kept_contexts
+from qgis_puppeteer.qgis_tools import python_executor as pe
+from qgis_puppeteer.qgis_tools.permission_manager import PermissionManager
+
+gc.disable()  # 時期が決まらないと、落ちるはずのコードが通ることがある
+os.environ["QPUPPETEER_TRUSTED_MODE"] = "1"
+pe._permission_manager = PermissionManager(
+    whitelist_path=os.path.join(tempfile.mkdtemp(), "whitelist.json")
+)
+
+def layer():
+    found = QgsProject.instance().mapLayersByName("L") + QgsProject.instance().mapLayersByName("L2")
+    return found[0]
+
+QgsProject.instance().addMapLayer(QgsVectorLayer("Point", "L", "memory"))
+pe.execute_python({code!r})
+kept = len(kept_contexts._kept)
+gc.collect()
+{fire}
+fired = layer().customProperty("fired")
+
+pe.execute_python("x = 1")
+RESULT = {{"fired": fired, "kept": kept, "kept_after": len(kept_contexts._kept)}}
+""",
+    )
+    assert result == {"fired": "1", "kept": 1, "kept_after": 1}
+
+
+def test_the_variables_are_released_once_the_layer_is_gone() -> None:
+    result = run_in_qgis(
+        """
+import os, tempfile
+from qgis.core import QgsProject
+from qgis.PyQt.QtCore import QEventLoop, QTimer
+from qgis_puppeteer.qgis_tools import kept_contexts
+from qgis_puppeteer.qgis_tools import python_executor as pe
+from qgis_puppeteer.qgis_tools.permission_manager import PermissionManager
+
+os.environ["QPUPPETEER_TRUSTED_MODE"] = "1"
+pe._permission_manager = PermissionManager(
+    whitelist_path=os.path.join(tempfile.mkdtemp(), "whitelist.json")
+)
+pe.execute_python(
+    "l = QgsVectorLayer('Point', 'L', 'memory')\\n"
+    "QgsProject.instance().addMapLayer(l)\\n"
+    "l.nameChanged.connect(lambda: None)"
+)
+before = len(kept_contexts._kept)
+QgsProject.instance().removeAllMapLayers()
+loop = QEventLoop()
+QTimer.singleShot(50, loop.quit)
+loop.exec()
+pe.execute_python("x = 1")
+RESULT = [before, len(kept_contexts._kept)]
+""",
+    )
+    assert result == [1, 0]

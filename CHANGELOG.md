@@ -944,6 +944,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Connecting a signal in `execute_python` no longer crashes QGIS later.** With
+  `layer.selectionChanged.connect(lambda ...)`, where `layer` is a variable of
+  the code, Python's garbage collector removed the function while Qt still held
+  the connection, and the next signal ended QGIS with an access violation. The
+  Worker now keeps the variables of such code for as long as the connected
+  function is in use. Code that defines a class always keeps its variables.
+
 - **The `role` selector key matches.** The role was read through
   `QAccessible`, which neither PyQt5 nor PyQt6 has, so no widget ever had a
   `role` and a selector with it matched nothing. The Worker now works the role

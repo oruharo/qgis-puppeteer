@@ -17,6 +17,7 @@ from qgis.gui import QgisInterface
 
 from .code_analyzer import CodeAnalyzer
 from .code_result import run_code
+from .kept_contexts import keep_if_referenced
 from .permission_manager import PermissionManager
 
 logger = logging.getLogger("qgis_puppeteer.python_executor")
@@ -152,9 +153,19 @@ def _execute_code_internal(
     Returns:
         Dictionary with execution results
     """
-    # Prepare execution context
-    context = _prepare_context(iface)
+    # 実行の辞書への参照は、この list だけにする（理由は kept_contexts）
+    box = [_prepare_context(iface)]
+    try:
+        return _run_in_context(code, box, permission_level, analysis)
+    finally:
+        # 例外も、ここでは片付いている（traceback が辞書を参照しない）
+        keep_if_referenced(box)
 
+
+def _run_in_context(
+    code: str, box: list[dict[str, Any]], permission_level: str, analysis: dict
+) -> dict:
+    """``box`` の辞書の中でコードを走らせ、結果か例外を dict にして返す。"""
     if get_permission_manager().trusted_mode:
         _log_trusted_exec(code)
 
@@ -166,7 +177,7 @@ def _execute_code_internal(
         with redirect_stdout(stdout_buffer), redirect_stderr(stderr_buffer):
             # exec 単一モードで実行し、明示 `_result` の捕捉状態と JSON 安全な
             # result フィールド群を得る（構文依存の魔法は持たない）。詳細は code_result。
-            result_fields = run_code(code, context)
+            result_fields = run_code(code, box[0])
 
         out = {
             "success": True,

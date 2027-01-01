@@ -3733,6 +3733,10 @@ Locator が timeout するが、失敗理由が「widget が見つからない�
 > `None`。`_result` が JSON 直列化不可（QGIS layer 等）なら
 > `NonSerializableResultError` を raise するので、QGIS 側で `.name()` /
 > `.featureCount()` 等の素データに変換してから返すこと。
+>
+> コードの変数は、実行が終わると手放される。ただし、コードの中でシグナルに関数を
+> つないだときは、その接続がある間だけ残る。クラスを定義したコードの変数は、QGIS を
+> 終えるまで残る。
 
 ### 自分のプラグインで足したコマンドが呼べない
 
