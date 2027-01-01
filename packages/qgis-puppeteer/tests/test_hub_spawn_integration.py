@@ -16,8 +16,8 @@ from typing import Any, cast
 
 import pytest
 
-# 統合テストは PyQt5 を要求（Hub 起動側）
-pytest.importorskip("PyQt5.QtWebSockets")
+# 統合テストは PyQt を要求（Hub 起動側）
+pytest.importorskip("qgis_puppeteer._qt")
 
 from qgis_puppeteer.hub_file import read_hub_file  # noqa: E402
 from qgis_puppeteer.hub_probe import find_live_hub, greet_hub  # noqa: E402

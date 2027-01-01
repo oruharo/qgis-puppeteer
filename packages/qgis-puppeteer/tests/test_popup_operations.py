@@ -77,7 +77,7 @@ def env(app: Any) -> Iterator[dict[str, Any]]:
         dialog_handler_tools.get_registry().clear()
         window.close()
         window.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         app.processEvents()
         exception_recorder.clear()
 
@@ -230,7 +230,10 @@ def test_a_popup_handler_chooses_an_item_and_a_dialog_handler_answers_what_follo
         if action is not None and action.text() == "削除(&D)":
             answers.append(
                 QMessageBox.question(
-                    env["window"], "Confirm", "Delete?", QMessageBox.Yes | QMessageBox.No
+                    env["window"],
+                    "Confirm",
+                    "Delete?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 )
             )
 
@@ -248,7 +251,7 @@ def test_a_popup_handler_chooses_an_item_and_a_dialog_handler_answers_what_follo
     QtCore.QTimer.singleShot(0, run)
 
     assert _pump_until(env["app"], lambda: bool(answers))
-    assert answers == [QMessageBox.Yes]
+    assert answers == [QMessageBox.StandardButton.Yes]
     assert env["rescued"] == []
     assert exception_recorder.get_recent() == []
 

@@ -38,12 +38,16 @@ from qgis_puppeteer.qgis_tools import queued, ui_tools
 
 _MOUSE_ACTIONS = ("click", "double", "press", "release", "move", "drag", "wheel")
 _KEY_ACTIONS = ("tap", "press", "release")
-_BUTTONS = {"left": Qt.LeftButton, "right": Qt.RightButton, "middle": Qt.MiddleButton}
+_BUTTONS = {
+    "left": Qt.MouseButton.LeftButton,
+    "right": Qt.MouseButton.RightButton,
+    "middle": Qt.MouseButton.MiddleButton,
+}
 _MODIFIERS = {
-    "shift": Qt.ShiftModifier,
-    "ctrl": Qt.ControlModifier,
-    "alt": Qt.AltModifier,
-    "meta": Qt.MetaModifier,
+    "shift": Qt.KeyboardModifier.ShiftModifier,
+    "ctrl": Qt.KeyboardModifier.ControlModifier,
+    "alt": Qt.KeyboardModifier.AltModifier,
+    "meta": Qt.KeyboardModifier.MetaModifier,
 }
 # ホイールの 1 ノッチ（Qt の angleDelta は 1/8 度単位で、1 ノッチ = 15 度）
 _WHEEL_STEP = 120
@@ -256,11 +260,11 @@ def press_key(params: dict, iface: Any = None) -> dict:
         for key, key_text, key_modifiers in strokes:
             if action in ("tap", "press"):
                 QApplication.sendEvent(
-                    receiver, QKeyEvent(QEvent.KeyPress, key, key_modifiers, key_text)
+                    receiver, QKeyEvent(QEvent.Type.KeyPress, key, key_modifiers, key_text)
                 )
             if action in ("tap", "release"):
                 QApplication.sendEvent(
-                    receiver, QKeyEvent(QEvent.KeyRelease, key, key_modifiers, key_text)
+                    receiver, QKeyEvent(QEvent.Type.KeyRelease, key, key_modifiers, key_text)
                 )
         return None
 
@@ -455,14 +459,14 @@ def _send_mouse(
         global_pos = QPointF(viewport.mapToGlobal(pos.toPoint()))
         QApplication.sendEvent(viewport, QMouseEvent(kind, pos, global_pos, which, held, modifiers))
 
-    def move(pos: QPointF, held: Any = Qt.NoButton) -> None:
-        mouse(QEvent.MouseMove, pos, Qt.NoButton, held)
+    def move(pos: QPointF, held: Any = Qt.MouseButton.NoButton) -> None:
+        mouse(QEvent.Type.MouseMove, pos, Qt.MouseButton.NoButton, held)
 
     def press(pos: QPointF) -> None:
-        mouse(QEvent.MouseButtonPress, pos, button, button)
+        mouse(QEvent.Type.MouseButtonPress, pos, button, button)
 
     def release(pos: QPointF) -> None:
-        mouse(QEvent.MouseButtonRelease, pos, button, Qt.NoButton)
+        mouse(QEvent.Type.MouseButtonRelease, pos, button, Qt.MouseButton.NoButton)
 
     first = pixels[0]
     if action == "move":
@@ -480,7 +484,7 @@ def _send_mouse(
         move(first)
         press(first)
         release(first)
-        mouse(QEvent.MouseButtonDblClick, first, button, button)
+        mouse(QEvent.Type.MouseButtonDblClick, first, button, button)
         release(first)
     elif action == "drag":
         move(first)
@@ -506,9 +510,9 @@ def _send_mouse(
                 global_pos,
                 QPoint(0, 0),
                 QPoint(0, _WHEEL_STEP * delta),
-                Qt.NoButton,
+                Qt.MouseButton.NoButton,
                 modifiers,
-                Qt.NoScrollPhase,
+                Qt.ScrollPhase.NoScrollPhase,
                 False,
             ),
         )
@@ -540,7 +544,7 @@ def _key_code(name: Any) -> Any:
         return None
     if len(name) == 1:
         return _char_key(name)
-    return getattr(Qt, f"Key_{name}", None)
+    return getattr(Qt.Key, f"Key_{name}", None)
 
 
 def _char_key(ch: str) -> int:
@@ -567,9 +571,9 @@ def _char_stroke(ch: str, modifiers: Any) -> tuple[int, str, Any]:
     """
     if ch in _CONTROL_CHARS:
         name, key_text = _CONTROL_CHARS[ch]
-        return getattr(Qt, name), key_text, modifiers
+        return getattr(Qt.Key, name), key_text, modifiers
     if ch.isalpha() and ch.isupper() and ch.isascii():
-        return _char_key(ch), ch, modifiers | Qt.ShiftModifier
+        return _char_key(ch), ch, modifiers | Qt.KeyboardModifier.ShiftModifier
     return _char_key(ch), ch, modifiers
 
 
@@ -588,7 +592,7 @@ def _key_text(name: str) -> str:
 
 
 def _parse_modifiers(raw: Any) -> tuple[Any, dict | None]:
-    combined = Qt.NoModifier
+    combined = Qt.KeyboardModifier.NoModifier
     if raw is None:
         return combined, None
     if isinstance(raw, str):

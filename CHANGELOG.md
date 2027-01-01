@@ -8,6 +8,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **QGIS 4 (Qt 6).** The plugin, the Hub and the Worker now run on PyQt6 as
+  well as PyQt5, from one source and one plugin zip (`metadata.txt` has
+  `qgisMaximumVersion=4.99`). They take the PyQt that the running QGIS uses,
+  so QGIS 3 and QGIS 4 can share one OSGeo4W installation. Checked in QGIS
+  3.34.6, 3.44.17 and 4.4.1 on Windows.
+
 - **The plugin's description says that it runs Python code.** The text in the
   QGIS plugin manager now says that connected clients can run arbitrary Python
   code in QGIS, and how that is permitted.
@@ -658,6 +664,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   fires too late to capture import-time lines and would silently under-report.
 
 ### Changed (breaking)
+
+- **Dates in results are ISO strings.** A date, time or date-time attribute, for
+  example from `qgis_get_selected_features`, was `"PyQt5.QtCore.QDate(2026, 1,
+  2)"`, which would differ between QGIS 3 and QGIS 4. It is now
+  `"2026-01-02"`, as in `qgis_read_rows`, and an empty one is `null`.
 
 - **UI input goes the way a person does, in three layers (ADR-0007).**
   `fill` / `select` / `check` / `uncheck` called the widgets' setters, so a

@@ -138,7 +138,7 @@ def _save_blank_canvas(canvas: QgsMapCanvas, path: str) -> None:
 
     settings = canvas.mapSettings()
     size = settings.deviceOutputSize()
-    image = QImage(size.width(), size.height(), QImage.Format_ARGB32)
+    image = QImage(size.width(), size.height(), QImage.Format.Format_ARGB32)
     image.fill(settings.backgroundColor())
     image.save(path, "PNG")
 

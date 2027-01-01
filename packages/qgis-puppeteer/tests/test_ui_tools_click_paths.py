@@ -48,7 +48,7 @@ def host(app: Any) -> Iterator[Any]:
             popup.close()
         window.close()
         window.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         app.processEvents()
         exception_recorder.clear()
 

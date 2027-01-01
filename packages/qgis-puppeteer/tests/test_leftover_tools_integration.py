@@ -81,8 +81,8 @@ pts.renderer().checkLegendSymbolItem(pts.renderer().legendSymbolItems()[1].ruleK
 root.addGroup("作業")
 ACTIVE[0] = roads
 project.setDirty(True)
-bar.pushMessage("読込", "失敗しました", Qgis.Critical, 0)
-bar.pushMessage("保存", "済み", Qgis.Info, 30)
+bar.pushMessage("読込", "失敗しました", Qgis.MessageLevel.Critical, 0)
+bar.pushMessage("保存", "済み", Qgis.MessageLevel.Info, 30)
 dlg = QDialog()
 dlg.setWindowTitle("検索")
 dlg.show()

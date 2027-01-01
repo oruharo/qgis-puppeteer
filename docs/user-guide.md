@@ -74,7 +74,7 @@ qgis-puppeteer は QGIS を **WebSocket 経由で外部から操作する** 基�
 
 必要なもの:
 
-- QGIS 3.34 以上
+- QGIS 3.34 以上（QGIS 4 を含む）
 - QGIS の外で動かす側（MCP gateway・pytest・スクリプト）の Python 3.10 以上
 
 `qgis-puppeteer` と `pytest-qgis-puppeteer` はまだ PyPI に公開していない。下の
@@ -86,7 +86,8 @@ QGIS Puppeteer プラグインを QGIS に組み込む（必須）:
 
 1. `plugins/qgis_puppeteer/` を、フォルダ名 `qgis_puppeteer`
    のまま QGIS のプラグインディレクトリにコピーする
-   （Windows 既定: `%APPDATA%\QGIS\QGIS3\profiles\default\python\plugins\`）。
+   （Windows 既定: `%APPDATA%\QGIS\QGIS3\profiles\default\python\plugins\`。
+   QGIS 4 では `QGIS3` の所が `QGIS4` になる。下の例も同じ）。
    チェックアウトから試すならコピーではなくジャンクションでよい:
    ```bat
    mklink /J "%APPDATA%\QGIS\QGIS3\profiles\default\python\plugins\qgis_puppeteer" "<repo>\plugins\qgis_puppeteer"
@@ -778,7 +779,7 @@ def pytest_qgis_before_spawn(config, kind):
   `profiles/<名前>` を使う）
 - QGIS に同梱のコアのプラグイン（`processing` / `db_manager` / `MetaSearch` /
   `grassprovider`）は、新しいプロファイルでも既定で有効。止めたいなら
-  `QGIS3.ini` の `[PythonPlugins]` に `processing=false` などと書く
+  `QGIS3.ini`（QGIS 4 では `QGIS4.ini`）の `[PythonPlugins]` に `processing=false` などと書く
 - 起こし直し（`qgis_restart_before` や `qgis_auto_fresh_after_failure = session`）の
   たびに別の新しいプロファイルになる。同じプロファイルを使い回したいなら、作るのを
   1 回にして（`kind == "session"` のときだけ作り、あとは同じ引数を返す）
@@ -1504,7 +1505,7 @@ table = qgis.locator({"object_name": "attributeTable"})
 data = table.read_rows()                         # 全部（1000 行ずつ分けて読んでつなぐ）
 data["columns"], data["rows"], data["row_count"]
 table.read_rows(start=2000, max_rows=100)        # 一部
-table.read_rows(role="user")["rows"]             # 行に持たせた ID（Qt.UserRole）
+table.read_rows(role="user")["rows"]             # 行に持たせた ID（Qt.ItemDataRole.UserRole）
 layers = qgis.locator({"object_name": "theLayerTreeView"})  # QGIS のレイヤパネル
 layers.read_rows(path=["道路"], role="check")    # ツリーの段の子の行のチェック
 expect(table).to_have_row_count(2500)            # 行の数を待つ

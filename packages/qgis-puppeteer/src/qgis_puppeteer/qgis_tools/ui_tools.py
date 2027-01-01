@@ -505,7 +505,7 @@ def _mouse_press(
                 "error": "no_visible_column",
                 "widget": _widget_summary(widget),
             }
-        if not index.flags() & Qt.ItemIsEnabled:
+        if not index.flags() & Qt.ItemFlag.ItemIsEnabled:
             # 無効な項目は、押しても Qt が黙って無視する
             return {
                 "success": False,
@@ -741,8 +741,8 @@ def focus_like_a_click(widget: Any) -> None:
         activate_window(widget)
     current = widget if isinstance(widget, QWidget) else None
     while current is not None:
-        if current.isEnabled() and current.focusPolicy() & Qt.ClickFocus:
-            current.setFocus(Qt.MouseFocusReason)
+        if current.isEnabled() and current.focusPolicy() & Qt.FocusPolicy.ClickFocus:
+            current.setFocus(Qt.FocusReason.MouseFocusReason)
             return
         if current.isWindow():
             return
@@ -829,13 +829,14 @@ def _settle(window: QWidget) -> None:
     届くものは無い。人の入力とソケット（次の呼び出し）は処理せず、積んだ処理
     （:mod:`queued`）は動かさない。
     """
-    if QGuiApplication.applicationState() != Qt.ApplicationActive:
+    if QGuiApplication.applicationState() != Qt.ApplicationState.ApplicationActive:
         return
     if QGuiApplication.focusWindow() is window.windowHandle():
         return
     with queued.held():
         QApplication.processEvents(
-            QEventLoop.ExcludeUserInputEvents | QEventLoop.ExcludeSocketNotifiers
+            QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents
+            | QEventLoop.ProcessEventsFlag.ExcludeSocketNotifiers
         )
 
 
@@ -863,7 +864,7 @@ def _give_back(before: Any, before_focus: Any, modal: Any, popup: Any, widget: A
         and before_focus.window() is before
         and not _within(before_focus, widget)
     ):
-        before_focus.setFocus(Qt.OtherFocusReason)
+        before_focus.setFocus(Qt.FocusReason.OtherFocusReason)
     return True
 
 
@@ -953,7 +954,9 @@ def _column_shown(view: Any, header: Any, column: int) -> bool:
     return not view.isColumnHidden(column) and header.sectionSize(column) > 0
 
 
-def _send_mouse(target: QWidget, pos: Any, kind: str, modifiers: Any = Qt.NoModifier) -> None:
+def _send_mouse(
+    target: QWidget, pos: Any, kind: str, modifiers: Any = Qt.KeyboardModifier.NoModifier
+) -> None:
     """``target`` の ``pos`` にクリックを送る。
 
     ``"double"`` は press → release → doubleClick → release（``QTest.mouseDClick`` と
@@ -961,22 +964,26 @@ def _send_mouse(target: QWidget, pos: Any, kind: str, modifiers: Any = Qt.NoModi
     ``"right"`` は右ボタンの press / release のあと ``QContextMenuEvent``（``sendEvent``
     では Qt が contextMenu を合成しないため）。
     """
-    button = Qt.RightButton if kind == "right" else Qt.LeftButton
+    button = Qt.MouseButton.RightButton if kind == "right" else Qt.MouseButton.LeftButton
     local = QPointF(pos)
     global_ = QPointF(target.mapToGlobal(pos))
 
     def event(kind_: Any, buttons: Any) -> QMouseEvent:
         return QMouseEvent(kind_, local, global_, button, buttons, modifiers)
 
-    QApplication.sendEvent(target, event(QEvent.MouseButtonPress, button))
-    QApplication.sendEvent(target, event(QEvent.MouseButtonRelease, Qt.NoButton))
+    QApplication.sendEvent(target, event(QEvent.Type.MouseButtonPress, button))
+    QApplication.sendEvent(target, event(QEvent.Type.MouseButtonRelease, Qt.MouseButton.NoButton))
     if kind == "double":
-        QApplication.sendEvent(target, event(QEvent.MouseButtonDblClick, button))
-        QApplication.sendEvent(target, event(QEvent.MouseButtonRelease, Qt.NoButton))
+        QApplication.sendEvent(target, event(QEvent.Type.MouseButtonDblClick, button))
+        QApplication.sendEvent(
+            target, event(QEvent.Type.MouseButtonRelease, Qt.MouseButton.NoButton)
+        )
     elif kind == "right":
         QApplication.sendEvent(
             target,
-            QContextMenuEvent(QContextMenuEvent.Mouse, pos, target.mapToGlobal(pos), modifiers),
+            QContextMenuEvent(
+                QContextMenuEvent.Reason.Mouse, pos, target.mapToGlobal(pos), modifiers
+            ),
         )
 
 
@@ -1709,7 +1716,7 @@ def _prepare_widget_value(widget: Any, value: Any) -> dict:  # noqa: C901 - widg
         return {"apply": lambda: widget.setCurrentIndex(idx), "expected": idx, "index": idx}
     if isinstance(widget, QListWidget) and isinstance(value, str):
         # 整数の 0 ではなく MatchFlag を渡す（PyQt は 0 を型で弾く、#23）
-        items = [i for i in widget.findItems(value, Qt.MatchExactly) if not i.isHidden()]
+        items = [i for i in widget.findItems(value, Qt.MatchFlag.MatchExactly) if not i.isHidden()]
         if not items:
             count = widget.count()
             items = [widget.item(i) for i in range(min(count, _MAX_ITEM_ROWS))]
@@ -1741,7 +1748,10 @@ def _prepare_widget_value(widget: Any, value: Any) -> dict:  # noqa: C901 - widg
         # 行全体を選ぶ（QTableView.selectRow 相当）。setCurrentIndex だけだと
         # selectionBehavior によってはセル 1 つの選択になり、行の選択で動くホストの
         # 処理が進まない（#24）
-        flags = QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows
+        flags = (
+            QItemSelectionModel.SelectionFlag.ClearAndSelect
+            | QItemSelectionModel.SelectionFlag.Rows
+        )
         persistent = QPersistentModelIndex(index)
 
         def apply() -> None:
@@ -1883,7 +1893,7 @@ def _inner_line_edit(widget: Any) -> QLineEdit:
     ダイアログ）からは Python で呼べないので、子から探す（PyQt5 では名前に "" を渡すと
     見つからないので、options だけ渡す）。
     """
-    line = widget.findChild(QLineEdit, options=Qt.FindDirectChildrenOnly)
+    line = widget.findChild(QLineEdit, options=Qt.FindChildOption.FindDirectChildrenOnly)
     if line is None:
         raise RuntimeError(f"no line edit inside {type(widget).__name__}")
     return line
@@ -1995,7 +2005,7 @@ def _prepare_select(widget: Any, value: Any) -> dict:
         apply = _tab_by_hand(widget, prepared["index"])
     else:
         apply = _row_by_hand(widget, prepared["target"])
-        if widget.selectionMode() == QAbstractItemView.MultiSelection:
+        if widget.selectionMode() == QAbstractItemView.SelectionMode.MultiSelection:
             # 選ばれている行は押さないので、今の行でなく「その行が選ばれているか」で比べる（D2.7）
             prepared["same"] = lambda _after, _expected: _row_selected(widget, prepared["target"])
     if isinstance(apply, dict):
@@ -2037,19 +2047,19 @@ def _combo_by_hand(widget: QComboBox, idx: int) -> Callable[[], dict] | dict:
     model, root = widget.model(), widget.rootModelIndex()
     item = model.index(idx, widget.modelColumn(), root)
     # PyQt5-stubs では ItemFlags の真偽が int になっている
-    if not item.flags() & Qt.ItemIsEnabled:  # pyright: ignore[reportGeneralTypeIssues]
+    if not item.flags() & Qt.ItemFlag.ItemIsEnabled:  # pyright: ignore[reportGeneralTypeIssues]
         return _item_refused(widget, "item_disabled", f"item {idx} of the combo box is disabled")
     if _list_row_hidden(widget.view(), idx, root):
         return _item_refused(widget, "item_hidden", f"item {idx} of the combo box is hidden")
 
     def steps() -> dict | None:
         focus_like_a_click(widget)
-        animate = QApplication.isEffectEnabled(Qt.UI_AnimateCombo)
-        QApplication.setEffectEnabled(Qt.UI_AnimateCombo, False)
+        animate = QApplication.isEffectEnabled(Qt.UIEffect.UI_AnimateCombo)
+        QApplication.setEffectEnabled(Qt.UIEffect.UI_AnimateCombo, False)
         try:
             widget.showPopup()
         finally:
-            QApplication.setEffectEnabled(Qt.UI_AnimateCombo, animate)
+            QApplication.setEffectEnabled(Qt.UIEffect.UI_AnimateCombo, animate)
         view = widget.view()
         if not view.isVisible():
             return _user_path_failed(widget, "the list of the combo box did not open")
@@ -2058,8 +2068,10 @@ def _combo_by_hand(widget: QComboBox, idx: int) -> Callable[[], dict] | dict:
         if view.currentIndex() != target:
             widget.hidePopup()
             return _user_path_failed(widget, f"item {idx} did not become the list's current item")
-        for kind in (QEvent.KeyPress, QEvent.KeyRelease):
-            QApplication.sendEvent(view, QKeyEvent(kind, Qt.Key_Return, Qt.NoModifier))
+        for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+            QApplication.sendEvent(
+                view, QKeyEvent(kind, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier)
+            )
         if view.isVisible():
             widget.hidePopup()
             return _user_path_failed(widget, "the list of the combo box stayed open after Return")
@@ -2129,7 +2141,7 @@ def _row_by_hand(widget: QAbstractItemView, target: Any) -> Callable[[], dict] |
     def steps() -> dict | None:
         if not target.isValid():
             return _missed(widget, "row_gone", "the row was removed before it was selected")
-        multi = widget.selectionMode() == QAbstractItemView.MultiSelection
+        multi = widget.selectionMode() == QAbstractItemView.SelectionMode.MultiSelection
         if multi and _row_selected(widget, target):
             return None
         missed = press()
@@ -2162,7 +2174,7 @@ def _prepare_toggle(widget: Any, value: Any) -> dict:
     tristate = isinstance(widget, QCheckBox) and widget.isTristate()
 
     def state() -> Any:
-        if tristate and widget.checkState() == Qt.PartiallyChecked:
+        if tristate and widget.checkState() == Qt.CheckState.PartiallyChecked:
             return "partial"
         return widget.isChecked()
 
@@ -2198,7 +2210,7 @@ def _row_check_by_hand(widget: QAbstractItemView, prepared: dict) -> Callable[[]
         index = widget.model().index(target.row(), target.column(), target.parent())
         _expand_ancestors(widget, index)  # 人と同じく、畳まれた段を開いてから押す
         widget.scrollTo(index)
-        tristate = bool(index.flags() & Qt.ItemIsUserTristate)
+        tristate = bool(index.flags() & Qt.ItemFlag.ItemIsUserTristate)
         for _ in range(2 if tristate else 1):
             index = widget.model().index(target.row(), target.column(), target.parent())
             pos = _check_indicator_center(widget, index)
@@ -2232,17 +2244,19 @@ def _check_indicator_center(view: QAbstractItemView, index: Any) -> Any:
     option = QStyleOptionViewItem()
     option.initFrom(view.viewport())
     option.rect = view.visualRect(index)
-    option.features |= QStyleOptionViewItem.HasCheckIndicator
-    text = index.data(Qt.DisplayRole)
+    option.features |= QStyleOptionViewItem.ViewItemFeature.HasCheckIndicator
+    text = index.data(Qt.ItemDataRole.DisplayRole)
     if text is not None:
-        option.features |= QStyleOptionViewItem.HasDisplay
+        option.features |= QStyleOptionViewItem.ViewItemFeature.HasDisplay
         option.text = str(text)
-    if index.data(Qt.DecorationRole) is not None:
-        option.features |= QStyleOptionViewItem.HasDecoration
-    option.checkState = Qt.CheckState(index.data(Qt.CheckStateRole) or 0)
+    if index.data(Qt.ItemDataRole.DecorationRole) is not None:
+        option.features |= QStyleOptionViewItem.ViewItemFeature.HasDecoration
+    option.checkState = Qt.CheckState(index.data(Qt.ItemDataRole.CheckStateRole) or 0)
     option.font = view.font()
     style = view.style()
-    return style.subElementRect(QStyle.SE_ItemViewItemCheckIndicator, option, view).center()
+    return style.subElementRect(
+        QStyle.SubElement.SE_ItemViewItemCheckIndicator, option, view
+    ).center()
 
 
 def _item_refused(widget: Any, error: str, message: str) -> dict:
@@ -2290,7 +2304,7 @@ def _prepare_cell_check(widget: Any, cell: Any, value: Any) -> dict:
             "widget": _widget_summary(widget),
         }
     flags = index.flags()
-    if not flags & Qt.ItemIsEnabled:
+    if not flags & Qt.ItemFlag.ItemIsEnabled:
         return {
             "success": False,
             "error": "cell_disabled",
@@ -2300,7 +2314,7 @@ def _prepare_cell_check(widget: Any, cell: Any, value: Any) -> dict:
     state_now = _check_state(index.data(Qt.ItemDataRole.CheckStateRole))
     # チェックの欄は、CheckStateRole に値のあるセルにだけ描かれる（QTreeWidgetItem は
     # 既定で ItemIsUserCheckable を持つが、欄が無ければ人には押せない）
-    if not flags & Qt.ItemIsUserCheckable or state_now is None:
+    if not flags & Qt.ItemFlag.ItemIsUserCheckable or state_now is None:
         error = {
             "success": False,
             "error": "cell_not_checkable",
@@ -2434,7 +2448,8 @@ def _file_widget_read_only(widget: Any) -> bool:
 
 def _storage_mode(widget: Any) -> str:
     try:
-        mode = int(widget.storageMode())
+        raw = widget.storageMode()  # PyQt6 の enum は int() にできないことがある
+        mode = int(getattr(raw, "value", raw))
     except Exception:  # noqa: BLE001 - 補助情報なので落とさない
         return "?"
     return _STORAGE_MODES.get(mode, str(mode))
@@ -2585,7 +2600,9 @@ def activate_menu_action(menu: QMenu, action: QAction) -> None:
     項目を返し、``triggered`` も出る。下位メニューを持つ項目なら、それが開く。
     """
     menu.setActiveAction(action)
-    QApplication.sendEvent(menu, QKeyEvent(QEvent.KeyPress, Qt.Key_Return, Qt.NoModifier))
+    QApplication.sendEvent(
+        menu, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier)
+    )
 
 
 def _menu_items(menu: QMenu) -> list[dict]:
@@ -2792,7 +2809,7 @@ def _is_not_covered_by_modal(widget: Any) -> bool:
     if widget_for_check is modal:
         return True
     window = widget_for_check.window()
-    if window.isVisible() and window.windowType() == Qt.Popup:
+    if window.isVisible() and window.windowType() == Qt.WindowType.Popup:
         # 開いているポップアップ（メニュー・コンボの一覧）は、モーダルの上でも人が押せる。
         # 親の無いメニューは、モーダルの子孫にならない
         return True

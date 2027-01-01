@@ -47,7 +47,7 @@ def host(app: Any) -> Iterator[Any]:
     finally:
         window.close()
         window.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         app.processEvents()
         exception_recorder.clear()
 
@@ -95,7 +95,7 @@ def test_a_button_that_takes_no_focus_leaves_the_editor_open(host: Any) -> None:
     """ツールバーのボタンなど（NoFocus）は、人が押してもフォーカスは動かない。"""
     _, item = _editing_table(host)
     button = _add(host, QtWidgets.QPushButton("x"), "nofocus")
-    button.setFocusPolicy(Qt.NoFocus)
+    button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
     assert click_widget(_sel("nofocus"))["success"] is True
 

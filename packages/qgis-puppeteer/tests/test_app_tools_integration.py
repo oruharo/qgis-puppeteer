@@ -43,7 +43,7 @@ def run_until(done, timeout_ms):
     poll.start(20)
     QTimer.singleShot(timeout_ms, loop.quit)
     started = time.monotonic()
-    loop.exec_()
+    loop.exec()
     poll.stop()
     return time.monotonic() - started
 """
@@ -61,7 +61,7 @@ QgsProject.instance().setDirty(True)
 
 dlg = QDialog(main)
 dlg.setObjectName("login")
-QTimer.singleShot(0, dlg.exec_)  # ホストのログイン画面のように exec() で出す
+QTimer.singleShot(0, dlg.exec)  # ホストのログイン画面のように exec() で出す
 QTimer.singleShot(100, lambda: close_qgis(_Iface(), interval_ms=50))
 took = run_until(lambda: not main.isVisible(), 5000)
 RESULT = {
@@ -109,7 +109,7 @@ class _Stubborn(QDialog):
     def reject(self):
         answer = QMessageBox.question(self, "unsaved", "discard?")
         asked.append(answer)
-        if answer == QMessageBox.Yes:
+        if answer == QMessageBox.StandardButton.Yes:
             super().reject()
 
 
@@ -128,7 +128,7 @@ def finish():
 
 
 dlg = _Stubborn(main)
-QTimer.singleShot(0, dlg.exec_)
+QTimer.singleShot(0, dlg.exec)
 QTimer.singleShot(100, lambda: close_qgis(_Iface(), interval_ms=30, max_rounds=10))
 QTimer.singleShot(2000, finish)
 run_until(lambda: False, 10000)

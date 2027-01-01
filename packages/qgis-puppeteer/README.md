@@ -21,7 +21,7 @@ pip install qgis-puppeteer
 ```
 
 You also need:
-- QGIS 3.34+
+- QGIS 3.34+ or QGIS 4
 - The QGIS Puppeteer plugin (install via QGIS Plugin Manager, or download from [QGIS Plugin Repo](https://plugins.qgis.org/)).
   The plugin folder (`plugins/qgis_puppeteer/` in the repository) carries a copy of this package
   plus its own GPL `qgis_plugin/` part, so QGIS needs nothing

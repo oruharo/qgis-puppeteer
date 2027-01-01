@@ -24,7 +24,14 @@ from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import QLineEdit, QVBoxLayout, QWidget
 from qgis_puppeteer.qgis_tools.canvas_tools import press_key, canvas_mouse
 
-BUTTONS = {int(Qt.LeftButton): "left", int(Qt.RightButton): "right", int(Qt.MiddleButton): "middle"}
+BUTTONS = {
+    Qt.MouseButton.LeftButton: "left",
+    Qt.MouseButton.RightButton: "right",
+    Qt.MouseButton.MiddleButton: "middle",
+}
+
+def number(flags):
+    return int(getattr(flags, "value", flags))  # PyQt6 の enum は int() にできない
 
 class Recorder(QgsMapTool):
     def __init__(self, canvas):
@@ -32,14 +39,14 @@ class Recorder(QgsMapTool):
         self.log = []
     def _mouse(self, kind, e):
         p = e.mapPoint()
-        self.log.append([kind, BUTTONS.get(int(e.button()), "none"), [p.x(), p.y()],
-                         int(e.modifiers()), int(e.buttons())])
+        self.log.append([kind, BUTTONS.get(e.button(), "none"), [p.x(), p.y()],
+                         number(e.modifiers()), number(e.buttons())])
     def canvasPressEvent(self, e): self._mouse("press", e)
     def canvasReleaseEvent(self, e): self._mouse("release", e)
     def canvasMoveEvent(self, e): self._mouse("move", e)
     def canvasDoubleClickEvent(self, e): self._mouse("double", e)
     def keyPressEvent(self, e):
-        self.log.append(["key_press", int(e.key()), e.text(), int(e.modifiers())])
+        self.log.append(["key_press", int(e.key()), e.text(), number(e.modifiers())])
     def keyReleaseEvent(self, e): self.log.append(["key_release", int(e.key()), e.text()])
     def wheelEvent(self, e):
         self.log.append(["wheel", e.angleDelta().y()])
@@ -144,9 +151,9 @@ band.raise_()
 _app.processEvents()
 R["covered"] = run(canvas_mouse, {"point": [10, 10], "pixel": True})
 R["below_band"] = run(canvas_mouse, {"point": [10, 40], "pixel": True})
-band.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+band.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 R["see_through"] = run(canvas_mouse, {"point": [10, 10], "pixel": True})
-band.setAttribute(Qt.WA_TransparentForMouseEvents, False)
+band.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
 band.hide()
 exception_recorder.clear()
 queued_cover = canvas_mouse({"point": [10, 10], "pixel": True, "wait": False}, iface)

@@ -114,6 +114,34 @@ jobs:
       - name: Test the Hub's TLS side
         run: uv run --no-sync pytest packages/qgis-puppeteer/tests/test_hub_remote_integration.py -v
 
+  qt6:
+    # QGIS 4 runs on Qt 6. The matrix above has PyQt5 only; run the Hub and
+    # Worker tests with PyQt6 too. PyQt5 has to go: without QGIS, the library
+    # takes PyQt5 when both are installed.
+    name: Qt 6 tests (PyQt6)
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Install dependencies (PyQt6 instead of PyQt5)
+        run: |
+          uv sync --all-packages --all-extras --dev --no-install-package pyqt5 --no-install-package pyqt5-qt5 --no-install-package pyqt5-sip
+          uv pip install PyQt6
+
+      - name: The library runs on Qt 6, with TLS
+        # Without this check the tests below would be skipped, not fail.
+        run: uv run --no-sync python -c "from qgis_puppeteer import _qt; print(_qt.QT_BINDING); assert _qt.QT_BINDING == 'PyQt6' and _qt.QSslSocket.supportsSsl()"
+
+      - name: Test qgis-puppeteer (core)
+        run: uv run --no-sync pytest packages/qgis-puppeteer/tests -q
+
   lint:
     name: lint (ruff, pyright, plugin scan)
     runs-on: ubuntu-latest

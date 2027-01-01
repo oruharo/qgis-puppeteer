@@ -160,7 +160,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         dest="qgis_python",
         default=None,
         help="Path to QGIS-bundled Python launcher (used to spawn the Hub subprocess "
-        "with PyQt5 available). E.g. python-qgis-ltr.bat / python-qgis.bat. "
+        "with PyQt available). E.g. python-qgis-ltr.bat / python-qgis.bat. "
         f"Falls back to ${ENV_QGIS_PYTHON} or qgis_python ini.",
     )
     group.addoption(
@@ -1357,7 +1357,7 @@ def hub_process(
 ) -> Iterator[subprocess.Popen[bytes] | None]:
     """Hub を QGIS 付属 Python launcher 経由で spawn し、つながるのを確かめてから yield。
 
-    venv の python では PyQt5 が解決できないので、QGIS 付属の Python launcher
+    venv の python では PyQt が解決できないので、QGIS 付属の Python launcher
     （例: `python-qgis-ltr.bat`）で起こす。`qgis_python` ini /
     `QPUPPETEER_QGIS_PYTHON` env / `--qgis-python` CLI で指定するか、
     `qgis_bin` の隣から見つける（`_resolve_hub_qgis_python`）。

@@ -33,7 +33,7 @@ QApplication = QtWidgets.QApplication
 QMessageBox = QtWidgets.QMessageBox
 
 _SAFETY_MS = 5000
-_YES_NO = QMessageBox.Yes | QMessageBox.No
+_YES_NO = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
 
 
 @pytest.fixture(scope="module")
@@ -75,7 +75,7 @@ def env(app: Any) -> Iterator[dict[str, Any]]:
         window.deleteLater()
         # processEvents だけでは消えないことがある。閉じた "host" が残ると、次の
         # テストの root_object_name が 2 つの窓に当たる
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         app.processEvents()
         exception_recorder.clear()
 
@@ -137,7 +137,7 @@ def test_click_wait_false_returns_before_the_confirmation_and_a_button_handler_a
     assert result["queued"] is True
     assert answers == []  # まだ押していない（積んだだけ）
     assert _pump_until(env["app"], lambda: bool(answers))
-    assert answers == [QMessageBox.Yes]
+    assert answers == [QMessageBox.StandardButton.Yes]
     assert env["rescued"] == []
     assert exception_recorder.get_recent() == []
 
@@ -159,8 +159,8 @@ def test_button_handler_matches_the_button_text(
     def ask() -> None:
         box = QMessageBox(env["window"])
         box.setWindowTitle("Save")
-        box.addButton(label, QMessageBox.AcceptRole)
-        box.addButton(QMessageBox.Cancel)
+        box.addButton(label, QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
         box.exec()
         chosen.append(box.clickedButton().text())
 
@@ -184,7 +184,9 @@ def test_button_handler_presses_a_standard_button_of_a_dialog_button_box(
         dialog = QtWidgets.QDialog(env["window"])
         dialog.setObjectName("optionsDialog")
         box = QtWidgets.QDialogButtonBox(
-            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel, dialog
+            QtWidgets.QDialogButtonBox.StandardButton.Ok
+            | QtWidgets.QDialogButtonBox.StandardButton.Cancel,
+            dialog,
         )
         box.accepted.connect(dialog.accept)
         box.rejected.connect(dialog.reject)
@@ -201,7 +203,7 @@ def test_button_handler_presses_a_standard_button_of_a_dialog_button_box(
     QtCore.QTimer.singleShot(0, ask)
 
     assert _pump_until(env["app"], lambda: bool(results))
-    assert results == [QtWidgets.QDialog.Accepted]
+    assert results == [QtWidgets.QDialog.DialogCode.Accepted]
     assert env["rescued"] == []
 
 
@@ -295,7 +297,7 @@ def test_accept_handler_is_queued_too(env: dict[str, Any]) -> None:
     QtCore.QTimer.singleShot(0, ask)
 
     assert _pump_until(env["app"], lambda: bool(results))
-    assert results == [QtWidgets.QDialog.Accepted]
+    assert results == [QtWidgets.QDialog.DialogCode.Accepted]
 
 
 def test_set_value_wait_false_reads_the_prior_value_and_applies_later(env: dict[str, Any]) -> None:
@@ -320,7 +322,7 @@ def test_set_value_wait_false_reads_the_prior_value_and_applies_later(env: dict[
     assert result["prior_value"] == "a"
     assert combo.currentText() == "a"
     assert _pump_until(env["app"], lambda: bool(answers))
-    assert answers == [QMessageBox.No]
+    assert answers == [QMessageBox.StandardButton.No]
     assert combo.currentText() == "b"
     assert exception_recorder.get_recent() == []
 

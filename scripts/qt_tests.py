@@ -13,7 +13,8 @@ usage (repo root):
     python scripts/qt_tests.py -k respawn -v  # 引数は pytest にそのまま渡す
 
 環境変数 QGIS_ROOT でインストール先を上書きできる（既定は Program Files 配下の
-最新 "QGIS 3.*"）。pytest 等は初回に QGIS の pip で ``.qgis-site/`` に入れる
+最新 "QGIS 3.*"、無ければ最新の "QGIS 4.*"）。QGIS 4 で回すときは
+QGIS_ROOT で指す。pytest 等は初回に QGIS の pip で ``.qgis-site/`` に入れる
 （gitignore 済み）。websockets もここに入れる: テストのクライアント側
 （AutomationClient）が使う。QGIS の Python 自体には入っていない前提で、
 プラグイン（Worker / Hub）は websockets 無しで動く。
@@ -34,6 +35,7 @@ SITE = REPO / ".qgis-site"
 # .qgis-site に入れるもの（import 名）。欠けていたら入れ直す。
 SITE_PACKAGES = ("pytest", "pytest_asyncio", "websockets")
 QT_TEST_FILES = [
+    "packages/qgis-puppeteer/tests/test_qt_binding.py",
     "packages/qgis-puppeteer/tests/test_worker_integration.py",
     "packages/qgis-puppeteer/tests/test_integration_hub_client.py",
     "packages/qgis-puppeteer/tests/test_hub_spawn_integration.py",
@@ -63,6 +65,7 @@ QT_TEST_FILES = [
     "packages/qgis-puppeteer/tests/test_ui_tools_checkable_combo.py",
     "packages/qgis-puppeteer/tests/test_ui_tools_click_paths.py",
     "packages/qgis-puppeteer/tests/test_canvas_tools_integration.py",
+    "packages/qgis-puppeteer/tests/test_layer_tools_integration.py",
     "packages/qgis-puppeteer/tests/test_leftover_tools_integration.py",
     "packages/qgis-puppeteer/tests/test_render_tools_integration.py",
     "packages/qgis-puppeteer/tests/test_screenshot_tools_integration.py",
@@ -80,7 +83,8 @@ def _find_qgis_root() -> Path:
     override = os.environ.get("QGIS_ROOT")
     if override:
         return Path(override)
-    candidates = sorted(Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")).glob("QGIS 3.*"))
+    program_files = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files"))
+    candidates = sorted(program_files.glob("QGIS 3.*")) or sorted(program_files.glob("QGIS 4.*"))
     if not candidates:
         sys.exit("QGIS が見つかりません。QGIS_ROOT=<install dir> を設定してください。")
     return candidates[-1]

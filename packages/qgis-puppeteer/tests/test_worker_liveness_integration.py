@@ -11,7 +11,7 @@
   （検証 1 #3 / 3）
 
 構成は `test_worker_integration` と同じ（Hub subprocess + Qt メインスレッド +
-asyncio クライアントを別スレッド）。PyQt5 が無い環境では全件 skip。
+asyncio クライアントを別スレッド）。PyQt が無い環境では全件 skip。
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from typing import Any
 
 import pytest
 
-pytest.importorskip("PyQt5.QtWebSockets")
+pytest.importorskip("qgis_puppeteer._qt")
 
 from qgis_puppeteer import hub_spawn  # noqa: E402
 from qgis_puppeteer.client import AutomationClient, RequestError  # noqa: E402

@@ -1,6 +1,6 @@
 """QgsMessageLog に流れたメッセージを記録するリングバッファ（#5、ロードマップ B5c）。
 
-QGIS プラグインは、例外を捕まえて ``QgsMessageLog.logMessage(..., Qgis.Critical)``
+QGIS プラグインは、例外を捕まえて ``QgsMessageLog.logMessage(..., Qgis.MessageLevel.Critical)``
 に流す書き方をよくする。これは ``sys.excepthook`` を通らないので
 `exception_recorder` では拾えず、E2E では「画面は正常、裏ではエラー」を見逃す。
 `QgsApplication.messageLog().messageReceived` を購読して溜め、テストや

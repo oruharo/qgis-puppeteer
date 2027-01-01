@@ -59,7 +59,7 @@ def host(app: Any) -> Iterator[Any]:
             dialog.deleteLater()
         window.close()
         window.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         app.processEvents()
         exception_recorder.clear()
 
@@ -222,14 +222,14 @@ def test_the_wrong_method_is_told_before_the_widget_is_waited_for(host: Any) -> 
 def test_a_row_check_is_a_check_not_a_select(host: Any) -> None:
     view = _add(host, QtWidgets.QListWidget(), "rows")
     item = QtWidgets.QListWidgetItem("a")
-    item.setFlags(item.flags() | QtCore.Qt.ItemIsUserCheckable)
-    item.setCheckState(QtCore.Qt.Unchecked)
+    item.setFlags(item.flags() | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
+    item.setCheckState(QtCore.Qt.CheckState.Unchecked)
     view.addItem(item)
 
     result = check(_sel("rows"), cell={"row": 0})
 
     assert result["success"] is True
-    assert item.checkState() == QtCore.Qt.Checked
+    assert item.checkState() == QtCore.Qt.CheckState.Checked
     assert check(_sel("rows"))["error"] == "wrong_method"
 
 

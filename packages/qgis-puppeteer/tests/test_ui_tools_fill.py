@@ -50,7 +50,7 @@ def host(app: Any) -> Iterator[Any]:
     finally:
         window.close()
         window.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         app.processEvents()
         QApplication.setActiveWindow(None)
         exception_recorder.clear()
@@ -164,7 +164,7 @@ def test_a_spin_box_without_keyboard_tracking_gets_the_value(host: Any) -> None:
 
 def test_a_spin_box_is_typed_in_its_own_locale_and_suffix(host: Any) -> None:
     spin = _add(host, QtWidgets.QDoubleSpinBox())
-    spin.setLocale(QtCore.QLocale(QtCore.QLocale.German, QtCore.QLocale.Germany))
+    spin.setLocale(QtCore.QLocale(QtCore.QLocale.Language.German, QtCore.QLocale.Country.Germany))
     spin.setRange(0, 100000)
     spin.setDecimals(2)
     spin.setGroupSeparatorShown(True)
@@ -237,7 +237,7 @@ def test_fill_gives_the_focus_back_to_a_person_typing_in_another_window(host: An
     try:
         QApplication.processEvents()
         QApplication.setActiveWindow(human)
-        typing.setFocus(Qt.MouseFocusReason)
+        typing.setFocus(Qt.FocusReason.MouseFocusReason)
         QApplication.processEvents()
         _add(host, QtWidgets.QLineEdit())
 
@@ -269,7 +269,7 @@ def test_a_queued_fill_types_when_it_runs(host: Any) -> None:
 
 def test_a_password_field_is_typed_but_the_value_is_masked(host: Any) -> None:
     edit = _add(host, QtWidgets.QLineEdit())
-    edit.setEchoMode(QtWidgets.QLineEdit.Password)
+    edit.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
 
     result = fill(_sel(), "s3cret")
 

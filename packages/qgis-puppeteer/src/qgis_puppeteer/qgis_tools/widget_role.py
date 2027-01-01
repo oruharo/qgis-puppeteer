@@ -94,9 +94,10 @@ def widget_role(widget: Any) -> str | None:
 
 
 def _label_role(label: Any) -> str:
-    pixmap = label.pixmap()  # 無いとき、PyQt5 は None、PyQt6 は空の QPixmap
-    if (pixmap is not None and not pixmap.isNull()) or label.picture() is not None:
-        return "Graphic"
+    # 無いとき、PyQt5 は None、PyQt6 は空の QPixmap / QPicture
+    for image in (label.pixmap(), label.picture()):
+        if image is not None and not image.isNull():
+            return "Graphic"
     return "StaticText" if label.movie() is None else "Animation"
 
 

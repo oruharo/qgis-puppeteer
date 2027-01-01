@@ -66,7 +66,7 @@ def windows(app: Any) -> Iterator[dict[str, Any]]:
         for window in (host, human):
             window.close()
             window.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         app.processEvents()
         QApplication.setActiveWindow(None)
         exception_recorder.clear()
@@ -83,7 +83,7 @@ def _typing(window: Any, name: str = "typing") -> tuple[Any, list[str]]:
     """人が打ちかけている欄。``editingFinished`` を数える。"""
     field = _add(window, QtWidgets.QLineEdit(), name)
     QApplication.setActiveWindow(window)
-    field.setFocus(Qt.MouseFocusReason)
+    field.setFocus(Qt.FocusReason.MouseFocusReason)
     QApplication.processEvents()
     field.insert("abc")
     finished: list[str] = []
@@ -95,8 +95,10 @@ def _type_key(window: Any, text: str) -> None:
     """人の打鍵：OS と同じく窓へ送り、Qt がその窓のフォーカスのある部品へ回す。"""
     target = window.focusWidget() or window
     for char in text:
-        for kind in (QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease):
-            QApplication.sendEvent(target, QtGui.QKeyEvent(kind, 0, Qt.NoModifier, char))
+        for kind in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease):
+            QApplication.sendEvent(
+                target, QtGui.QKeyEvent(kind, 0, Qt.KeyboardModifier.NoModifier, char)
+            )
 
 
 def test_a_click_commits_the_cell_editor_even_when_the_window_was_not_active(
@@ -135,7 +137,7 @@ def test_an_operation_in_another_window_gives_the_window_and_focus_back(
 
     with acting_as_a_person(target, restore=True) as info:
         assert QApplication.activeWindow() is host
-        target.setFocus(Qt.MouseFocusReason)
+        target.setFocus(Qt.FocusReason.MouseFocusReason)
     QApplication.processEvents()
 
     assert info["restored"] is True
@@ -154,7 +156,7 @@ def test_an_operation_in_the_same_window_gives_the_focus_back(windows: dict[str,
     target = _add(human, QtWidgets.QLineEdit(), "target")
 
     with acting_as_a_person(target, restore=True):
-        target.setFocus(Qt.MouseFocusReason)
+        target.setFocus(Qt.FocusReason.MouseFocusReason)
         target.clearFocus()  # fill は欄を離れて終わる
     QApplication.processEvents()
 
@@ -170,7 +172,7 @@ def test_nothing_was_active_before_so_nothing_is_active_after(windows: dict[str,
 
     with acting_as_a_person(target, restore=True) as info:
         assert QApplication.activeWindow() is windows["host"]
-        target.setFocus(Qt.MouseFocusReason)
+        target.setFocus(Qt.FocusReason.MouseFocusReason)
     QApplication.processEvents()
 
     assert info["restored"] is True
@@ -203,7 +205,7 @@ def test_a_focus_widget_that_went_away_is_not_given_focus(windows: dict[str, Any
     target = _add(host, QtWidgets.QLineEdit(), "target")
 
     with acting_as_a_person(target, restore=True) as info:
-        target.setFocus(Qt.MouseFocusReason)
+        target.setFocus(Qt.FocusReason.MouseFocusReason)
         field.hide()
     QApplication.processEvents()
 
@@ -219,7 +221,7 @@ def test_restore_false_leaves_the_operated_window_active(windows: dict[str, Any]
     target = _add(host, QtWidgets.QLineEdit(), "target")
 
     with acting_as_a_person(target, restore=False) as info:
-        target.setFocus(Qt.MouseFocusReason)
+        target.setFocus(Qt.FocusReason.MouseFocusReason)
 
     assert "restored" not in info
     assert QApplication.activeWindow() is host
@@ -236,7 +238,7 @@ def test_a_queued_operation_waits_while_the_activation_is_settled(
     ran: list[bool] = []
 
     with acting_as_a_person(target, restore=True):
-        target.setFocus(Qt.MouseFocusReason)
+        target.setFocus(Qt.FocusReason.MouseFocusReason)
         queued.run_later(lambda: ran.append(True), what="test")
 
     # 届けた（offscreen の Qt は、QGIS が前に出ているときと同じく OS の知らせを後から送る）

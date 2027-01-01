@@ -47,7 +47,7 @@ def host(app: Any) -> Iterator[Any]:
     finally:
         window.close()
         window.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         app.processEvents()
         exception_recorder.clear()
 
@@ -83,7 +83,9 @@ def _selected_rows(view: Any) -> list[int]:
 
 def test_a_row_number_selects_the_whole_row_and_fires_the_signals(host: Any) -> None:
     table = _table(host)
-    table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectItems)  # それでも行全体
+    table.setSelectionBehavior(
+        QtWidgets.QAbstractItemView.SelectionBehavior.SelectItems
+    )  # それでも行全体
     seen: list[Any] = []
     table.currentCellChanged.connect(lambda r, c, pr, pc: seen.append(("current", r)))
     table.itemSelectionChanged.connect(lambda: seen.append("selection"))
@@ -146,7 +148,7 @@ def test_hidden_rows_are_skipped_and_refused(host: Any) -> None:
 def test_row_is_the_displayed_order_after_sorting(host: Any) -> None:
     table = _table(host)
     table.setSortingEnabled(True)
-    table.sortItems(0, Qt.DescendingOrder)  # gamma, beta, alpha
+    table.sortItems(0, Qt.SortOrder.DescendingOrder)  # gamma, beta, alpha
     QApplication.processEvents()
 
     result = set_value(_sel(), 0)
@@ -209,7 +211,7 @@ def test_a_double_click_on_a_cell_selects_first_then_double_clicks(host: Any) ->
 
 def test_a_right_click_on_a_cell_requests_the_context_menu(host: Any) -> None:
     table = _table(host)
-    table.setContextMenuPolicy(Qt.CustomContextMenu)
+    table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
     seen: list[Any] = []
     table.customContextMenuRequested.connect(lambda pos: seen.append(table.indexAt(pos).row()))
 
@@ -285,7 +287,7 @@ def test_a_cell_covered_by_another_widget_is_not_clicked(host: Any) -> None:
     assert result["error"] == "point_covered"
     assert result["covered_by"]["object_name"] == "cover"
     assert seen == []
-    cover.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+    cover.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
     assert click_widget(_sel(), kind="double", cell={"row": 0})["success"] is True
     assert seen == [(0, 0)]
 
@@ -343,8 +345,8 @@ def test_a_cell_is_matched_by_what_it_shows(host: Any) -> None:
     for name, done in (("a", True), (None, False)):
         cells = [QtGui.QStandardItem(), QtGui.QStandardItem()]
         if name is not None:
-            cells[0].setData(name, Qt.DisplayRole)
-        cells[1].setData(done, Qt.DisplayRole)
+            cells[0].setData(name, Qt.ItemDataRole.DisplayRole)
+        cells[1].setData(done, Qt.ItemDataRole.DisplayRole)
         model.appendRow(cells)
     view = _add(host, QtWidgets.QTableView())
     view.setModel(model)
@@ -373,7 +375,7 @@ def test_row_and_text_together_are_refused(host: Any) -> None:
 def test_a_disabled_cell_is_refused_instead_of_silently_ignored(host: Any) -> None:
     table = _table(host)
     item = table.item(1, 0)
-    item.setFlags(item.flags() & ~Qt.ItemIsEnabled)
+    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
 
     result = click_widget(_sel(), kind="double", cell={"row": 1, "column": 0})
 
@@ -422,7 +424,7 @@ def test_a_view_double_click_emits_double_clicked(host: Any) -> None:
 
 def test_a_right_click_without_a_cell_goes_to_the_widget(host: Any) -> None:
     label = _add(host, QtWidgets.QLabel("x"))
-    label.setContextMenuPolicy(Qt.CustomContextMenu)
+    label.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
     seen: list[Any] = []
     label.customContextMenuRequested.connect(lambda pos: seen.append(pos))
 

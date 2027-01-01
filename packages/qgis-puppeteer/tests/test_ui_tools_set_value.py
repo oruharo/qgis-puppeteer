@@ -44,7 +44,7 @@ def host(app: Any) -> Iterator[Any]:
     finally:
         window.close()
         window.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         app.processEvents()
         exception_recorder.clear()
 
@@ -261,7 +261,7 @@ def test_a_subclass_is_compared_too(host: Any) -> None:
 
 def test_a_password_field_does_not_leak_through_a_failure(host: Any) -> None:
     widget = _add(host, QtWidgets.QLineEdit())
-    widget.setEchoMode(QtWidgets.QLineEdit.Password)
+    widget.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
     widget.setMaxLength(3)
 
     result = _set("secret")

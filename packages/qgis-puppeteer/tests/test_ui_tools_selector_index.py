@@ -45,7 +45,7 @@ def window(app: Any) -> Iterator[dict[str, Any]]:
     for name in ("x", "y"):
         docked.addTab(QtWidgets.QWidget(), name)
     dock.setWidget(docked)
-    main.addDockWidget(Qt.LeftDockWidgetArea, dock)
+    main.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, dock)
     main.show()
     app.processEvents()
     try:

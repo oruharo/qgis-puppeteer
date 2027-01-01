@@ -3,6 +3,7 @@
 [general]
 name=QGIS Puppeteer
 qgisMinimumVersion=3.34
+qgisMaximumVersion=4.99
 description=Worker plugin for qgis-puppeteer (control QGIS from Claude Desktop and pytest)
 version=0.1.0
 author=oruharo

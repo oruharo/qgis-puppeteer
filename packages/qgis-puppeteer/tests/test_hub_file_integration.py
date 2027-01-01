@@ -1,7 +1,7 @@
 """Hub（プロセス内）が Hub ファイルを書き、止まるときに消すことの統合テスト。
 
 プロセスを ``terminate`` で止めると Windows では後始末が走らないので、ここでは
-Hub を同じプロセスで起こして ``start`` / ``stop`` を直接呼ぶ。PyQt5 が無い環境
+Hub を同じプロセスで起こして ``start`` / ``stop`` を直接呼ぶ。PyQt が無い環境
 では全件 skip。
 """
 
@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("PyQt5.QtWebSockets")
+pytest.importorskip("qgis_puppeteer._qt")
 
-from PyQt5.QtCore import QCoreApplication  # noqa: E402
+from qgis_puppeteer._qt import QCoreApplication  # noqa: E402
 from qgis_puppeteer._version import __version__  # noqa: E402
 from qgis_puppeteer.hub import Hub, HubFileWriteError  # noqa: E402
 from qgis_puppeteer.hub_file import HubFileInfo, read_hub_file, write_hub_file  # noqa: E402

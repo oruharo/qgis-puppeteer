@@ -1,12 +1,12 @@
-"""Worker (PyQt5) と Hub subprocess + AutomationClient の end-to-end テスト。
+"""Worker (PyQt) と Hub subprocess + AutomationClient の end-to-end テスト。
 
-PyQt5 の `Worker` が実 Hub に接続して handler で request を処理し、
+`Worker` が実 Hub に接続して handler で request を処理し、
 asyncio 側の AutomationClient が受け取った結果と一致することを確認する。
 
 ## 構成
 
 - プロセス外：Hub subprocess（`python -m qgis_puppeteer.hub`）
-- pytest メインスレッド：QCoreApplication + Worker（PyQt5）
+- pytest メインスレッド：QCoreApplication + Worker（PyQt）
 - pytest 補助スレッド：asyncio AutomationClient（結果を送り返す）
 
 ## Qt / asyncio の同居戦略
@@ -33,10 +33,10 @@ from typing import Any
 
 import pytest
 
-# PyQt5 が無い環境では全件 skip
-pytest.importorskip("PyQt5.QtWebSockets")
+# PyQt が無い環境では全件 skip
+pytest.importorskip("qgis_puppeteer._qt")
 
-from PyQt5.QtCore import QCoreApplication  # noqa: E402
+from qgis_puppeteer._qt import QCoreApplication  # noqa: E402
 from qgis_puppeteer._version import __version__  # noqa: E402
 from qgis_puppeteer.client import AutomationClient  # noqa: E402
 from qgis_puppeteer.handshake import (  # noqa: E402

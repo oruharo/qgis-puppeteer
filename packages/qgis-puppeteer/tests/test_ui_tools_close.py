@@ -38,7 +38,7 @@ def windows(app: Any) -> Iterator[list[Any]]:
         for w in made:
             w.hide()
             w.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         app.processEvents()
         exception_recorder.clear()
 

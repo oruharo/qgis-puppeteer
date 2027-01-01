@@ -93,7 +93,9 @@ uv run python scripts/qt_tests.py -k respawn -v   # arguments go to pytest as-is
 
 On the first run the script installs pytest, pytest-asyncio and websockets
 into `.qgis-site/` (git-ignored) with QGIS's pip. Set `QGIS_ROOT` to choose
-the QGIS install (by default, the newest `QGIS 3.*` under Program Files).
+the QGIS install (by default, the newest `QGIS 3.*` under Program Files). To run
+them on QGIS 4, point `QGIS_ROOT` at it; on CI, the `Qt 6 tests` job runs the Hub
+and Worker tests with PyPI's PyQt6.
 
 Why not install PyQt5 into the venv instead: on Windows the PyQt5 wheel
 (5.15.11) and the Qt it ships (5.15.2) do not match, and the Hub subprocess

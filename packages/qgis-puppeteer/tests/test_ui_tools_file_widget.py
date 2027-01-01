@@ -31,10 +31,10 @@ host.setObjectName("host")
 lay = QVBoxLayout(host)
 widgets = {}
 for name, mode in (
-    ("save", QgsFileWidget.SaveFile),
-    ("folder", QgsFileWidget.GetDirectory),
-    ("open", QgsFileWidget.GetFile),
-    ("many", QgsFileWidget.GetMultipleFiles),
+    ("save", QgsFileWidget.StorageMode.SaveFile),
+    ("folder", QgsFileWidget.StorageMode.GetDirectory),
+    ("open", QgsFileWidget.StorageMode.GetFile),
+    ("many", QgsFileWidget.StorageMode.GetMultipleFiles),
 ):
     w = QgsFileWidget(host)
     w.setObjectName(name)

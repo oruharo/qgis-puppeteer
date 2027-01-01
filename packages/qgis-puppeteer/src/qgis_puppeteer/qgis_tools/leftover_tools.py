@@ -244,7 +244,8 @@ def _message_bar(iface: Any) -> list[dict]:
     found = []
     for item in items:
         try:
-            level = _LEVELS.get(int(item.level()), str(item.level()))
+            raw = item.level()  # PyQt6 の enum は int() にできないことがある
+            level = _LEVELS.get(int(getattr(raw, "value", raw)), str(raw))
         except Exception:  # noqa: BLE001 - 知らない level も文字で残す
             level = str(item.level())
         found.append(

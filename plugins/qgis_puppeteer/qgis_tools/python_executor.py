@@ -202,7 +202,7 @@ def _log_trusted_exec(code: str) -> None:
 
     try:
         QgsMessageLog.logMessage(
-            f"[trusted mode] exec: {code[:200]}", AUDIT_LOG_TAG, Qgis.NoLevel, False
+            f"[trusted mode] exec: {code[:200]}", AUDIT_LOG_TAG, Qgis.MessageLevel.NoLevel, False
         )
     except Exception:  # noqa: BLE001 - 記録に失敗してもコードの実行は止めない
         logger.exception("Could not write the trusted mode record to QgsMessageLog")

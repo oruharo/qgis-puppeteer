@@ -50,7 +50,7 @@ def dialog(app: Any) -> Iterator[Any]:
     finally:
         dlg.close()
         dlg.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         app.processEvents()
 
 
@@ -197,7 +197,7 @@ def test_title_is_only_the_title_a_person_sees(app: Any) -> None:
     layout.addWidget(box)
     main.setCentralWidget(central)
     dock = QtWidgets.QDockWidget("凡例", main)
-    main.addDockWidget(QtCore.Qt.LeftDockWidgetArea, dock)
+    main.addDockWidget(QtCore.Qt.DockWidgetArea.LeftDockWidgetArea, dock)
     main.show()
     QApplication.processEvents()
     try:
@@ -216,7 +216,7 @@ def test_title_is_only_the_title_a_person_sees(app: Any) -> None:
     finally:
         main.close()
         main.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         app.processEvents()
 
 
@@ -235,7 +235,7 @@ def test_window_and_class_inherits_count_every_open_dialog(dialog: Any) -> None:
     child.show()
     inner = QtWidgets.QDialog(dialog)  # QDialog だが窓でない（埋め込み）
     # コンストラクタのフラグが 0 だと QDialog は Qt::Dialog を足すので、あとで外す
-    inner.setWindowFlags(QtCore.Qt.Widget)
+    inner.setWindowFlags(QtCore.Qt.WindowType.Widget)
     inner.setObjectName("inner")
     assert not inner.isWindow()
     QApplication.processEvents()
@@ -274,7 +274,7 @@ def test_class_inherits_matches_a_python_subclass_by_either_name(app: Any) -> No
     finally:
         dlg.close()
         dlg.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         app.processEvents()
 
 

@@ -49,7 +49,7 @@ class _Canvas:
     def saveAsImage(self, path):
         if self.size is None:
             return  # 何も書かない（保存に失敗したキャンバス）
-        img = QImage(self.size[0], self.size[1], QImage.Format_ARGB32)
+        img = QImage(self.size[0], self.size[1], QImage.Format.Format_ARGB32)
         img.fill(QColor("#123456"))
         img.save(path)
 
@@ -64,7 +64,7 @@ class _Iface:
 
 # 前回の画像が残っている場所に、何も書かないキャンバスで撮る
 stale = os.path.join(OUT, "stale.png")
-QImage(10, 10, QImage.Format_ARGB32).save(stale)
+QImage(10, 10, QImage.Format.Format_ARGB32).save(stale)
 
 headless = take_screenshot(os.path.join(OUT, "headless.png"), 120, 80)
 img = QImage(headless["path"])
@@ -171,7 +171,7 @@ loop = QEventLoop()
 canvas.mapCanvasRefreshed.connect(loop.quit)
 QTimer.singleShot(10000, loop.quit)
 canvas.refresh()
-loop.exec_()
+loop.exec()
 drawn = shot("drawn")
 
 RESULT = {{"hidden": hidden, "blank": blank, "drawn": drawn}}

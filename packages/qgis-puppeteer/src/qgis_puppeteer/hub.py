@@ -55,26 +55,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PyQt5.QtCore import (  # type: ignore[import-not-found]
-    QCoreApplication,
-    QObject,
-    QTimer,
-)
-from PyQt5.QtNetwork import (  # type: ignore[import-not-found]
+from qgis_puppeteer._qt import (
     QAbstractSocket,
+    QCoreApplication,
     QHostAddress,
     QNetworkInterface,
+    QObject,
     QSsl,
     QSslCertificate,
     QSslConfiguration,
     QSslKey,
     QSslSocket,
-)
-from PyQt5.QtWebSockets import (  # type: ignore[import-not-found]
+    QTimer,
     QWebSocketCorsAuthenticator,
     QWebSocketServer,
 )
-
 from qgis_puppeteer._version import __version__
 from qgis_puppeteer.handshake import (
     check_register,
@@ -134,7 +129,7 @@ from qgis_puppeteer.protocol import (
 )
 
 if TYPE_CHECKING:
-    from PyQt5.QtWebSockets import QWebSocket  # noqa: F401
+    from qgis_puppeteer._qt import QWebSocket
 
 # ============================================================
 # 定数
@@ -248,13 +243,15 @@ class Hub(QObject):
         self._inflight: dict[str, tuple[str, str]] = {}
 
         # Qt オブジェクト
-        self._server = QWebSocketServer("qgis-puppeteer-hub", QWebSocketServer.NonSecureMode, self)
+        self._server = QWebSocketServer(
+            "qgis-puppeteer-hub", QWebSocketServer.SslMode.NonSecureMode, self
+        )
         self._server.newConnection.connect(lambda: self._on_new_connection(self._server, False))
         self._server.originAuthenticationRequired.connect(self._on_origin_auth)
         self._remote_server: QWebSocketServer | None = None
         if remote is not None:
             remote_server = QWebSocketServer(
-                "qgis-puppeteer-hub", QWebSocketServer.SecureMode, self
+                "qgis-puppeteer-hub", QWebSocketServer.SslMode.SecureMode, self
             )
             self._remote_server = remote_server
             remote_server.newConnection.connect(
@@ -315,7 +312,7 @@ class Hub(QObject):
             OSError: bind に失敗した（敗者 Hub は呼び出し側で exit）
             HubFileWriteError: Hub ファイルを書けなかった（listen はやめている）
         """
-        ok = self._server.listen(QHostAddress.LocalHost, self._port)
+        ok = self._server.listen(QHostAddress.SpecialAddress.LocalHost, self._port)
         if not ok:
             raise OSError(
                 f"Hub failed to bind to 127.0.0.1:{self._port}: {self._server.errorString()}"
@@ -389,15 +386,20 @@ class Hub(QObject):
                 "This Qt has no TLS support (OpenSSL not found), so the Hub cannot listen "
                 f"on {_format_address(remote.host, remote.port)}"
             )
-        cert = QSslCertificate(remote.identity.cert_pem.encode("ascii"), QSsl.Pem)
-        key = QSslKey(remote.identity.key_pem.encode("ascii"), QSsl.Rsa, QSsl.Pem, QSsl.PrivateKey)
+        cert = QSslCertificate(remote.identity.cert_pem.encode("ascii"), QSsl.EncodingFormat.Pem)
+        key = QSslKey(
+            remote.identity.key_pem.encode("ascii"),
+            QSsl.KeyAlgorithm.Rsa,
+            QSsl.EncodingFormat.Pem,
+            QSsl.KeyType.PrivateKey,
+        )
         if cert.isNull() or key.isNull():
             raise OSError("Qt could not load the Hub's TLS certificate or key")
         config = QSslConfiguration.defaultConfiguration()
         config.setLocalCertificate(cert)
         config.setPrivateKey(key)
-        config.setPeerVerifyMode(QSslSocket.VerifyNone)
-        config.setProtocol(QSsl.TlsV1_2OrLater)
+        config.setPeerVerifyMode(QSslSocket.PeerVerifyMode.VerifyNone)
+        config.setProtocol(QSsl.SslProtocol.TlsV1_2OrLater)
         server.setSslConfiguration(config)
         if not server.listen(_listen_host_address(remote.host), remote.port):
             raise OSError(
@@ -1061,7 +1063,9 @@ def _is_any_address(host: str) -> bool:
 
 def _listen_host_address(host: str) -> QHostAddress:
     if _is_any_address(host):
-        return QHostAddress(QHostAddress.Any if ":" in host else QHostAddress.AnyIPv4)
+        return QHostAddress(
+            QHostAddress.SpecialAddress.Any if ":" in host else QHostAddress.SpecialAddress.AnyIPv4
+        )
     return QHostAddress(host)
 
 
@@ -1082,9 +1086,11 @@ def network_addresses(host: str, port: int) -> tuple[str, ...]:
         if address.isLoopback():
             continue
         protocol = address.protocol()
-        ipv4 = protocol == QAbstractSocket.IPv4Protocol
+        ipv4 = protocol == QAbstractSocket.NetworkLayerProtocol.IPv4Protocol
         ipv6 = (
-            ":" in host and protocol == QAbstractSocket.IPv6Protocol and not address.isLinkLocal()
+            ":" in host
+            and protocol == QAbstractSocket.NetworkLayerProtocol.IPv6Protocol
+            and not address.isLinkLocal()
         )
         if ipv4 or ipv6:
             found.append(_format_address(address.toString(), port))
@@ -1258,7 +1264,7 @@ def main(argv: list[str] | None = None) -> int:
         with contextlib.suppress(ValueError, OSError):
             signal.signal(sig, _on_signal)
 
-    return app.exec_()
+    return app.exec()
 
 
 if __name__ == "__main__":

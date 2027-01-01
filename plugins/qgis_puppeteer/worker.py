@@ -29,18 +29,15 @@ import uuid
 from collections.abc import Sequence
 from pathlib import Path
 
-from PyQt5.QtCore import (  # type: ignore[import-not-found]
+from qgis_puppeteer._qt import (
+    QAbstractSocket,
     QObject,
     QTimer,
     QUrl,
-    pyqtSignal,
-)
-from PyQt5.QtNetwork import QAbstractSocket  # type: ignore[import-not-found]
-from PyQt5.QtWebSockets import (  # type: ignore[import-not-found]
     QWebSocket,
     QWebSocketProtocol,
+    pyqtSignal,
 )
-
 from qgis_puppeteer.handshake import (
     ack_is_trusted,
     choose_protocol_version,
@@ -155,13 +152,14 @@ class Worker(QObject):
         )
 
         # QWebSocket：Origin をコンストラクタ引数で指定（ハンドシェイクで使われる）
-        self._ws = QWebSocket(origin, QWebSocketProtocol.Version13, self)
+        self._ws = QWebSocket(origin, QWebSocketProtocol.Version.Version13, self)
         self._ws.connected.connect(self._on_connected)
         self._ws.disconnected.connect(self._on_disconnected)
         self._ws.textMessageReceived.connect(self._on_text_message)
-        # error シグナルは Qt 5.15 で廃止、errorOccurred に移行
-        # PyQt5 は両方サポート。ここでは errorOccurred を使う
-        self._ws.error.connect(self._on_socket_error)
+        # QWebSocket の error シグナルは Qt 6.5 で errorOccurred に変わった
+        # （Qt 5 と 6.4 までには errorOccurred が無い）
+        error_signal = getattr(self._ws, "errorOccurred", None) or self._ws.error
+        error_signal.connect(self._on_socket_error)
 
         # 再接続タイマー。接続だけでなく Hub の立て直しも通す（_reconnect）。
         self._reconnect_timer = QTimer(self)
@@ -332,8 +330,8 @@ class Worker(QObject):
         """
         state = self._ws.state()
         if state not in (
-            QAbstractSocket.UnconnectedState,
-            QAbstractSocket.ClosingState,
+            QAbstractSocket.SocketState.UnconnectedState,
+            QAbstractSocket.SocketState.ClosingState,
         ):
             logger.debug("Skipping open(): socket already in state %s", state)
             return

@@ -1,4 +1,4 @@
-"""Hub (PyQt5) subprocess + AutomationClient の統合テスト。
+"""Hub (PyQt) subprocess + AutomationClient の統合テスト。
 
 実際の `python -m qgis_puppeteer.hub` を subprocess で起動し、
 AutomationClient から register / list_instances / request の往復を
@@ -6,7 +6,7 @@ WebSocket 越しに検証する。
 
 ## 前提
 
-- PyQt5 / PyQt5.QtWebSockets が import 可能（なければ skip）
+- PyQt5 か PyQt6（QtWebSockets を含む） が import 可能（なければ skip）
 - port は各テストで使い捨てのエフェメラルポートを確保
 
 ## 遅さについて
@@ -46,8 +46,8 @@ from tests._handshake_helpers import (
     register_raw,
 )
 
-# PyQt5 が無い環境では全件 skip（CI 最小構成で困らないように）
-pytest.importorskip("PyQt5.QtWebSockets")
+# PyQt が無い環境では全件 skip（CI 最小構成で困らないように）
+pytest.importorskip("qgis_puppeteer._qt")
 
 pytestmark = pytest.mark.integration
 

@@ -40,7 +40,7 @@ def host(app: Any) -> Iterator[Any]:
     finally:
         window.close()
         window.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         app.processEvents()
 
 
@@ -60,7 +60,7 @@ def _big_table(host: Any, rows: int) -> Any:
     model.setHorizontalHeaderLabels(["名前", "数"])
     for r in range(rows):
         name = QtGui.QStandardItem(f"n{r}")
-        name.setData(f"id-{r}", Qt.UserRole)
+        name.setData(f"id-{r}", Qt.ItemDataRole.UserRole)
         model.setItem(r, 0, name)
         model.setItem(r, 1, QtGui.QStandardItem(str(r)))
     view = QtWidgets.QTableView()
@@ -91,16 +91,16 @@ def test_role_user_and_a_disabled_table(host: Any) -> None:
 
     assert [row[0] for row in result["rows"]] == ["id-0", "id-1", "id-2"]
     assert result["rows"][0][1] is None  # UserRole の無いセル
-    assert _read(role=int(Qt.UserRole))["rows"][2][0] == "id-2"
+    assert _read(role=int(Qt.ItemDataRole.UserRole))["rows"][2][0] == "id-2"
 
 
 def test_check_states_of_a_tree_level(host: Any) -> None:
     model = QtGui.QStandardItemModel()
     group = QtGui.QStandardItem("道路")
     for name, state in (
-        ("国道", Qt.Checked),
-        ("県道", Qt.Unchecked),
-        ("市道", Qt.PartiallyChecked),
+        ("国道", Qt.CheckState.Checked),
+        ("県道", Qt.CheckState.Unchecked),
+        ("市道", Qt.CheckState.PartiallyChecked),
     ):
         item = QtGui.QStandardItem(name)
         item.setCheckable(True)

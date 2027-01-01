@@ -14,6 +14,7 @@ Hub / Worker / AutomationClient / McpGateway すべてが共有する。
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass, field, fields, is_dataclass
 from enum import Enum
 from typing import Any
@@ -518,6 +519,8 @@ def _coerce_leaf(value: Any) -> Any:
     """JSON プリミティブでない葉をプリミティブに coerce する。
 
     - QVariant（Qt の null ラッパ）: `isNull()` なら `None`、有効なら `.value()`
+    - QDate / QTime / QDateTime: ISO 形式の文字列（空なら `None`）。`str()` だと
+      `"PyQt5.QtCore.QDate(...)"` になり、QGIS 3（PyQt5）と 4（PyQt6）で変わる
     - それ以外でプリミティブ（str/int/float/bool/None）ならそのまま
     - 上記以外は `str(value)` にフォールバック（json.dumps で落ちるより安全）
 
@@ -532,7 +535,11 @@ def _coerce_leaf(value: Any) -> Any:
         if value.isNull():
             return None
         return _coerce_leaf(value.value())
-    # それ以外の Qt 型（QDate / QDateTime / QByteArray 等）は文字列化で寄せる
+    if type(value).__name__ in ("QDate", "QTime", "QDateTime"):
+        qt_core = sys.modules.get(type(value).__module__)
+        if qt_core is not None and hasattr(qt_core, "Qt"):
+            return None if value.isNull() else value.toString(qt_core.Qt.DateFormat.ISODate)
+    # それ以外の Qt 型（QByteArray 等）は文字列化で寄せる
     return str(value)
 
 

@@ -7,7 +7,7 @@ Hub は受け付けた接続（QWebSocket）を自分の子にして C++ 側に�
 
 落ちるかどうかはタイミング次第で手元では再現しにくいので、ここでは「接続は Hub
 の子で、切れたら消える」という形と、つないで切るのを何度も繰り返しても Hub が
-生きていることを見張る。PyQt5 が無い環境では全件 skip。
+生きていることを見張る。PyQt が無い環境では全件 skip。
 """
 
 from __future__ import annotations
@@ -21,11 +21,16 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("PyQt5.QtWebSockets")
+pytest.importorskip("qgis_puppeteer._qt")
 
-from PyQt5.QtCore import QCoreApplication, QEventLoop, QTimer, QUrl  # noqa: E402
-from PyQt5.QtNetwork import QNetworkRequest  # noqa: E402
-from PyQt5.QtWebSockets import QWebSocket  # noqa: E402
+from qgis_puppeteer._qt import (  # noqa: E402
+    QCoreApplication,
+    QEventLoop,
+    QNetworkRequest,  # noqa: E402
+    QTimer,
+    QUrl,
+    QWebSocket,  # noqa: E402
+)
 from qgis_puppeteer.hub import Hub  # noqa: E402
 from qgis_puppeteer.hub_file import read_hub_file  # noqa: E402
 from qgis_puppeteer.hub_probe import find_live_hub  # noqa: E402
@@ -54,7 +59,7 @@ def _spin_until(cond: Callable[[], bool], timeout: float = 5.0) -> bool:
             return False
         loop = QEventLoop()
         QTimer.singleShot(20, loop.quit)
-        loop.exec_()
+        loop.exec()
     return True
 
 

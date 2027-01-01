@@ -6,7 +6,7 @@
 証明書を読めて、TLS で実際につながることもここで確かめる。
 
 token・鍵・証明書のフォルダは必ず ``--remote-dir`` で一時フォルダを渡す（既定の
-場所に作らない）。PyQt5 が無い環境では全件 skip。Qt が TLS を使えない環境では、TLS で
+場所に作らない）。PyQt が無い環境では全件 skip。Qt が TLS を使えない環境では、TLS で
 待ち受けるテストだけ skip（PyPI の Linux 用 PyQt5 は OpenSSL 1.x 用で、OpenSSL 3 しか
 無い所では TLS を使えない。CI では配布元の PyQt5 を使う ``tls`` ジョブが動かす）。
 """
@@ -28,11 +28,14 @@ from typing import Any
 
 import pytest
 
-pytest.importorskip("PyQt5.QtWebSockets")
+pytest.importorskip("qgis_puppeteer._qt")
 
-from PyQt5.QtCore import QCoreApplication  # noqa: E402
-from PyQt5.QtNetwork import QHostAddress, QSslSocket  # noqa: E402
 from qgis_puppeteer import hub as hub_module  # noqa: E402
+from qgis_puppeteer._qt import (  # noqa: E402
+    QCoreApplication,  # noqa: E402
+    QHostAddress,
+    QSslSocket,
+)
 from qgis_puppeteer.client import AutomationClient, HubAuthError  # noqa: E402
 from qgis_puppeteer.hub import Hub, HubFileWriteError, RemoteListen, network_addresses  # noqa: E402
 from qgis_puppeteer.hub_file import HubFileInfo, read_hub_file, write_hub_file  # noqa: E402

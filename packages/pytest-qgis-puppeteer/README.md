@@ -11,7 +11,7 @@ Pytest plugin for E2E testing QGIS via [qgis-puppeteer](https://github.com/oruha
 - **Auto-wait** for actionability (existence / visibility / enabled / not covered / editable)
 - **Web-first assertions** — `expect(locator).to_have_text(...)` with built-in retry
 - **Strict mode selector** — multi-match without `index` raises `SelectorAmbiguousError`
-- **Modal dialog support** — works inside `exec_()` event loops
+- **Modal dialog support** — works inside `exec()` event loops
 - **Test environments** — partition tests by QGIS startup config via `environments.toml` + `@pytest.mark.qgis_env(...)`
 - **Inline spawn helper** — `spawn_qgis()` context manager for tests where startup options *are* the test subject
 - **Diagnostic bundles** on failure (screenshots, UI snapshots, instance list)

@@ -28,14 +28,16 @@ from qgis_puppeteer.qgis_tools import message_recorder as mr
 first = mr.install()
 second = mr.install()
 
-QgsMessageLog.logMessage("boom", "MyPlugin", Qgis.Critical)
-QgsMessageLog.logMessage("all good", "Processing", Qgis.Success)
-QgsMessageLog.logMessage("fyi", "MyPlugin", Qgis.Info)
+QgsMessageLog.logMessage("boom", "MyPlugin", Qgis.MessageLevel.Critical)
+QgsMessageLog.logMessage("all good", "Processing", Qgis.MessageLevel.Success)
+QgsMessageLog.logMessage("fyi", "MyPlugin", Qgis.MessageLevel.Info)
 
 bar = QgsMessageBar()
-bar.pushMessage("Title", "shown to the user", Qgis.Warning)
+bar.pushMessage("Title", "shown to the user", Qgis.MessageLevel.Warning)
 
-t = threading.Thread(target=lambda: QgsMessageLog.logMessage("from a thread", "Bg", Qgis.Warning))
+t = threading.Thread(
+    target=lambda: QgsMessageLog.logMessage("from a thread", "Bg", Qgis.MessageLevel.Warning)
+)
 t.start()
 t.join()
 for _ in range(20):

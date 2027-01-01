@@ -7,7 +7,7 @@ Hub へ逆向き接続する。QGIS 終了時は `aboutToQuit` + close 待機で
 ## 依存
 - `qgis_puppeteer` 本体。このモジュール自身がその中（`qgis_puppeteer/qgis_plugin/`）
   にあるので、QGIS がプラグインフォルダの親を sys.path に入れた時点で解決する
-- PyQt5（QGIS 付属）
+- PyQt（QGIS 付属。QGIS 3 は PyQt5、QGIS 4 は PyQt6）
 
 ## 設定（環境変数、全て任意）
 - `QPUPPETEER_HUB_FILE`     Hub ファイル（アドレスと token）。設定すると **外部所有者モード**
@@ -27,9 +27,9 @@ import os
 import sys
 from typing import Any
 
-# `Worker` は PyQt5 依存のため top-level `qgis_puppeteer` からは export されない。
-# サブモジュール経由で import する（プラグイン実行時は QGIS 付属の PyQt5 が利用可）。
-from PyQt5.QtCore import (  # type: ignore[import-not-found]
+# `Worker` は PyQt 依存のため top-level `qgis_puppeteer` からは export されない。
+# サブモジュール経由で import する（プラグイン実行時は QGIS 付属の PyQt が利用可）。
+from qgis.PyQt.QtCore import (
     QCoreApplication,
     QEventLoop,
     Qt,
@@ -123,7 +123,7 @@ class QgisPuppeteerPlugin:
         if wants_qt_dialogs(os.environ):
             # ファイルダイアログなどを OS のものではなく Qt のものにする（#22）。
             # ダイアログを作るときに見られるので、起動後に立てても効く
-            QCoreApplication.setAttribute(Qt.AA_DontUseNativeDialogs, True)
+            QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs, True)
             logger.info("%s is set: using Qt dialogs instead of native ones", ENV_QT_DIALOGS)
 
         hub_file = resolve_hub_file_path()
@@ -472,7 +472,7 @@ class QgisPuppeteerPlugin:
         try:
             worker.disconnect_from_hub(send_bye=True)
             QTimer.singleShot(500, loop.quit)
-            loop.exec_()
+            loop.exec()
         finally:
             # pragma: no cover — 既に切断済み
             with contextlib.suppress(TypeError, RuntimeError):
@@ -528,7 +528,7 @@ class QgisPuppeteerPlugin:
         try:
             from qgis.core import Qgis  # type: ignore[import-not-found]
 
-            level = Qgis.Warning if warning else Qgis.Info
+            level = Qgis.MessageLevel.Warning if warning else Qgis.MessageLevel.Info
             mbar = getattr(self.iface, "messageBar", None)
             if mbar is None:
                 return
@@ -542,7 +542,7 @@ def _note_exit(text: str) -> None:
     try:
         from qgis.core import Qgis, QgsMessageLog  # type: ignore[import-not-found]
 
-        QgsMessageLog.logMessage(text, "QGIS Puppeteer", Qgis.Critical)
+        QgsMessageLog.logMessage(text, "QGIS Puppeteer", Qgis.MessageLevel.Critical)
     except Exception:  # pragma: no cover - ランタイム環境差
         logger.debug("Could not write to QgsMessageLog", exc_info=True)
     with contextlib.suppress(Exception):

@@ -57,7 +57,7 @@ def host(app: Any, request: Any) -> Iterator[Any]:
     finally:
         window.close()
         window.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         app.processEvents()
         QApplication.setActiveWindow(None)
         exception_recorder.clear()
@@ -108,9 +108,9 @@ def test_the_combo_list_does_not_open_again_after_its_animation(host: Any) -> No
     """開くアニメーションがあると、一覧が約 150ms 後に現れて残っていた。"""
     combo = _combo(host)
     # UI_General が off だと、どの効果も効かない（offscreen の既定）
-    QApplication.setEffectEnabled(Qt.UI_General, True)
-    QApplication.setEffectEnabled(Qt.UI_AnimateCombo, True)
-    assert QApplication.isEffectEnabled(Qt.UI_AnimateCombo) is True
+    QApplication.setEffectEnabled(Qt.UIEffect.UI_General, True)
+    QApplication.setEffectEnabled(Qt.UIEffect.UI_AnimateCombo, True)
+    assert QApplication.isEffectEnabled(Qt.UIEffect.UI_AnimateCombo) is True
     try:
         select(_sel(), 2)
         QtTest.QTest.qWait(400)
@@ -118,10 +118,10 @@ def test_the_combo_list_does_not_open_again_after_its_animation(host: Any) -> No
         assert combo.currentIndex() == 2
         assert combo.view().isVisible() is False
         assert QApplication.activePopupWidget() is None
-        assert QApplication.isEffectEnabled(Qt.UI_AnimateCombo) is True  # 戻した
+        assert QApplication.isEffectEnabled(Qt.UIEffect.UI_AnimateCombo) is True  # 戻した
     finally:
-        QApplication.setEffectEnabled(Qt.UI_AnimateCombo, False)
-        QApplication.setEffectEnabled(Qt.UI_General, False)
+        QApplication.setEffectEnabled(Qt.UIEffect.UI_AnimateCombo, False)
+        QApplication.setEffectEnabled(Qt.UIEffect.UI_General, False)
 
 
 def test_a_disabled_or_hidden_combo_item_is_refused(host: Any) -> None:
@@ -158,10 +158,10 @@ def test_a_tristate_check_box_is_clicked_until_it_is_checked(host: Any) -> None:
     result = check(_sel())
 
     assert result["success"] is True
-    assert box.checkState() == Qt.Checked
-    box.setCheckState(Qt.PartiallyChecked)
+    assert box.checkState() == Qt.CheckState.Checked
+    box.setCheckState(Qt.CheckState.PartiallyChecked)
     assert uncheck(_sel())["prior_value"] == "partial"
-    assert box.checkState() == Qt.Unchecked
+    assert box.checkState() == Qt.CheckState.Unchecked
 
 
 def test_a_radio_button_in_an_exclusive_group_cannot_be_unchecked(host: Any) -> None:
@@ -212,7 +212,7 @@ def test_a_list_row_is_clicked(host: Any) -> None:
 def test_a_selected_row_of_a_multi_selection_is_not_clicked_off(host: Any) -> None:
     rows = _add(host, QtWidgets.QListWidget())
     rows.addItems(["a", "b"])
-    rows.setSelectionMode(QtWidgets.QAbstractItemView.MultiSelection)
+    rows.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.MultiSelection)
     rows.item(1).setSelected(True)
     clicked = _record(rows.itemClicked)
 
@@ -229,7 +229,7 @@ def test_a_table_row_is_clicked_by_its_text(host: Any) -> None:
     for row, name in enumerate(("alpha", "beta", "gamma")):
         table.setItem(row, 0, QtWidgets.QTableWidgetItem(name))
         table.setItem(row, 1, QtWidgets.QTableWidgetItem("k"))
-    table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+    table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
     clicked = _record(table.cellClicked)
 
     result = select(_sel(), {"text": "gamma", "column": "name"})
@@ -243,8 +243,8 @@ def _checkable_list(host: Any) -> Any:
     rows = _add(host, QtWidgets.QListWidget())
     for text in ("a", "b"):
         item = QtWidgets.QListWidgetItem(text)
-        item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-        item.setCheckState(Qt.Unchecked)
+        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+        item.setCheckState(Qt.CheckState.Unchecked)
         rows.addItem(item)
     return rows
 
@@ -258,7 +258,7 @@ def test_a_row_check_is_clicked_at_its_check_box(host: Any) -> None:
 
     assert result["success"] is True
     assert result["value_after"] == "checked"
-    assert rows.item(1).checkState() == Qt.Checked
+    assert rows.item(1).checkState() == Qt.CheckState.Checked
     assert [item.text() for item in changed] == ["b"]
     assert len(clicked) == 1  # setData では出ない
     assert check(_sel(), cell={"row": 1})["success"] is True  # もう付いている：押さない
@@ -291,6 +291,6 @@ def test_a_tree_child_and_a_table_second_column_check(host: Any) -> None:
 
     assert in_tree["success"] is True
     assert in_tree["expanded"]  # 畳まれた段は開いてから押す
-    assert child.checkState() == Qt.Checked
+    assert child.checkState() == Qt.CheckState.Checked
     assert in_table["success"] is True
-    assert table_model.item(1, 1).checkState() == Qt.Checked
+    assert table_model.item(1, 1).checkState() == Qt.CheckState.Checked

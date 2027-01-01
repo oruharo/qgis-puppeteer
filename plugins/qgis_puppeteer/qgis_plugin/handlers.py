@@ -414,7 +414,7 @@ def build_test_handlers(iface: Any | None = None) -> dict[str, Handler]:
 
         signal.connect(_on_emit)
         QTimer.singleShot(timeout_ms, loop.quit)
-        loop.exec_()
+        loop.exec()
         with contextlib.suppress(TypeError, RuntimeError):
             signal.disconnect(_on_emit)
         return {

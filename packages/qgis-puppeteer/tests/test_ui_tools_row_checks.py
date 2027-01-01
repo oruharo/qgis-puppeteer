@@ -24,7 +24,9 @@ from qgis_puppeteer.qgis_tools.ui_tools import read_rows, set_value  # noqa: E40
 
 QApplication = QtWidgets.QApplication
 Qt = QtCore.Qt
-CHECKABLE = Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable
+CHECKABLE = (
+    Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+)
 
 
 @pytest.fixture(scope="module")
@@ -45,7 +47,7 @@ def host(app: Any) -> Iterator[Any]:
     finally:
         window.close()
         window.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         app.processEvents()
         exception_recorder.clear()
 
@@ -57,8 +59,8 @@ def _sel() -> dict:
 def _item(parent: Any, text: str, *, checkable: bool = True) -> Any:
     item = QtWidgets.QTreeWidgetItem([text, f"{text}-id"])
     if checkable:
-        item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-        item.setCheckState(0, Qt.Unchecked)
+        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+        item.setCheckState(0, Qt.CheckState.Unchecked)
     if isinstance(parent, QtWidgets.QTreeWidget):
         parent.addTopLevelItem(item)
     else:
@@ -82,7 +84,7 @@ def _tree(host: Any) -> Any:
 
 
 def _find(tree: Any, text: str) -> Any:
-    return tree.findItems(text, Qt.MatchExactly | Qt.MatchRecursive)[0]
+    return tree.findItems(text, Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive)[0]
 
 
 def test_a_child_row_is_checked_after_opening_its_parents(host: Any) -> None:
@@ -97,7 +99,7 @@ def test_a_child_row_is_checked_after_opening_its_parents(host: Any) -> None:
     assert result["value_after"] == "checked"
     assert result["cell"] == {"row": 0, "column": 0, "path": [0, 0, 0]}
     assert result["expanded"] == [[0], [0, 0]]
-    assert _find(tree, "国道").checkState(0) == Qt.Checked
+    assert _find(tree, "国道").checkState(0) == Qt.CheckState.Checked
     assert ("国道", 0) in changed  # 人のクリックと同じく itemChanged が出る
     assert _find(tree, "条件").isExpanded() and _find(tree, "道路").isExpanded()
 
@@ -105,13 +107,13 @@ def test_a_child_row_is_checked_after_opening_its_parents(host: Any) -> None:
     assert result["success"] is True
     assert (result["prior_value"], result["value_after"]) == ("checked", "unchecked")
     assert "expanded" not in result
-    assert _find(tree, "国道").checkState(0) == Qt.Unchecked
+    assert _find(tree, "国道").checkState(0) == Qt.CheckState.Unchecked
 
 
 def test_strings_true_and_false_are_taken(host: Any) -> None:
     tree = _tree(host)
     assert set_value(_sel(), "true", cell={"path": ["条件"]})["value_after"] == "checked"
-    assert _find(tree, "条件").checkState(0) == Qt.Checked
+    assert _find(tree, "条件").checkState(0) == Qt.CheckState.Checked
     result = set_value(_sel(), "yes", cell={"path": ["条件"]})
     assert result["error"] == "invalid_value"
 
@@ -119,7 +121,7 @@ def test_strings_true_and_false_are_taken(host: Any) -> None:
 def test_an_auto_tristate_parent_reads_partial(host: Any) -> None:
     tree = _tree(host)
     roads = _find(tree, "道路")
-    roads.setFlags(roads.flags() | Qt.ItemIsAutoTristate)
+    roads.setFlags(roads.flags() | Qt.ItemFlag.ItemIsAutoTristate)
 
     set_value(_sel(), True, cell={"path": ["条件", "道路", "県道"]})
 
@@ -131,7 +133,7 @@ def test_an_auto_tristate_parent_reads_partial(host: Any) -> None:
     }
     # 親を付けると子も付く（Qt の auto tristate）
     set_value(_sel(), True, cell={"path": ["条件", "道路"]})
-    assert _find(tree, "国道").checkState(0) == Qt.Checked
+    assert _find(tree, "国道").checkState(0) == Qt.CheckState.Checked
 
 
 def test_rows_a_person_cannot_check_are_refused(host: Any) -> None:
@@ -150,7 +152,7 @@ def test_rows_a_person_cannot_check_are_refused(host: Any) -> None:
     _find(tree, "県道").setDisabled(True)
     disabled = set_value(_sel(), True, cell={"path": ["条件", "道路", "県道"]})
     assert disabled["error"] == "cell_disabled"
-    assert _find(tree, "県道").checkState(0) == Qt.Unchecked
+    assert _find(tree, "県道").checkState(0) == Qt.CheckState.Unchecked
 
     tree.setColumnHidden(0, True)
     hidden = set_value(_sel(), True, cell={"path": ["条件"], "column": 0})
@@ -179,7 +181,7 @@ class _Model(QtGui.QStandardItemModel):
 
     mode = "refuse"
 
-    def setData(self, index: Any, value: Any, role: int = Qt.EditRole) -> bool:  # noqa: N802
+    def setData(self, index: Any, value: Any, role: int = Qt.ItemDataRole.EditRole) -> bool:  # noqa: N802
         if role == Qt.ItemDataRole.CheckStateRole:
             return self.mode != "refuse"
         return super().setData(index, value, role)
@@ -193,7 +195,7 @@ def test_a_model_that_does_not_take_the_check_fails(host: Any, mode: str, error:
     model.mode = mode
     item = QtGui.QStandardItem("a")
     item.setFlags(CHECKABLE)
-    item.setCheckState(Qt.Unchecked)
+    item.setCheckState(Qt.CheckState.Unchecked)
     model.appendRow(item)
     view = QtWidgets.QListView()
     view.setObjectName("w")
@@ -217,15 +219,15 @@ def test_a_list_widget_row_is_checked_by_number(host: Any) -> None:
     for text in ("a", "b"):
         item = QtWidgets.QListWidgetItem(text)
         item.setFlags(CHECKABLE)
-        item.setCheckState(Qt.Unchecked)
+        item.setCheckState(Qt.CheckState.Unchecked)
         widget.addItem(item)
     host.layout().addWidget(widget)
     QApplication.processEvents()
 
     current = widget.currentRow()
     assert set_value(_sel(), True, cell=1)["value_after"] == "checked"
-    assert widget.item(1).checkState() == Qt.Checked
-    assert widget.item(0).checkState() == Qt.Unchecked
+    assert widget.item(1).checkState() == Qt.CheckState.Checked
+    assert widget.item(0).checkState() == Qt.CheckState.Unchecked
     assert widget.currentRow() == current  # チェックは行を選ばない
 
 
@@ -243,16 +245,16 @@ def test_a_queued_check_runs_later(host: Any, app: Any) -> None:
         "expanded": [[0]],
         "operation": "set_value",
     }
-    assert _find(tree, "道路").checkState(0) == Qt.Unchecked
+    assert _find(tree, "道路").checkState(0) == Qt.CheckState.Unchecked
     for _ in range(3):
         app.processEvents()
-    assert _find(tree, "道路").checkState(0) == Qt.Checked
+    assert _find(tree, "道路").checkState(0) == Qt.CheckState.Checked
     assert exception_recorder.get_recent() == []
 
 
 def test_read_rows_reads_one_cell(host: Any) -> None:
     tree = _tree(host)
-    _find(tree, "県道").setCheckState(0, Qt.Checked)
+    _find(tree, "県道").setCheckState(0, Qt.CheckState.Checked)
 
     read = read_rows(
         {"selector": _sel(), "cell": {"path": ["条件", "道路", "県道"]}, "role": "check"}
