@@ -23,6 +23,9 @@ It is part of the QGIS Puppeteer plugin.
 3. In QGIS, choose *Plugins → QGIS Puppeteer → Copy pytest setup command* and run what it copied
    in that environment, once.
 
+The `qgis` fixture is synchronous, so pytest is all it needs. If you also write `async def` tests,
+for example with `AutomationClient`, install `pytest-asyncio` yourself.
+
 ## Configuration
 
 ### Simple case — direct executable
@@ -33,7 +36,6 @@ It is part of the QGIS Puppeteer plugin.
 qgis_bin = "C:/Program Files/QGIS 3.34.6/bin/qgis-ltr-bin.exe"
 qgis_args = ["--profile", "test"]
 qgis_startup_timeout = 30
-asyncio_mode = "auto"
 ```
 
 Pass `--profile` and the profile name as separate items: QGIS ignores

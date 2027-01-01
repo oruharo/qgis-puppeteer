@@ -115,7 +115,8 @@ site-packages、user site、ホストアプリの vendor 等にあるもの）�
 テストやスクリプトを動かす Python 環境（3.10 以上。venv を勧める）に、プラグインの中の
 部品を見せる:
 
-1. pytest を使うなら、その環境に pytest を入れる（`pip install pytest`、8.4 以上）
+1. pytest を使うなら、その環境に pytest を入れる（`pip install pytest`、8.4 以上）。
+   `async def` のテストも書くなら、`pytest-asyncio` も入れる（`qgis` fixture だけなら要らない）
 2. QGIS のメニューの **プラグイン → QGIS Puppeteer → Copy pytest setup command** を選び、
    コピーされたコマンドを、その環境を有効にしたターミナルで 1 度実行する。Windows の
    既定の場所なら次のもの:

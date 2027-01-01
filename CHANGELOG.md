@@ -691,7 +691,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Install the QGIS plugin, not pip packages (ADR-0008).** `qgis-puppeteer` and
   `pytest-qgis-puppeteer` are distributed inside the plugin and will not be on
   PyPI. To migrate, uninstall both from your test environment and run the setup
-  command above.
+  command above. They brought `pytest` and `pytest-asyncio` with them: add
+  `pytest>=8.4` to your own dependencies, and `pytest-asyncio` if you have
+  `async def` tests or set `asyncio_mode`.
 
 - **`qgis-puppeteer` has no dependencies, and the `mcp` extra is gone
   (ADR-0008).** The MCP gateway and `AutomationClient` no longer use the MCP SDK,
