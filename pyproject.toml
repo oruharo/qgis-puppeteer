@@ -1,29 +1,33 @@
-# Workspace root pyproject.toml
-# このファイル自体は PyPI に publish しない (workspace 管理用)
-# 配置先: qgis-puppeteer/pyproject.toml
+# qgis-puppeteer の開発環境
+#
+# 配るのは QGIS プラグインのフォルダ `plugins/qgis_puppeteer/` だけで、このプロジェクトを
+# pip のパッケージとして公開することはない（ADR-0008 D7）。ここにあるのは、テストと検査の設定。
 
 [project]
-name = "qgis-puppeteer-monorepo"
+name = "qgis-puppeteer-dev"
 version = "0.0.0"
-description = "Workspace root for qgis-puppeteer monorepo (not published)"
+description = "Development environment for the QGIS Puppeteer plugin (not published)"
 requires-python = ">=3.10"
+license = { text = "GPL-3.0-or-later" }
+classifiers = ["Private :: Do Not Upload"]
 
-[tool.uv.workspace]
-members = ["packages/*"]
+# `uv sync` は、プラグインの `for_python/` を指す .pth を venv に置くだけにする。利用者が
+# for_python/qgis_puppeteer_setup.py でつなぐのと同じ形で、テストも動く。
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
 
-[tool.uv.sources]
-qgis-puppeteer = { workspace = true }
-pytest-qgis-puppeteer = { workspace = true }
+[tool.hatch.build]
+dev-mode-dirs = ["plugins/qgis_puppeteer/for_python"]
+
+[tool.hatch.build.targets.wheel]
+bypass-selection = true
 
 # ----------------------------------------------------------------------
-# Pytest 統合設定 (workspace 全体)
-# 各パッケージの pyproject.toml で局所的に override 可能
+# Pytest
 # ----------------------------------------------------------------------
 [tool.pytest.ini_options]
-testpaths = [
-    "packages/qgis-puppeteer/tests",
-    "packages/pytest-qgis-puppeteer/tests",
-]
+testpaths = ["tests"]
 asyncio_mode = "auto"
 markers = [
     "integration: integration test (slower, real Hub/Worker)",
@@ -51,42 +55,41 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # QGIS plugin entry points: classFactory / initGui / unload は QGIS 側 API の
 # 名前なので変更不可。N802 (function-name) を該当ファイルでだけ無視。
-"packages/qgis-puppeteer/src/qgis_puppeteer/__init__.py" = ["N802"]
 "plugins/qgis_puppeteer/__init__.py" = ["N802"]
 "plugins/qgis_puppeteer/qgis_plugin/plugin.py" = ["N802"]
 # Bench script は数学的慣習で大文字 1 文字変数を使う
-"packages/qgis-puppeteer/scripts/bench_rtt.py" = ["N806"]
+"scripts/bench_rtt.py" = ["N806"]
 # Tests: pytest.raises(Exception) を許容（broad ok。具体例外型は別 lint で見る）
-"packages/qgis-puppeteer/tests/test_protocol.py" = ["B017"]
-"packages/qgis-puppeteer/tests/test_integration_hub_client.py" = ["B017"]
+"tests/core/test_protocol.py" = ["B017"]
+"tests/core/test_integration_hub_client.py" = ["B017"]
 
 [tool.pyright]
-include = ["packages", "plugins/qgis_puppeteer/qgis_plugin", "plugins/qgis_puppeteer/for_python/*.py", "plugins/tests", "scripts", "examples"]
+include = ["plugins", "tests", "scripts", "examples"]
 typeCheckingMode = "standard"
 # CI は Linux でも手元の Windows でも同じ結果にする
 pythonVersion = "3.10"
 pythonPlatform = "Windows"
 # typings/qgis: QGIS の代わりの型（qgis.PyQt は PyQt5-stubs、他は Any）
 stubPath = "typings"
-extraPaths = ["packages/qgis-puppeteer/src", "packages/pytest-qgis-puppeteer/src"]
+extraPaths = ["plugins", "plugins/qgis_puppeteer/for_python"]
 
 # テストは、None なら実行時に落ちるので、None の確かめを書かなくてよい
 [[tool.pyright.executionEnvironments]]
-root = "packages/qgis-puppeteer/tests"
-extraPaths = ["packages/qgis-puppeteer/src", "packages/qgis-puppeteer"]
+root = "tests/core"
+extraPaths = [".", "plugins", "plugins/qgis_puppeteer/for_python"]
 reportOptionalMemberAccess = false
 reportOptionalSubscript = false
 reportOptionalIterable = false
 
 [[tool.pyright.executionEnvironments]]
-root = "packages/pytest-qgis-puppeteer/tests"
-extraPaths = ["packages/qgis-puppeteer/src", "packages/pytest-qgis-puppeteer/src"]
+root = "tests/pytest_plugin"
+extraPaths = [".", "plugins", "plugins/qgis_puppeteer/for_python"]
 reportOptionalMemberAccess = false
 reportOptionalSubscript = false
 reportOptionalIterable = false
 
 # ----------------------------------------------------------------------
-# Dev dependencies (workspace 共通)
+# Dev dependencies
 # ----------------------------------------------------------------------
 [dependency-groups]
 dev = [

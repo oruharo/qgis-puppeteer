@@ -8,7 +8,7 @@ Python interpreter の解決、Hub subprocess 用 command/env の構築などを
 
 `plugin.py` は `from qgis_puppeteer.worker import Worker` を top-level で
 import するため、`PyQt5` を必要とする。テスト
-（`plugins/tests/`）で毎回 PyQt5 を準備
+（`tests/plugin/`）で毎回 PyQt5 を準備
 するのは手間なので、ロジックだけこのモジュールに切り出している。
 """
 

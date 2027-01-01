@@ -38,46 +38,18 @@ jobs:
         run: uv python install ${{ matrix.python-version }}
 
       - name: Install dependencies
-        # --all-packages installs every workspace member (qgis-puppeteer,
-        # pytest-qgis-puppeteer) into the venv. Without it `uv sync` only
-        # syncs the root project's deps + dev group, leaving the workspace
-        # packages uninstalled — tests then fail to import qgis_puppeteer.
-        run: uv sync --all-packages --all-extras --dev
+        run: uv sync
 
-      # Tests are split per package so failure attribution is clear in CI logs.
+      # Tests are split so failure attribution is clear in CI logs.
       # No real QGIS process is required.
       - name: Test qgis-puppeteer (core)
-        run: uv run pytest packages/qgis-puppeteer/tests -q
+        run: uv run pytest tests/core -q
 
       - name: Test pytest-qgis-puppeteer
-        run: uv run pytest packages/pytest-qgis-puppeteer/tests -q
-
-      - name: Plugin folder mirrors the library
-        # plugins/qgis_puppeteer/ is the ready-to-copy QGIS plugin folder: the
-        # plugin-owned files plus a committed copy of the library. The copy is
-        # made by scripts/sync_plugin.py and must not drift.
-        run: uv run python scripts/sync_plugin.py --check
+        run: uv run pytest tests/pytest_plugin -q
 
       - name: Test QGIS Puppeteer plugin
-        run: uv run pytest plugins/tests -q
-
-      - name: Wheel leaves the QGIS plugin out
-        # qgis_plugin/ is GPL-3.0-or-later and lives in plugins/qgis_puppeteer/.
-        # The Apache-2.0 wheel must not carry it, and classFactory relies on
-        # its absence to detect a pip copy that hides the plugin folder.
-        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
-        run: |
-          uv build --package qgis-puppeteer --wheel --sdist -o build-check
-          uv run python - <<'PY'
-          import glob, tarfile, zipfile
-          [whl] = glob.glob("build-check/*.whl")
-          [sdist] = glob.glob("build-check/*.tar.gz")
-          names = zipfile.ZipFile(whl).namelist() + tarfile.open(sdist).getnames()
-          leaked = [n for n in names if "qgis_plugin" in n or n.endswith(("metadata.txt", "icon.png"))]
-          assert not leaked, leaked
-          assert any(n.endswith("qgis_puppeteer/hub.py") for n in names)
-          print(f"ok: {whl}, {sdist}")
-          PY
+        run: uv run pytest tests/plugin -q
 
   tls:
     # PyPI's PyQt5 for Linux is built for OpenSSL 1.x, which current Ubuntu does
@@ -105,14 +77,14 @@ jobs:
       - name: Install dependencies (without PyPI's PyQt5)
         run: |
           uv venv --system-site-packages
-          uv sync --all-packages --all-extras --dev --no-install-package pyqt5 --no-install-package pyqt5-qt5 --no-install-package pyqt5-sip
+          uv sync --no-install-package pyqt5 --no-install-package pyqt5-qt5 --no-install-package pyqt5-sip
 
       - name: This Qt has TLS
         # Without this check the tests below would be skipped, not fail.
         run: uv run --no-sync python -c "from PyQt5.QtNetwork import QSslSocket as S; print(S.sslLibraryVersionString()); assert S.supportsSsl()"
 
       - name: Test the Hub's TLS side
-        run: uv run --no-sync pytest packages/qgis-puppeteer/tests/test_hub_remote_integration.py -v
+        run: uv run --no-sync pytest tests/core/test_hub_remote_integration.py -v
 
   qt6:
     # QGIS 4 runs on Qt 6. The matrix above has PyQt5 only; run the Hub and
@@ -132,7 +104,7 @@ jobs:
 
       - name: Install dependencies (PyQt6 instead of PyQt5)
         run: |
-          uv sync --all-packages --all-extras --dev --no-install-package pyqt5 --no-install-package pyqt5-qt5 --no-install-package pyqt5-sip
+          uv sync --no-install-package pyqt5 --no-install-package pyqt5-qt5 --no-install-package pyqt5-sip
           uv pip install PyQt6
 
       - name: The library runs on Qt 6, with TLS
@@ -140,7 +112,7 @@ jobs:
         run: uv run --no-sync python -c "from qgis_puppeteer import _qt; print(_qt.QT_BINDING); assert _qt.QT_BINDING == 'PyQt6' and _qt.QSslSocket.supportsSsl()"
 
       - name: Test qgis-puppeteer (core)
-        run: uv run --no-sync pytest packages/qgis-puppeteer/tests -q
+        run: uv run --no-sync pytest tests/core -q
 
   lint:
     name: lint (ruff, pyright, plugin scan)
@@ -157,18 +129,14 @@ jobs:
         run: uv python install 3.12
 
       - name: Install dependencies
-        # --all-packages installs every workspace member (qgis-puppeteer,
-        # pytest-qgis-puppeteer) into the venv. Without it `uv sync` only
-        # syncs the root project's deps + dev group, leaving the workspace
-        # packages uninstalled — tests then fail to import qgis_puppeteer.
-        run: uv sync --all-packages --all-extras --dev
+        run: uv sync
 
       - name: ruff check
-        run: uv run ruff check packages plugins scripts
+        run: uv run ruff check plugins tests scripts
 
       - name: ruff format --check
         # ruff format baseline applied repo-wide; this is now a hard gate.
-        run: uv run ruff format --check packages plugins scripts
+        run: uv run ruff format --check plugins tests scripts
 
       - name: pyright
         run: uv run pyright

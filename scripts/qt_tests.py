@@ -34,48 +34,46 @@ SITE = REPO / ".qgis-site"
 # .qgis-site に入れるもの（import 名）。欠けていたら入れ直す。
 SITE_PACKAGES = ("pytest", "pytest_asyncio", "websockets")
 QT_TEST_FILES = [
-    "packages/qgis-puppeteer/tests/test_qt_binding.py",
-    "packages/qgis-puppeteer/tests/test_worker_integration.py",
-    "packages/qgis-puppeteer/tests/test_integration_hub_client.py",
-    "packages/qgis-puppeteer/tests/test_hub_spawn_integration.py",
-    "packages/qgis-puppeteer/tests/test_hub_file_integration.py",
-    "packages/qgis-puppeteer/tests/test_hub_connection_integration.py",
-    "packages/qgis-puppeteer/tests/test_hub_remote_integration.py",
-    "packages/qgis-puppeteer/tests/test_worker_liveness_integration.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_snapshot.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_secret.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_item_views.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_selector_index.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_selector_keys.py",
-    "packages/qgis-puppeteer/tests/test_queued_operations.py",
-    "packages/qgis-puppeteer/tests/test_popup_operations.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_set_value.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_table_rows.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_tree_paths.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_row_checks.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_read_rows.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_file_widget.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_close.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_click_focus.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_actionability.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_window_activation.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_fill.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_select_check.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_checkable_combo.py",
-    "packages/qgis-puppeteer/tests/test_ui_tools_click_paths.py",
-    "packages/qgis-puppeteer/tests/test_canvas_tools_integration.py",
-    "packages/qgis-puppeteer/tests/test_layer_tools_integration.py",
-    "packages/qgis-puppeteer/tests/test_leftover_tools_integration.py",
-    "packages/qgis-puppeteer/tests/test_render_tools_integration.py",
-    "packages/qgis-puppeteer/tests/test_screenshot_tools_integration.py",
-    "packages/qgis-puppeteer/tests/test_message_recorder_integration.py",
-    "packages/qgis-puppeteer/tests/test_python_executor_integration.py",
-    "packages/qgis-puppeteer/tests/test_app_tools_integration.py",
+    "tests/core/test_qt_binding.py",
+    "tests/core/test_worker_integration.py",
+    "tests/core/test_integration_hub_client.py",
+    "tests/core/test_hub_spawn_integration.py",
+    "tests/core/test_hub_file_integration.py",
+    "tests/core/test_hub_connection_integration.py",
+    "tests/core/test_hub_remote_integration.py",
+    "tests/core/test_worker_liveness_integration.py",
+    "tests/core/test_ui_tools_snapshot.py",
+    "tests/core/test_ui_tools_secret.py",
+    "tests/core/test_ui_tools_item_views.py",
+    "tests/core/test_ui_tools_selector_index.py",
+    "tests/core/test_ui_tools_selector_keys.py",
+    "tests/core/test_queued_operations.py",
+    "tests/core/test_popup_operations.py",
+    "tests/core/test_ui_tools_set_value.py",
+    "tests/core/test_ui_tools_table_rows.py",
+    "tests/core/test_ui_tools_tree_paths.py",
+    "tests/core/test_ui_tools_row_checks.py",
+    "tests/core/test_ui_tools_read_rows.py",
+    "tests/core/test_ui_tools_file_widget.py",
+    "tests/core/test_ui_tools_close.py",
+    "tests/core/test_ui_tools_click_focus.py",
+    "tests/core/test_ui_tools_actionability.py",
+    "tests/core/test_ui_tools_window_activation.py",
+    "tests/core/test_ui_tools_fill.py",
+    "tests/core/test_ui_tools_select_check.py",
+    "tests/core/test_ui_tools_checkable_combo.py",
+    "tests/core/test_ui_tools_click_paths.py",
+    "tests/core/test_canvas_tools_integration.py",
+    "tests/core/test_layer_tools_integration.py",
+    "tests/core/test_leftover_tools_integration.py",
+    "tests/core/test_render_tools_integration.py",
+    "tests/core/test_screenshot_tools_integration.py",
+    "tests/core/test_message_recorder_integration.py",
+    "tests/core/test_python_executor_integration.py",
+    "tests/core/test_app_tools_integration.py",
 ]
-SRC = [
-    REPO / "packages" / "qgis-puppeteer" / "src",
-    REPO / "packages" / "pytest-qgis-puppeteer" / "src",
-]
+# `qgis_puppeteer` と pytest 用の部品の両方が、ここから見える（ADR-0008 D7）
+FOR_PYTHON = REPO / "plugins" / "qgis_puppeteer" / "for_python"
 
 
 def _find_qgis_root() -> Path:
@@ -126,7 +124,7 @@ def _outer() -> int:
 
 def _inner() -> None:
     """QGIS の Python で走る側: パスを組んで pytest を起動する。"""
-    paths = [str(SITE), *(str(p) for p in SRC)]
+    paths = [str(SITE), str(FOR_PYTHON)]
     sys.path[:0] = paths
     # 統合テストは sys.executable -m qgis_puppeteer.hub を子プロセスで立てる。
     # o4w_env.bat が PYTHONPATH を消すので、子にはここから渡す。

@@ -6,11 +6,11 @@
     </marker>
   </defs>
 
-  <!-- ===== Provided-by-this-project band (Apache-2.0 core) ===== -->
+  <!-- ===== Provided-by-this-project band (GPL-3.0-or-later) ===== -->
   <rect x="20" y="135" width="820" height="240" rx="14"
         fill="#e8f5e9" stroke="#2e7d32" stroke-width="1.6" stroke-dasharray="7 5" opacity="0.55"/>
   <text x="36" y="156" font-size="12" font-weight="700" fill="#1b5e20">
-    Provided by qgis-puppeteer  ·  Apache-2.0
+    Provided by qgis-puppeteer  ·  GPL-3.0-or-later
   </text>
   <text x="36" y="172" font-size="10.5" fill="#33691e">
     pip install qgis-puppeteer  ·  pip install pytest-qgis-puppeteer

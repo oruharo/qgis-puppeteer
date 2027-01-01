@@ -3,7 +3,7 @@
 > Control QGIS from Claude Desktop and pytest via WebSocket.
 
 [![CI](https://github.com/oruharo/qgis-puppeteer/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/oruharo/qgis-puppeteer/actions/workflows/ci.yml)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL_3.0_or_later-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 
 ## What is this?
@@ -21,13 +21,15 @@
 
 See [docs/architecture/0001-qgis-puppeteer-architecture.md](docs/architecture/0001-qgis-puppeteer-architecture.md) for full design (with the detailed diagram at [docs/architecture/assets/0001-architecture.svg](docs/architecture/assets/0001-architecture.svg)).
 
-## Packages
+## What is in the plugin
 
-| Package | Distributed via | Role | License |
-|---|---|---|---|
-| [qgis-puppeteer](packages/qgis-puppeteer/) | inside the plugin | Core: Hub / Worker / Client / MCP gateway (no dependencies) | Apache-2.0 |
-| [pytest-qgis-puppeteer](packages/pytest-qgis-puppeteer/) | inside the plugin | Pytest plugin for E2E testing QGIS | Apache-2.0 |
-| [QGIS Puppeteer plugin](plugins/qgis_puppeteer/) | QGIS Plugin Repo | The one thing to install. The folder is self-contained: it carries copies of both packages above | GPL-3.0-or-later |
+The QGIS plugin folder [`plugins/qgis_puppeteer/`](plugins/qgis_puppeteer/) is the whole product:
+
+| Part | Role |
+|---|---|
+| `qgis_puppeteer` (the folder itself) | Core: Hub / Worker / Client / MCP gateway (no dependencies) |
+| `qgis_plugin/` | The QGIS side: menu, and the Worker in the running QGIS |
+| `for_python/pytest_qgis_puppeteer/` | Pytest plugin for E2E testing QGIS |
 
 ## Quick start
 
@@ -84,6 +86,8 @@ def test_login(qgis):
 ## Documentation
 
 - **[User Guide](docs/user-guide.md)** — install, quickstarts (Claude Desktop / pytest / Python), selector reference, Locator API, dialog handler, troubleshooting
+- [Pytest plugin](docs/pytest.md) — configuration, test environments, inline spawn, diagnostic bundles
+- [Reference](docs/reference.md) — direct Python usage, commands, environment variables, custom handlers
 - [QGIS Puppeteer Architecture (ADR-0001)](docs/architecture/0001-qgis-puppeteer-architecture.md) — Hub / Worker / WebSocket protocol design
 - [E2E Test Architecture (ADR-0002)](docs/architecture/0002-e2e-test-architecture.md) — Locator, auto-wait, diagnostic bundle, Roadmap
 - [Test Environments (ADR-0003)](docs/architecture/0003-test-environments.md) — declarative QGIS launch configurations per test set (partition model)
@@ -102,11 +106,7 @@ Forward-looking items are tracked in the ADRs:
 
 ## License
 
-- Core (`qgis-puppeteer`) and pytest plugin (`pytest-qgis-puppeteer`): **Apache-2.0**
-- QGIS plugin (`plugins/qgis_puppeteer/`): **GPL-3.0-or-later**. Its own code is
-  `qgis_plugin/`; the rest of the folder is a copy of the Apache-2.0 core
-
-See individual package `LICENSE` files for details.
+**GPL-3.0-or-later**. See [LICENSE](LICENSE).
 
 ## Contributing
 

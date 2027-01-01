@@ -24,7 +24,6 @@ spawn 側 (`plugin_helpers._build_hub_spawn_env`) は親プロセスの
 `sys.path` をこの env に詰めて子に渡し、本 bootstrap が読み込んで
 `sys.path` に prepend する。これで親と等価な解決能力を持つ。
 
-配置：`packages/qgis-puppeteer/src/qgis_puppeteer/_hub_bootstrap.py`
 呼び出し例：
     python-qgis-ltr.bat <path>/qgis_puppeteer/_hub_bootstrap.py --hub-file <path>/hub.json
 """

@@ -153,13 +153,17 @@ JSON の設定では `%LOCALAPPDATA%` は展開されないので、利用者は
 | pytest で E2E テストを書く、自分のスクリプトから操作する | QGIS プラグインと、pytest。その環境をプラグインに 1 度つなぐ |
 | QGIS の無い機械や WSL の中から操作する | プラグインのフォルダの写し（WSL なら `/mnt/c` のものをそのまま） |
 
-`qgis-puppeteer` と `pytest-qgis-puppeteer` は **PyPI に公開しない**。リポジトリの `packages/` は、
-プラグインに入れる写しの元として残す。
+`qgis-puppeteer` と `pytest-qgis-puppeteer` は **PyPI に公開しない**。
+
+配るものが 1 つになったので、リポジトリでも、コードはプラグインのフォルダ
+`plugins/qgis_puppeteer/` だけに置く。pip のパッケージの元だった `packages/` と、そこから写しを
+作る仕組みは無くす。ライセンスも、全体を GPL-3.0-or-later にそろえる。開発環境（`uv sync`）は、
+利用者と同じく `for_python/` を見て動く。
 
 pytest は QGIS の外の Python で動く。そこで、プラグインに `for_python/` を置き、利用者の環境には
 それを見せるだけにする。
 
-- `for_python/pytest_qgis_puppeteer/`：pytest 用の部品の写し（`scripts/sync_plugin.py` が作る）
+- `for_python/pytest_qgis_puppeteer/`：pytest 用の部品
 - `for_python/qgis_puppeteer.py`：`import qgis_puppeteer` を、プラグインのフォルダのものにする。
   プラグインの置き場そのものを `sys.path` に足すと、隣のプラグインのフォルダ名がほかの
   パッケージを隠しうるので、足さない
@@ -196,10 +200,14 @@ pytest は QGIS の外の Python で動く。そこで、プラグインに `for
 
 ### Breaking changes
 
-最初の公開の前なので、利用者への影響は無い。
+最初の公開の前なので、公開版の利用者への影響は無い。
 
 - `[mcp]` extra を無くす。
 - `AutomationClient` から外に出る通信の例外が、`websockets` のものではなくなる。
+- git のリポジトリを pip で入れる使い方はできなくなる。環境をプラグインにつなぐ（D7）。
+- コマンド `qgis-puppeteer-launch` と `qgis-puppeteer-hub` は無くなる。
+  `python -m qgis_puppeteer.launcher` と `python -m qgis_puppeteer.hub` を使う。
+- コアと pytest 用の部品のライセンスが、Apache-2.0 から GPL-3.0-or-later になる。
 
 ## まだ確かめていないこと
 

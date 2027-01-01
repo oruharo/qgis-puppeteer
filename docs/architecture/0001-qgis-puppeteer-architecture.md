@@ -3,7 +3,7 @@
 - **Status**: Accepted（label / instance 命名・selector 解決・再接続引き継ぎの一部は **ADR-0005 が supersede 済み（実装済み）**）
 - **Date**: 2026-04-23
 - **Deciders**: qgis-puppeteer maintainers
-- **Related**: `plugins/qgis_puppet/` と `packages/qgis-puppeteer/src/qgis_puppeteer/gateways/mcp.py` が本 ADR のランタイム実装
+- **Related**: `plugins/qgis_puppeteer/` が本 ADR のランタイム実装
 - **Superseded (partial)**: 「instance 命名」「selector 解決順（特に `pid`）」「Worker 再接続時の instance_id 引き継ぎ」「label 一意制約」は [ADR-0005](0005-label-lifecycle-and-stable-identity.md) が見直す。本 ADR を読む際は ADR-0005 を併読のこと。
 - **Amended**: 「2026-10-30」の改訂・追記（§3 の挨拶と寛容な復号、§4 と §6 の Hub ファイルによる見つけ方、§9 のセキュリティ境界と `--listen`）は [ADR-0006](0006-hub-authentication-and-remote-clients.md) が決めた。決めた理由と採らなかった案はそちらにある。プロトコルの細部は本 ADR に書く。
 
@@ -163,6 +163,10 @@ test_e2e/helpers/
 > プラグインの読み込みより前に誰か（`PYQGIS_STARTUP`、先に読まれるプラグイン）が
 > そのコピーを import していると、そちらが使われる。`classFactory` は
 > `qgis_plugin/` の有無でそれを検出し、場所を名指しして止まる（実 QGIS で確認）。
+>
+> **2027-01-01 改訂**: `packages/` と写しは無くした。コードは `plugins/qgis_puppeteer/`
+> だけにあり、テストは `tests/` にある。ライセンスは全体を GPL-3.0-or-later にそろえた
+> （ADR-0008 D7）。`qgis_plugin/` の無いコピーは配らないので、`classFactory` の検出も無くした。
 > 下の discover 例の `if name == "qgis_puppet"` も `"qgis_puppeteer"` になった。
 
 ドメイン拡張時のレイアウト想定（§12.4 パターン A に沿う）:
@@ -1307,4 +1311,4 @@ E2E fixture で session スコープに enable/disable を切り替える運用�
 - MCP 仕様: <https://modelcontextprotocol.io/>
 - PyQt5.QtWebSockets: <https://doc.qt.io/qtforpython-5/PySide2/QtWebSockets/index.html>
 - アーキテクチャ図: `docs/architecture/assets/0001-architecture.svg`
-- ベンチマークスクリプト: `packages/qgis-puppeteer/scripts/bench_rtt.py`
+- ベンチマークスクリプト: `scripts/bench_rtt.py`

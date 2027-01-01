@@ -1,9 +1,7 @@
-"""このライブラリの版。
+"""このプロジェクトの版。
 
-QGIS のプラグインのフォルダはライブラリの写しで、配布物の情報（metadata）を
-持たないので、``importlib.metadata`` ではなく定数で持つ。
-pyproject.toml（両パッケージ）とプラグインの metadata.txt の版と同じにする
-（テストで突き合わせている）。
+プラグインのフォルダは pip の配布物ではないので、``importlib.metadata`` ではなく定数で持つ。
+metadata.txt と ``for_python/`` の dist-info の版も同じにする（テストで突き合わせている）。
 """
 
 from __future__ import annotations

@@ -13,34 +13,24 @@ made via issue discussion before code is written.
 
 ## Repository layout
 
-| Path | Distributed via | License |
-|---|---|---|
-| `packages/qgis-puppeteer/` | inside the plugin folder | Apache-2.0 |
-| `packages/pytest-qgis-puppeteer/` | inside the plugin folder (`for_python/`) | Apache-2.0 |
-| `plugins/qgis_puppeteer/` | QGIS Plugin Repository. The ready-to-copy plugin folder: `qgis_plugin/`, `metadata.txt`, `icon.png`, `LICENSE` and the two scripts in `for_python/` are its own; everything else is a generated copy of the two packages | GPL-3.0-or-later (own files); the copied library files stay Apache-2.0 |
-| `plugins/tests/` | — (tests for the plugin) | GPL-3.0-or-later |
-| `docs/architecture/` | — | Project docs (ADRs) |
-| `examples/` | — | Sample scripts and tests |
+| Path | What it is |
+|---|---|
+| `plugins/qgis_puppeteer/` | The product: the QGIS plugin folder, ready to copy or zip. It holds all the source code |
+| `tests/core/`, `tests/pytest_plugin/`, `tests/plugin/` | Tests for the core, for the pytest plugin, and for the QGIS side and the plugin folder |
+| `scripts/` | Development tools |
+| `docs/` | User guide, reference and ADRs (`docs/architecture/`) |
+| `examples/` | Sample scripts and tests |
 
-Users install only the QGIS plugin (ADR-0008). The two packages are its source and
-are not published on PyPI.
+Users install only the QGIS plugin (ADR-0008); nothing is published on PyPI. QGIS imports a
+plugin by its folder name, so the plugin folder *is* the `qgis_puppeteer` package:
 
-QGIS imports a plugin by its folder name, so the plugin folder has to *be*
-the `qgis_puppeteer` package. `plugins/qgis_puppeteer/` is therefore committed
-as a complete, ready-to-copy folder: the plugin's own files (`qgis_plugin/`,
-`metadata.txt`, `icon.png`, `LICENSE`) plus a copy of the library from
-`packages/qgis-puppeteer/src/qgis_puppeteer/`. The library under `packages/`
-is the source of truth — **never edit the copy by hand**. After changing the
-library, refresh the copy and commit both together:
-
-```bash
-uv run python scripts/sync_plugin.py          # refresh plugins/qgis_puppeteer/
-uv run python scripts/sync_plugin.py --check  # what CI runs
-```
-
-The library must not contain `qgis_plugin/` or `metadata.txt` (the sync script
-refuses, and CI checks the wheel): their absence is how `classFactory` notices
-that QGIS was handed a pip-installed copy instead of the plugin.
+- `qgis_plugin/`, `metadata.txt`, `icon.png`: what only QGIS uses. `classFactory`, which QGIS
+  calls, is in `__init__.py`.
+- `for_python/`: what Python outside QGIS sees. It has the pytest plugin, a module that makes
+  `import qgis_puppeteer` load the plugin folder, and the name tag (`*.dist-info`) by which
+  pytest finds the plugin.
+- Everything else is the core, used on both sides. It must run on the standard library and the Qt
+  that comes with QGIS.
 
 To try the plugin from a checkout, link the folder into a QGIS profile
 instead of copying it (Windows, from the repo root):
@@ -51,23 +41,23 @@ mklink /J "%APPDATA%\QGIS\QGIS3\profiles\default\python\plugins\qgis_puppeteer" 
 
 ## Development setup
 
-The project uses [`uv`](https://docs.astral.sh/uv/) for workspace and
-dependency management.
+The project uses [`uv`](https://docs.astral.sh/uv/) for dependency
+management.
 
 ```bash
 git clone https://github.com/oruharo/qgis-puppeteer.git
 cd qgis-puppeteer
-uv sync --all-extras --dev
+uv sync
 ```
 
-Run tests per package (the suites are kept separate so failure
-attribution is clear; running them at once from the workspace root
-hits a `tests/__init__.py` module-name collision):
+`uv sync` also connects the environment to `plugins/qgis_puppeteer/for_python/`, the way users
+connect theirs, so `import qgis_puppeteer` is the source in the plugin folder.
+
+Run the tests (CI runs the three folders one by one, so that it is clear which part failed):
 
 ```bash
-uv run pytest packages/qgis-puppeteer/tests
-uv run pytest packages/pytest-qgis-puppeteer/tests
-uv run pytest plugins/tests
+uv run pytest                 # everything
+uv run pytest tests/plugin    # one part
 ```
 
 All tests are mocked — you do **not** need a running QGIS to run the test
@@ -144,10 +134,9 @@ Run these after every change, together with the tests above. CI fails on
 any of them:
 
 ```bash
-uv run ruff format packages plugins scripts
-uv run ruff check packages plugins scripts
+uv run ruff format plugins tests scripts
+uv run ruff check plugins tests scripts
 uv run pyright
-uv run python scripts/sync_plugin.py    # after editing the library
 uv run python scripts/scan_plugin.py
 ```
 
@@ -202,24 +191,14 @@ non-obvious. Keep summary lines under ~72 characters.
 
 The maintainer cuts releases. Process:
 
-1. Bump version in all three places: `packages/qgis-puppeteer/pyproject.toml`,
-   `packages/pytest-qgis-puppeteer/pyproject.toml`,
-   `plugins/qgis_puppeteer/metadata.txt`. Then run `scripts/sync_plugin.py`.
+1. Bump the version in `plugins/qgis_puppeteer/`: `_version.py`, `metadata.txt`, and the folder
+   name and `METADATA` of `for_python/pytest_qgis_puppeteer-<version>.dist-info/`. A test fails
+   if they differ.
 2. Move `[Unreleased]` notes under a new `[X.Y.Z]` section in `CHANGELOG.md`.
 3. Tag `vX.Y.Z` on `main` after merging from `dev`.
 4. Upload the plugin folder as a zip to the QGIS Plugin Repository.
 
 ## License
 
-By contributing, you agree your contributions are licensed under the
-license of the package you are touching:
-
-- `packages/qgis-puppeteer/` and `packages/pytest-qgis-puppeteer/`:
-  Apache-2.0
-- `plugins/qgis_puppeteer/qgis_plugin/`, `plugins/qgis_puppeteer/metadata.txt`
-  / `icon.png`, and `plugins/tests/`: GPL-3.0-or-later (the rest of
-  `plugins/qgis_puppeteer/` is a copy of the Apache-2.0 library; change it
-  under `packages/`)
-
-This dual-license setup exists because the QGIS plugin links against
-QGIS at runtime (which is GPL); the standalone Python packages do not.
+By contributing, you agree that your contributions are licensed under
+GPL-3.0-or-later, the license of the whole project.

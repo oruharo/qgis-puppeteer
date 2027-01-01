@@ -15,7 +15,7 @@
 
 ## CLI
 
-``qgis-puppeteer-launch [--label L] [--print-token] -- <qgis 起動コマンド...>``
+``python -m qgis_puppeteer.launcher [--label L] [--print-token] -- <qgis 起動コマンド...>``
 
 トークンを stdout に 1 行出力（``launch_token=<token>``）してから QGIS を
 起動する。``--print-token`` 単体ならトークンだけ出して起動しない（env を
@@ -70,7 +70,7 @@ def inject_launch_token(
 
 def _parse_args(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
     parser = argparse.ArgumentParser(
-        prog="qgis-puppeteer-launch",
+        prog="python -m qgis_puppeteer.launcher",
         description=(
             "Generate a launch_token, inject it into the environment, and "
             "launch QGIS. Prints 'launch_token=<token>' on stdout so the "
@@ -95,7 +95,7 @@ def _parse_args(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI エントリポイント（``qgis-puppeteer-launch``）。"""
+    """CLI エントリポイント（``python -m qgis_puppeteer.launcher``）。"""
     ns, cmd = _parse_args(sys.argv[1:] if argv is None else argv)
     token = generate_launch_token()
     # 呼び出し元（人間 / エージェント / スクリプト）が拾える形で必ず先に出す。
@@ -107,7 +107,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not cmd:
         print(
             "error: no launch command given. Usage: "
-            "qgis-puppeteer-launch [--label L] -- <qgis> [args...]",
+            "python -m qgis_puppeteer.launcher [--label L] -- <qgis> [args...]",
             file=sys.stderr,
         )
         return 2

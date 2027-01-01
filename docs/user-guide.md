@@ -57,11 +57,11 @@ qgis-puppeteer は QGIS を **WebSocket 経由で外部から操作する** 基�
 入れるものは **QGIS Puppeteer プラグイン 1 つ**（フォルダ名 `qgis_puppeteer`、リポジトリの
 `plugins/qgis_puppeteer/`）。中に次のものが全部入っている:
 
-| 中身 | 役割 | ライセンス |
-|---|---|---|
-| `qgis_puppeteer` | コア（Hub / Worker / AutomationClient / MCP gateway） | Apache-2.0 |
-| `for_python/pytest_qgis_puppeteer` | pytest 用ヘルパ（Locator / fixture / 診断バンドル） | Apache-2.0 |
-| `qgis_plugin` | QGIS のプラグインとしての部分 | GPL-3.0-or-later |
+| 中身 | 役割 |
+|---|---|
+| `qgis_puppeteer` | コア（Hub / Worker / AutomationClient / MCP gateway） |
+| `for_python/pytest_qgis_puppeteer` | pytest 用ヘルパ（Locator / fixture / 診断バンドル） |
+| `qgis_plugin` | QGIS のプラグインとしての部分 |
 
 ペルソナ別の入り口:
 
@@ -101,8 +101,7 @@ QGIS Puppeteer プラグインを QGIS に組み込む（必須）:
 普通はプラグインが読まれる。ただし、それより前に別の `qgis_puppeteer`（QGIS の
 site-packages、user site、ホストアプリの vendor 等にあるもの）が import されて
 いると — `PYQGIS_STARTUP` のスクリプトや、先に読まれる別プラグインが import
-した場合 — Python はそちらを使い、プラグインは隠れる。その場合プラグインは
-読み込みを止め、邪魔をしているコピーの場所をエラーに出す。
+した場合 — Python はそちらを使い、プラグインは隠れる。
 
 ### Claude Desktop ユーザー向け
 
@@ -1850,7 +1849,7 @@ Windows で `QFileDialog.getOpenFileName` などを既定のまま呼ぶと、OS
 `Qt.AA_DontUseNativeDialogs` を立て、Qt のダイアログ（`QFileDialog`）になる。
 人が普通に起こした QGIS は変わらない（見た目と挙動が変わるので、オプトイン）。
 MCP で人が起こした QGIS を操作するときも OS のダイアログのままで、答えられない。
-MCP で操作する QGIS でも、`QPUPPETEER_QT_DIALOGS=1` を立てて `qgis-puppeteer-launch` で
+MCP で操作する QGIS でも、`QPUPPETEER_QT_DIALOGS=1` を立てて `python -m qgis_puppeteer.launcher` で
 起こせば（launch token が付く）、Qt のダイアログになる。
 パスの欄が `QgsFileWidget` なら、下のとおりダイアログを開かずに入れる。
 
@@ -2612,11 +2611,11 @@ def test_cross_instance(automation_client):
 ### 公式 launch helper と `launch_token`（決定的な相関）
 
 「自分が起動したインスタンスを確実に特定したい」自動化では、素の QGIS を
-直接起動せず **公式 launch helper** を使う。helper が相関トークンを発番・
+直接起動せず **公式 launch helper** を使う（[つないだ](#connect-python) Python 環境で動かす）。helper が相関トークンを発番・
 env 注入し、stdout に返す:
 
 ```bat
-qgis-puppeteer-launch --label A -- qgis-bin.exe --profile qgis-a
+python -m qgis_puppeteer.launcher --label A -- qgis-bin.exe --profile qgis-a
 :: stdout の最初の 1 行: launch_token=lt-3f9a0c4e7b2d18a65c01
 ```
 
@@ -2625,9 +2624,9 @@ QGIS のもの）。スクリプトから使うなら `--print-token` で token 
 自分で起こす（`--print-token` は QGIS を起こさない）:
 
 ```python
-import os, subprocess
+import os, subprocess, sys
 
-out = subprocess.run(["qgis-puppeteer-launch", "--print-token"],
+out = subprocess.run([sys.executable, "-m", "qgis_puppeteer.launcher", "--print-token"],
                      capture_output=True, text=True, check=True).stdout
 token = out.strip().removeprefix("launch_token=")
 env = {**os.environ, "QPUPPETEER_LAUNCH_TOKEN": token, "QPUPPETEER_WORKER_LABEL": "A"}
@@ -3118,7 +3117,7 @@ QGIS の機械で `--listen` を付けて起こした Hub は、ネットワー�
 | 変数 | 既定 | 用途 |
 |---|---|---|
 | `QPUPPETEER_WORKER_LABEL` | — | self-reported label（安定ロール名）。空なら Hub が自動採番 |
-| `QPUPPETEER_LAUNCH_TOKEN` | — | 公式 launch helper が注入する相関トークン。通常は手で設定せず `qgis-puppeteer-launch` 経由 |
+| `QPUPPETEER_LAUNCH_TOKEN` | — | 公式 launch helper が注入する相関トークン。通常は手で設定せず `python -m qgis_puppeteer.launcher` 経由 |
 | `QPUPPETEER_WORKER_TAKEOVER` | unset | `1` で同時同 label 衝突時に既存 active を奪取（連続再起動の開発ループ向け） |
 | `QPUPPETEER_WORKER_LABEL_SUFFIX` | unset | `1` で同時同 label 衝突時に `A (2)` 等へ自動 rename |
 | `QPUPPETEER_HUB_PYTHON` | — | Hub spawn 用 Python launcher を明示指定（自動検出失敗時） |
@@ -3134,7 +3133,7 @@ QGIS（session の QGIS・`fresh_qgis`・`spawn_qgis()`）には、立ってい�
 |---|---|---|
 | `QPUPPETEER_TRUSTED_MODE` | unset | `1` で `execute_python` の confirm を skip |
 | `QPUPPETEER_ALLOW_TEST_HANDLERS` | unset | `1` で `test.*` namespace への handler 登録を許可 |
-| `QPUPPETEER_QT_DIALOGS` | unset | `1` / `true` / `yes` / `on` で、OS のファイルダイアログの代わりに Qt のダイアログ（`QFileDialog`）を使う。launch token の付いた QGIS（pytest や `qgis-puppeteer-launch` が起こしたもの）でだけ効く。人が普通に起こした QGIS は変わらない（[ネイティブのファイルダイアログ](#ネイティブのファイルダイアログ)） |
+| `QPUPPETEER_QT_DIALOGS` | unset | `1` / `true` / `yes` / `on` で、OS のファイルダイアログの代わりに Qt のダイアログ（`QFileDialog`）を使う。launch token の付いた QGIS（pytest や `python -m qgis_puppeteer.launcher` が起こしたもの）でだけ効く。人が普通に起こした QGIS は変わらない（[ネイティブのファイルダイアログ](#ネイティブのファイルダイアログ)） |
 
 ### pytest-qgis-puppeteer 固有
 
@@ -3424,7 +3423,7 @@ client は起動時点で identity を取得できず当て推量に頼ってい
 
 **対処**:
 
-1. **公式 launch helper を使う**: `qgis-puppeteer-launch --label A --
+1. **公式 launch helper を使う**: `python -m qgis_puppeteer.launcher --label A --
    qgis-bin.exe ...` → stdout の `launch_token=lt-...` を
    `client.wait_for_instance(token)` に渡せば決定的に特定できる
 2. pytest なら `spawn_qgis()`（`launch_token` で自分が起こした QGIS を見分ける）を使う
@@ -3811,8 +3810,7 @@ def build_handlers(iface):
 
 ## ライセンスとサポート
 
-- コア / pytest plugin: Apache-2.0
-- QGIS plugin: GPL-3.0-or-later
+GPL-3.0-or-later（プラグインの中身すべて）
 
 Issue / PR: <https://github.com/oruharo/qgis-puppeteer/issues>
 
@@ -3875,19 +3873,14 @@ gateway（`_mcp_bootstrap.py` か `python -m qgis_puppeteer.gateways.mcp`）が�
 （stderr と `gateway.log` の両方に出る）:
 
 ```
-INFO Gateway qgis-puppeteer 0.1.0, commit 1c1ff51… (git+https://…@dev), code at C:\…\site-packages\qgis_puppeteer, fingerprint 3f9a1c07b2e4, pid 12345, python 3.13.5
+INFO Gateway qgis-puppeteer 0.1.0, not installed with pip (QGIS plugin or source), code at C:\…\python\plugins\qgis_puppeteer, fingerprint 3f9a1c07b2e4, pid 12345, python 3.13.5
 ```
-
-プラグインの中の gateway なら、commit の代わりに `not installed with pip (QGIS plugin or
-source)` と出る。git インストールなら `serverInfo.version` も `0.1.0+g1c1ff51` の形になるので、
-Claude Code の MCP ログ（`Connection established with capabilities: … "version"`）
-でも commit が分かる。
 
 ### QGIS のプラグインと pytest 側の版の食い違い
 
-QGIS のプラグインのフォルダはライブラリの写しで、版や commit を持たない。そこで
-両方が、写しの対象になるファイルの中身から**指紋**（12 桁の 16 進）を作る。
-同じ commit から入れたものなら同じになる（改行の違いは数えない）。
+pytest 側と QGIS が、別の場所や別の時点のプラグインのフォルダを読んでいることがある。
+フォルダは commit の情報を持たないので、両方が、共通で使うコードの中身から**指紋**
+（12 桁の 16 進）を作る。同じ中身なら同じになる（改行の違いは数えない）。
 
 - Worker は登録のときに指紋を送り、`list_instances` / MCP の `qgis_list_instances`
   の `source_fingerprint` に出る（旧プラグインは `null`）

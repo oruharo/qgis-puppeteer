@@ -324,7 +324,7 @@ dev mode は「既存 QGIS / Hub に接続して spawn を全 skip する」設�
 `pytest_qgis_puppeteer.spawn` モジュール（新規）:
 
 ```
-packages/pytest-qgis-puppeteer/src/pytest_qgis_puppeteer/
+plugins/qgis_puppeteer/for_python/pytest_qgis_puppeteer/
 ├── plugin.py          # 既存。fixture 群
 ├── automation_client.py
 ├── locator.py
