@@ -145,3 +145,7 @@ jobs:
         # The plugin repository blocks a version on any Bandit or
         # detect-secrets finding, so catch it before the upload.
         run: uv run python scripts/scan_plugin.py
+
+      - name: Build the plugin zip
+        # Also checks it against the rules plugins.qgis.org has for an upload.
+        run: uv run python scripts/build_plugin.py

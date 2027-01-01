@@ -196,7 +196,17 @@ The maintainer cuts releases. Process:
    if they differ.
 2. Move `[Unreleased]` notes under a new `[X.Y.Z]` section in `CHANGELOG.md`.
 3. Tag `vX.Y.Z` on `main` after merging from `dev`.
-4. Upload the plugin folder as a zip to the QGIS Plugin Repository.
+4. On that commit, build the zip and upload it to the
+   [QGIS Plugin Repository](https://plugins.qgis.org/):
+
+   ```bash
+   uv run python scripts/build_plugin.py    # dist/qgis_puppeteer-X.Y.Z.zip
+   ```
+
+   The script zips the plugin folder as committed, and stops if it has uncommitted changes or
+   if the site would reject the zip. The site also opens the links in `metadata.txt`, which the
+   script does not do. To try the zip first, use *Plugins → Manage and Install Plugins → Install
+   from ZIP* in QGIS.
 
 ## License
 
