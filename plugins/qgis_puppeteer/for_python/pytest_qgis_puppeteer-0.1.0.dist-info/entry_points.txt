@@ -1,0 +1,2 @@
+[pytest11]
+qgis_puppeteer = pytest_qgis_puppeteer.plugin

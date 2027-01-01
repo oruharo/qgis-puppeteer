@@ -324,9 +324,9 @@ def resolve_active_env(
             )
         return env
 
-    if config.default.strategy == "named":
-        assert config.default.default_name is not None  # validated in load
-        return config.by_name(config.default.default_name)
+    default_name = config.default.default_name
+    if config.default.strategy == "named" and default_name is not None:  # None は load で断る
+        return config.by_name(default_name)
 
     # strategy == "fail"
     return None

@@ -211,18 +211,25 @@ class QgisPuppeteerPlugin:
         self._add_menu()
 
     # ------------------------------------------------------------
-    # 内部：メニュー（Claude の設定のコピー、ADR-0008 D5）
+    # 内部：メニュー（Claude と pytest の設定のコピー、ADR-0008 D5・D7）
     # ------------------------------------------------------------
 
     def _add_menu(self) -> None:
         if self.iface is None:
             return
-        for text, build in (
-            ("Copy Claude Desktop configuration", mcp_launcher.desktop_config),
-            ("Copy Claude Code command", mcp_launcher.claude_code_command),
+        for text, copy in (
+            (
+                "Copy Claude Desktop configuration",
+                functools.partial(self._copy_claude_setup, mcp_launcher.desktop_config),
+            ),
+            (
+                "Copy Claude Code command",
+                functools.partial(self._copy_claude_setup, mcp_launcher.claude_code_command),
+            ),
+            ("Copy pytest setup command", self._copy_python_setup),
         ):
             action = QAction(text, self.iface.mainWindow())
-            action.triggered.connect(functools.partial(self._copy_claude_setup, build))
+            action.triggered.connect(copy)
             self.iface.addPluginToMenu(MENU_NAME, action)
             self._menu_actions.append(action)
 
@@ -237,7 +244,13 @@ class QgisPuppeteerPlugin:
         if not path.is_file():
             self._show_message(f"The MCP launcher {path} does not exist; see the log", warning=True)
             return
-        QApplication.clipboard().setText(build(path))
+        self._copy(build(path))
+
+    def _copy_python_setup(self, _checked: bool = False) -> None:
+        self._copy(mcp_launcher.python_setup_command(Path(__file__).resolve().parent.parent))
+
+    def _copy(self, text: str) -> None:
+        QApplication.clipboard().setText(text)
         self._show_message("Copied to the clipboard")
 
     def _register_handlers(self) -> None:

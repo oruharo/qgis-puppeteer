@@ -15,14 +15,15 @@ made via issue discussion before code is written.
 
 | Path | Distributed via | License |
 |---|---|---|
-| `packages/qgis-puppeteer/` | PyPI (`qgis-puppeteer`) | Apache-2.0 |
-| `packages/pytest-qgis-puppeteer/` | PyPI (`pytest-qgis-puppeteer`) | Apache-2.0 |
-| `plugins/qgis_puppeteer/` | QGIS Plugin Repository. The ready-to-copy plugin folder: `qgis_plugin/`, `metadata.txt`, `icon.png`, `LICENSE` are its own; everything else is a generated copy of the library | GPL-3.0-or-later (own files); the copied library files stay Apache-2.0 |
+| `packages/qgis-puppeteer/` | inside the plugin folder | Apache-2.0 |
+| `packages/pytest-qgis-puppeteer/` | inside the plugin folder (`for_python/`) | Apache-2.0 |
+| `plugins/qgis_puppeteer/` | QGIS Plugin Repository. The ready-to-copy plugin folder: `qgis_plugin/`, `metadata.txt`, `icon.png`, `LICENSE` and the two scripts in `for_python/` are its own; everything else is a generated copy of the two packages | GPL-3.0-or-later (own files); the copied library files stay Apache-2.0 |
 | `plugins/tests/` | — (tests for the plugin) | GPL-3.0-or-later |
 | `docs/architecture/` | — | Project docs (ADRs) |
 | `examples/` | — | Sample scripts and tests |
 
-The two PyPI packages and the QGIS plugin share the same git repository.
+Users install only the QGIS plugin (ADR-0008). The two packages are its source and
+are not published on PyPI.
 
 QGIS imports a plugin by its folder name, so the plugin folder has to *be*
 the `qgis_puppeteer` package. `plugins/qgis_puppeteer/` is therefore committed
@@ -203,10 +204,10 @@ The maintainer cuts releases. Process:
 
 1. Bump version in all three places: `packages/qgis-puppeteer/pyproject.toml`,
    `packages/pytest-qgis-puppeteer/pyproject.toml`,
-   `plugins/qgis_puppeteer/metadata.txt`.
+   `plugins/qgis_puppeteer/metadata.txt`. Then run `scripts/sync_plugin.py`.
 2. Move `[Unreleased]` notes under a new `[X.Y.Z]` section in `CHANGELOG.md`.
 3. Tag `vX.Y.Z` on `main` after merging from `dev`.
-4. PyPI publish workflow (TBD) runs on tag.
+4. Upload the plugin folder as a zip to the QGIS Plugin Repository.
 
 ## License
 

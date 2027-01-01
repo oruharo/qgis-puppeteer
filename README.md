@@ -25,11 +25,14 @@ See [docs/architecture/0001-qgis-puppeteer-architecture.md](docs/architecture/00
 
 | Package | Distributed via | Role | License |
 |---|---|---|---|
-| [qgis-puppeteer](packages/qgis-puppeteer/) | PyPI | Core: Hub / Worker / Client / MCP gateway (no dependencies) | Apache-2.0 |
-| [pytest-qgis-puppeteer](packages/pytest-qgis-puppeteer/) | PyPI | Pytest plugin for E2E testing QGIS | Apache-2.0 |
-| [QGIS Puppeteer plugin](plugins/qgis_puppeteer/) | QGIS Plugin Repo | QGIS plugin: everything needed to use QGIS from Claude. The folder is self-contained: it carries a copy of the `qgis_puppeteer` library | GPL-3.0-or-later |
+| [qgis-puppeteer](packages/qgis-puppeteer/) | inside the plugin | Core: Hub / Worker / Client / MCP gateway (no dependencies) | Apache-2.0 |
+| [pytest-qgis-puppeteer](packages/pytest-qgis-puppeteer/) | inside the plugin | Pytest plugin for E2E testing QGIS | Apache-2.0 |
+| [QGIS Puppeteer plugin](plugins/qgis_puppeteer/) | QGIS Plugin Repo | The one thing to install. The folder is self-contained: it carries copies of both packages above | GPL-3.0-or-later |
 
 ## Quick start
+
+The QGIS plugin is the only thing of this project that you install, for Claude, for pytest and
+for your own scripts.
 
 ### For Claude Desktop users
 
@@ -51,24 +54,16 @@ The configuration names one launcher file outside the QGIS profiles, and the plu
 file pointing at an installed copy of itself, so adding or removing QGIS versions and profiles
 does not break it.
 
-Do not `pip install qgis-puppeteer` into QGIS's Python: if anything imports that copy before
-QGIS loads the plugin, it hides the plugin (the plugin then refuses to load and says where the
-other copy is). Install the PyPI package only on a machine without QGIS, or inside WSL, to
-reach a QGIS elsewhere ([User Guide](docs/user-guide.md)).
+To reach a QGIS on another machine, or the one on Windows from WSL, see the
+[User Guide](docs/user-guide.md).
 
 ### For pytest E2E testing
 
-Pre-release (from `dev` branch):
-
-```bash
-pip install "pytest-qgis-puppeteer @ git+https://github.com/oruharo/qgis-puppeteer.git@dev#subdirectory=packages/pytest-qgis-puppeteer"
-```
-
-After PyPI publication:
-
-```bash
-pip install pytest-qgis-puppeteer
-```
+1. Install the QGIS Puppeteer plugin as above.
+2. Install pytest in your project's Python environment (`pip install pytest`).
+3. In QGIS, choose *Plugins → QGIS Puppeteer → Copy pytest setup command*, and run what it
+   copied in that environment, once. It lets the environment read the plugin's `for_python`
+   folder; nothing is downloaded or copied, and updating the plugin updates both sides.
 
 In your project's `pyproject.toml`:
 ```toml

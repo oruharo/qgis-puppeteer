@@ -61,7 +61,7 @@ ignore = [
 "packages/qgis-puppeteer/tests/test_integration_hub_client.py" = ["B017"]
 
 [tool.pyright]
-include = ["packages", "plugins/qgis_puppeteer/qgis_plugin", "plugins/tests", "scripts", "examples"]
+include = ["packages", "plugins/qgis_puppeteer/qgis_plugin", "plugins/qgis_puppeteer/for_python/*.py", "plugins/tests", "scripts", "examples"]
 typeCheckingMode = "standard"
 # CI は Linux でも手元の Windows でも同じ結果にする
 pythonVersion = "3.10"

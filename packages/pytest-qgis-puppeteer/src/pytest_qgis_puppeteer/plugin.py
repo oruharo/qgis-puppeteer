@@ -55,7 +55,7 @@ import sys
 import threading
 import time
 import warnings
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405  # 読むのは自分の書いた junit xml だけ
 from collections.abc import Callable, Generator, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -64,6 +64,7 @@ from typing import Any
 
 import pytest
 from qgis_puppeteer.hub_file import HubFileInfo
+from qgis_puppeteer.hub_spawn import windows_tool_path
 
 from pytest_qgis_puppeteer import _leftover, _message_check
 from pytest_qgis_puppeteer._action_recorder import ActionRecorder
@@ -997,7 +998,8 @@ def _env_testsuites(entry: _EnvJunitEntry) -> list[ET.Element]:
             )
         ]
     try:
-        child_root = ET.parse(entry.path).getroot()
+        # 自分で起こした子の pytest が書いた junit xml だけを読む
+        child_root = ET.parse(entry.path).getroot()  # nosec B314
     except (OSError, ET.ParseError) as e:
         return [
             _placeholder_suite(
@@ -1391,7 +1393,8 @@ def hub_process(
         str(hub_file),
     ]
     logger.info("Spawning Hub: %s", " ".join(cmd))
-    proc = subprocess.Popen(
+    # 利用者の設定した QGIS の Python で、Hub をシェルを通さずに起こす
+    proc = subprocess.Popen(  # nosec B603
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -1459,8 +1462,9 @@ def _stop_hub(proc: subprocess.Popen[bytes], *, hub_port: int | None) -> None:
     """
     if proc.poll() is None:
         if sys.platform == "win32":
-            subprocess.run(
-                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+            # シェルを通さず、引数は自分で起こしたプロセスの pid だけ
+            subprocess.run(  # nosec B603
+                [windows_tool_path("taskkill"), "/PID", str(proc.pid), "/T", "/F"],
                 check=False,
                 capture_output=True,
             )
@@ -1486,8 +1490,9 @@ def _stop_hub(proc: subprocess.Popen[bytes], *, hub_port: int | None) -> None:
     leftover = _listening_pid(hub_port) if sys.platform == "win32" else None
     if leftover is not None:
         logger.warning("Hub still listening on port %d (pid=%d); killing it", hub_port, leftover)
-        subprocess.run(
-            ["taskkill", "/PID", str(leftover), "/T", "/F"],
+        # シェルを通さず、引数は自分の Hub のポートで待ち受けている pid だけ
+        subprocess.run(  # nosec B603
+            [windows_tool_path("taskkill"), "/PID", str(leftover), "/T", "/F"],
             check=False,
             capture_output=True,
         )
@@ -1518,8 +1523,9 @@ def _wait_port_closed(port: int, *, timeout_s: float) -> bool:
 def _listening_pid(port: int) -> int | None:
     """Windows: 127.0.0.1:port で LISTENING のプロセスの pid（``netstat -ano``）。"""
     try:
-        out = subprocess.run(
-            ["netstat", "-ano", "-p", "TCP"],
+        # シェルを通さず、引数は決まったものだけ
+        out = subprocess.run(  # nosec B603
+            [windows_tool_path("netstat"), "-ano", "-p", "TCP"],
             check=False,
             capture_output=True,
             text=True,

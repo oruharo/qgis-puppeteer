@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from pytest_qgis_puppeteer import plugin
+from qgis_puppeteer.hub_spawn import windows_tool_path
 
 # 日本語版 Windows の netstat。状態の語は言語で訳されることがある（独語版は ABHÖREN）
 _NETSTAT = """
@@ -66,7 +67,7 @@ class TestStopHub:
         monkeypatch.setattr(plugin.sys, "platform", "win32")
         monkeypatch.setattr(plugin, "_wait_port_closed", lambda port, timeout_s: True)
         plugin._stop_hub(_Proc(), hub_port=60150)  # type: ignore[arg-type]
-        assert runs == [["taskkill", "/PID", "4242", "/T", "/F"]]
+        assert runs == [[windows_tool_path("taskkill"), "/PID", "4242", "/T", "/F"]]
 
     def test_a_hub_left_after_its_launcher_died_is_found_by_port(
         self, monkeypatch: pytest.MonkeyPatch, runs: list[list[str]]
@@ -77,7 +78,7 @@ class TestStopHub:
         monkeypatch.setattr(plugin, "_wait_port_closed", lambda port, timeout_s: next(closed))
         monkeypatch.setattr(plugin, "_listening_pid", lambda port: 17700)
         plugin._stop_hub(_Proc(alive=False), hub_port=60150)  # type: ignore[arg-type]
-        assert runs == [["taskkill", "/PID", "17700", "/T", "/F"]]
+        assert runs == [[windows_tool_path("taskkill"), "/PID", "17700", "/T", "/F"]]
 
     def test_warns_when_the_port_stays_open(
         self,

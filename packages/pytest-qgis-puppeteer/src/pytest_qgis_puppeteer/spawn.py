@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Literal
 
 from qgis_puppeteer.client import RegistrationRejectedError, find_rejection
+from qgis_puppeteer.hub_spawn import windows_tool_path
 from qgis_puppeteer.hub_state import LABEL_MAX_LENGTH, validate_label
 from qgis_puppeteer.launcher import (
     ENV_LAUNCH_TOKEN,
@@ -221,7 +222,8 @@ def spawn_qgis(
     # 起動した時刻（#18）。待ちが切れたとき、これより後に作られた子孫だけを
     # 自分の起こした QGIS とみなす。時計の粒度の分だけ少し前に取る
     launched_at = time.time() - 1.0
-    proc = subprocess.Popen(
+    # 利用者の設定した QGIS のコマンドを、シェルを通さずに起こす
+    proc = subprocess.Popen(  # nosec B603
         cmd,
         env=spawn_env,
         stdout=subprocess.PIPE,
@@ -522,7 +524,8 @@ def _wait_for_worker_by_token(
     """
 
     def stop_if_launch_failed() -> None:
-        assert launch is not None
+        if launch is None:
+            return
         returncode = launch.failed_returncode()
         if returncode is not None:
             raise _launch_failed(launch_token, launch, returncode)
@@ -1101,7 +1104,10 @@ def _stop_unlisted_qgis(known: _KnownQgis, *, graceful_timeout_s: float) -> None
             pid,
             known.launch_token,
         )
-        subprocess.run(["taskkill", "/PID", str(pid)], check=False, capture_output=True)
+        # シェルを通さず、引数は Hub に登録のあった QGIS の pid だけ
+        subprocess.run(  # nosec B603
+            [windows_tool_path("taskkill"), "/PID", str(pid)], check=False, capture_output=True
+        )
         if process.wait(graceful_timeout_s):
             return
         logger.warning(
@@ -1218,8 +1224,9 @@ def stop_registered_worker(
 def _force_kill_pid(pid: int) -> None:
     """``pid`` だけを強制終了する（子プロセスは巻き込まない）。"""
     if sys.platform == "win32":
-        subprocess.run(
-            ["taskkill", "/PID", str(pid), "/F"],
+        # シェルを通さず、引数は Hub に登録のあった QGIS の pid だけ
+        subprocess.run(  # nosec B603
+            [windows_tool_path("taskkill"), "/PID", str(pid), "/F"],
             check=False,
             capture_output=True,
         )
@@ -1310,8 +1317,9 @@ def _terminate_worker(proc: subprocess.Popen[bytes], *, graceful_timeout_s: floa
 
     # Windows: taskkill /T で子プロセスごと
     logger.info("Terminating QGIS pid=%d (graceful)", proc.pid)
-    subprocess.run(
-        ["taskkill", "/PID", str(proc.pid), "/T"],
+    # シェルを通さず、引数は自分で起こしたプロセスの pid だけ
+    subprocess.run(  # nosec B603
+        [windows_tool_path("taskkill"), "/PID", str(proc.pid), "/T"],
         check=False,
         capture_output=True,
     )
@@ -1320,8 +1328,8 @@ def _terminate_worker(proc: subprocess.Popen[bytes], *, graceful_timeout_s: floa
         return
     except subprocess.TimeoutExpired:
         pass
-    result = subprocess.run(
-        ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+    result = subprocess.run(  # nosec B603
+        [windows_tool_path("taskkill"), "/PID", str(proc.pid), "/T", "/F"],
         check=False,
         capture_output=True,
     )

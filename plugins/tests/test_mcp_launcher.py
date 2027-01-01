@@ -163,6 +163,12 @@ class TestSetupTexts:
         quoted = "'" + str(Path("/a b/mcp")) + "'"
         assert text == f"claude mcp add --scope user qgis-puppeteer -- {quoted}"
 
+    def test_python_setup_command_names_an_existing_script(self) -> None:
+        plugin = Path(mcp_launcher.__file__).resolve().parent.parent
+        text = mcp_launcher.python_setup_command(plugin, "win32")
+        assert text.startswith('python -I "') and text.endswith('"')
+        assert Path(text.split('"')[1]).is_file()
+
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
 def test_only_the_user_may_change_it(tmp_path: Path) -> None:

@@ -22,7 +22,9 @@ from pathlib import Path
 
 # プラグイン側が正のもの（写しの対象外、トップレベルの名前）。
 # scripts/sync_plugin.py の OWNED と同じ（テストで突き合わせている）
-PLUGIN_OWNED = frozenset({"qgis_plugin", "metadata.txt", "icon.png", "LICENSE", "README.md"})
+PLUGIN_OWNED = frozenset(
+    {"qgis_plugin", "for_python", "metadata.txt", "icon.png", "LICENSE", "README.md"}
+)
 _IGNORED_DIRS = frozenset({"__pycache__"})
 _LENGTH = 12
 

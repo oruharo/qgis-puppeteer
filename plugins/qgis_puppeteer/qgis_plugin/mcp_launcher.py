@@ -192,8 +192,18 @@ def desktop_config(path: Path, platform: str = sys.platform) -> str:
     return json.dumps({"mcpServers": {MCP_SERVER_NAME: server}}, ensure_ascii=False, indent=2)
 
 
+def python_setup_command(plugin_folder: Path, platform: str = sys.platform) -> str:
+    """テストやスクリプトの Python 環境を、このプラグインにつなぐコマンド（ADR-0008 D7）。"""
+    return (
+        f"python -I {_quoted(plugin_folder / 'for_python' / 'qgis_puppeteer_setup.py', platform)}"
+    )
+
+
+def _quoted(path: Path, platform: str) -> str:
+    # 二重引用符は cmd・PowerShell・Git Bash のどれでも通る
+    return f'"{path}"' if platform == "win32" else shlex.quote(str(path))
+
+
 def claude_code_command(path: Path, platform: str = sys.platform) -> str:
     """Claude Code に登録するコマンド。"""
-    # 二重引用符は cmd・PowerShell・Git Bash のどれでも通る
-    quoted = f'"{path}"' if platform == "win32" else shlex.quote(str(path))
-    return f"claude mcp add --scope user {MCP_SERVER_NAME} -- {quoted}"
+    return f"claude mcp add --scope user {MCP_SERVER_NAME} -- {_quoted(path, platform)}"

@@ -2,7 +2,6 @@
 
 Pytest plugin for E2E testing QGIS via [qgis-puppeteer](https://github.com/oruharo/qgis-puppeteer/tree/main/packages/qgis-puppeteer).
 
-[![PyPI](https://img.shields.io/pypi/v/pytest-qgis-puppeteer.svg)](https://pypi.org/project/pytest-qgis-puppeteer/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 
 ## Features
@@ -19,11 +18,12 @@ Pytest plugin for E2E testing QGIS via [qgis-puppeteer](https://github.com/oruha
 
 ## Installation
 
-```bash
-pip install pytest-qgis-puppeteer
-```
+This package is distributed inside the QGIS Puppeteer plugin, not on PyPI.
 
-You also need the QGIS Puppeteer plugin inside QGIS. `qgis-puppeteer` core is installed as a dependency, in your test environment (not in QGIS).
+1. Install the QGIS Puppeteer plugin in QGIS.
+2. Install pytest in your test environment: `pip install pytest`.
+3. In QGIS, choose *Plugins → QGIS Puppeteer → Copy pytest setup command* and run what it copied
+   in that environment, once.
 
 ## Configuration
 

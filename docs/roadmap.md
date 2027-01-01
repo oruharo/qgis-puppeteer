@@ -48,7 +48,7 @@
 
 | タスク | 工数 | カテゴリ | 内容 |
 |--------|------|----------|------|
-| **PyPI publish workflow** | 1d | （リリース運用） | `packages/*` を PyPI に公開する GitHub Actions release workflow。tag 駆動 |
+| **プラグインの zip と公開の手順** | 1d | （リリース運用） | `plugins/qgis_puppeteer/` を zip にして QGIS Plugin Repository に上げる手順。PyPI には公開しない（ADR-0008 D7） |
 | **pytest-xdist 実機検証** | 2d | ⚡ 規模 | 並列実行下の Hub/QGIS 隔離テスト・課題抽出 |
 | **ADR-0003 env 並列実行** | 2d | ⚡ 規模 | `--env=all` 下で env を並列に走らせる（xdist 検証と併せて判断） |
 
@@ -80,7 +80,7 @@
 
 「次に何が困るか」を起点に並べています。
 
-1. **PyPI publish workflow** — 0.1.0 を実際に配布するなら最初に必要。tag 駆動の release workflow を整える。
+1. **プラグインの zip と公開の手順** — 0.1.0 を配布するなら最初に必要（ADR-0008 D7）。
 2. **xdist 実機検証 + env 並列** — 大規模 env 運用に着手したいケースが出てきた時にまとめて。並列の壁（Hub の状態、QGIS の Qt 多重起動）を実機で叩いてから設計判断。
 3. **push event / deferred mode** — poll ベースで困るユースケース（長時間処理、リアルタイム監視）が具体化してから。プロトコル拡張なので互換性に注意。
 4. **Flaky 検出 / Summary HTML / 動画録画 / remote** — どれも「あれば便利」系。具体的な要望に応じて優先度を上げる。

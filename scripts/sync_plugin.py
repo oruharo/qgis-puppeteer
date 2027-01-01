@@ -8,6 +8,13 @@ QGIS プラグインのフォルダ名は `qgis_puppeteer` で、QGIS はそれ�
 - 正: `plugins/qgis_puppeteer/` のうちプラグイン固有のもの（`OWNED`、GPL）
 - 写し: `plugins/qgis_puppeteer/` の残り全部（このスクリプトが作る）
 
+`for_python/` は、QGIS の外の Python（pytest や利用者のスクリプト）に見せるフォルダ
+（ADR-0008 D7）。入口の 2 つのファイルはプラグイン側が正で、
+
+- `for_python/pytest_qgis_puppeteer/` は `packages/pytest-qgis-puppeteer` の写し
+- `for_python/pytest_qgis_puppeteer-<版>.dist-info/` は、pytest がプラグインとして
+  見つけるための名札で、このスクリプトが作る
+
 とし、`plugins/qgis_puppeteer/` をそのまま QGIS のプラグインディレクトリへ
 コピーできる完成形として commit しておく。写しを手で編集しないこと。
 
@@ -19,7 +26,7 @@ usage (repo root):
 
 from __future__ import annotations
 
-import shutil
+import re
 import sys
 from pathlib import Path
 
@@ -27,25 +34,44 @@ REPO = Path(__file__).resolve().parent.parent
 SRC = REPO / "packages" / "qgis-puppeteer" / "src" / "qgis_puppeteer"
 DST = REPO / "plugins" / "qgis_puppeteer"
 # プラグイン側が正のもの（写しの対象外。トップレベルの名前）
-OWNED = frozenset({"qgis_plugin", "metadata.txt", "icon.png", "LICENSE", "README.md"})
+OWNED = frozenset({"qgis_plugin", "for_python", "metadata.txt", "icon.png", "LICENSE", "README.md"})
+PYTEST_NAME = "pytest_qgis_puppeteer"
+PYTEST_SRC = REPO / "packages" / "pytest-qgis-puppeteer" / "src" / PYTEST_NAME
+FOR_PYTHON = DST / "for_python"
+FOR_PYTHON_OWNED = frozenset({"qgis_puppeteer.py", "qgis_puppeteer_setup.py"})
 IGNORED_DIRS = frozenset({"__pycache__"})
 
 
-def _files(root: Path, *, skip_owned: bool) -> dict[str, Path]:
-    found: dict[str, Path] = {}
+def _files(root: Path, *, skip: frozenset[str] = frozenset()) -> dict[str, bytes]:
+    """``root`` の中のファイル。``skip`` はトップレベルの名前。"""
+    found: dict[str, bytes] = {}
     for path in root.rglob("*"):
         rel = path.relative_to(root)
-        if not path.is_file() or IGNORED_DIRS & set(rel.parts):
+        if not path.is_file() or IGNORED_DIRS & set(rel.parts) or rel.parts[0] in skip:
             continue
-        if skip_owned and rel.parts[0] in OWNED:
-            continue
-        found[rel.as_posix()] = path
+        found[rel.as_posix()] = path.read_bytes()
     return found
 
 
-def _normalized(path: Path) -> bytes:
+def _normalized(content: bytes) -> bytes:
     # 改行は checkout の設定（autocrlf）で変わるので、中身の比較からは外す
-    return path.read_bytes().replace(b"\r\n", b"\n")
+    return content.replace(b"\r\n", b"\n")
+
+
+def _for_python() -> dict[str, bytes]:
+    """`for_python/` のうち、このスクリプトが作るもの。"""
+    found = {f"{PYTEST_NAME}/{rel}": content for rel, content in _files(PYTEST_SRC).items()}
+    version = re.search(r'__version__ = "(.+)"', (SRC / "_version.py").read_text(encoding="utf-8"))
+    if version is None:
+        raise SystemExit("[sync_plugin] no __version__ in _version.py")
+    info = f"{PYTEST_NAME}-{version[1]}.dist-info"
+    found[f"{info}/METADATA"] = (
+        f"Metadata-Version: 2.1\nName: {PYTEST_NAME.replace('_', '-')}\nVersion: {version[1]}\n"
+    ).encode()
+    found[f"{info}/entry_points.txt"] = (
+        f"[pytest11]\nqgis_puppeteer = {PYTEST_NAME}.plugin\n".encode()
+    )
+    return found
 
 
 def main(argv: list[str]) -> int:
@@ -55,13 +81,16 @@ def main(argv: list[str]) -> int:
         print(f"[sync_plugin] library must not contain plugin-owned names: {sorted(clash)}")
         return 1
 
-    src = _files(SRC, skip_owned=False)
-    dst = _files(DST, skip_owned=True)
+    src = _files(SRC)
+    src |= {f"{FOR_PYTHON.name}/{rel}": content for rel, content in _for_python().items()}
+    dst = _files(DST, skip=OWNED)
+    for rel, content in _files(FOR_PYTHON, skip=FOR_PYTHON_OWNED).items():
+        dst[f"{FOR_PYTHON.name}/{rel}"] = content
     stale = sorted(set(dst) - set(src))
     changed = sorted(
         rel
-        for rel, path in src.items()
-        if rel not in dst or _normalized(dst[rel]) != _normalized(path)
+        for rel, content in src.items()
+        if rel not in dst or _normalized(dst[rel]) != _normalized(content)
     )
 
     if check:
@@ -78,7 +107,7 @@ def main(argv: list[str]) -> int:
     for rel in changed:
         target = DST / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src[rel], target)
+        target.write_bytes(src[rel])
         print(f"[sync_plugin] copied  {rel}")
     for rel in stale:
         (DST / rel).unlink()

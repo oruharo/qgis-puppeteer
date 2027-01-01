@@ -54,13 +54,14 @@ qgis-puppeteer は QGIS を **WebSocket 経由で外部から操作する** 基�
         [QGIS + QGIS Puppeteer plugin]
 ```
 
-3 つの配布物で構成:
+入れるものは **QGIS Puppeteer プラグイン 1 つ**（フォルダ名 `qgis_puppeteer`、リポジトリの
+`plugins/qgis_puppeteer/`）。中に次のものが全部入っている:
 
-| 配布物 | 役割 | ライセンス |
+| 中身 | 役割 | ライセンス |
 |---|---|---|
-| `qgis-puppeteer`（PyPI） | コア（Hub / Worker / AutomationClient / MCP gateway） | Apache-2.0 |
-| `pytest-qgis-puppeteer`（PyPI） | pytest 用ヘルパ（Locator / fixture / 診断バンドル） | Apache-2.0 |
-| QGIS Puppeteer プラグイン（フォルダ名 `qgis_puppeteer`） | QGIS 内で動く Worker と、Claude が使う MCP gateway。リポジトリの `plugins/qgis_puppeteer/`。コアの写しを含むので単体で動く | GPL-3.0-or-later（写しの部分は Apache-2.0） |
+| `qgis_puppeteer` | コア（Hub / Worker / AutomationClient / MCP gateway） | Apache-2.0 |
+| `for_python/pytest_qgis_puppeteer` | pytest 用ヘルパ（Locator / fixture / 診断バンドル） | Apache-2.0 |
+| `qgis_plugin` | QGIS のプラグインとしての部分 | GPL-3.0-or-later |
 
 ペルソナ別の入り口:
 
@@ -77,9 +78,6 @@ qgis-puppeteer は QGIS を **WebSocket 経由で外部から操作する** 基�
 - QGIS 3.34 以上（QGIS 4 を含む）
 - pytest・スクリプトから使うなら、QGIS の外の Python 3.10 以上（Claude から使うだけなら
   要らない）
-
-`qgis-puppeteer` と `pytest-qgis-puppeteer` はまだ PyPI に公開していない。下の
-GitHub から入れるコマンドを使う。
 
 ### 共通: QGIS plugin の配置
 
@@ -98,7 +96,7 @@ QGIS Puppeteer プラグインを QGIS に組み込む（必須）:
 プラグインのフォルダが `qgis_puppeteer` パッケージ一式を含み、標準ライブラリと QGIS に
 付いてくる Qt だけで動くので、QGIS の Python に追加で入れるものは無い。
 
-**QGIS の Python に `pip install qgis-puppeteer` しないこと。** QGIS は
+**QGIS の Python に別の `qgis_puppeteer` を入れないこと。** QGIS は
 プラグインフォルダを sys.path の先頭に足してから `import qgis_puppeteer` するので、
 普通はプラグインが読まれる。ただし、それより前に別の `qgis_puppeteer`（QGIS の
 site-packages、user site、ホストアプリの vendor 等にあるもの）が import されて
@@ -111,22 +109,30 @@ site-packages、user site、ホストアプリの vendor 等にあるもの）�
 ほかに入れるものは無い。MCP gateway もプラグインの中にあり、QGIS に付いてくる Python で
 動く。[Quickstart: Claude Desktop](#quickstart-claude-desktop) へ。
 
-QGIS の無い機械や WSL の中の Claude から操作するときだけ、そこの Python（3.10 以上）に
-gateway を入れる（[別の機械・WSL から操作する](#remote)）:
+### pytest・スクリプトの作者向け
 
-```bash
-pip install "qgis-puppeteer @ git+https://github.com/oruharo/qgis-puppeteer.git@dev#subdirectory=packages/qgis-puppeteer"
-```
+<a id="connect-python"></a>
 
-### pytest E2E 作者向け
+テストやスクリプトを動かす Python 環境（3.10 以上。venv を勧める）に、プラグインの中の
+部品を見せる:
 
-```bash
-pip install "qgis-puppeteer @ git+https://github.com/oruharo/qgis-puppeteer.git@dev#subdirectory=packages/qgis-puppeteer" "pytest-qgis-puppeteer @ git+https://github.com/oruharo/qgis-puppeteer.git@dev#subdirectory=packages/pytest-qgis-puppeteer"
-```
+1. pytest を使うなら、その環境に pytest を入れる（`pip install pytest`、8.4 以上）
+2. QGIS のメニューの **プラグイン → QGIS Puppeteer → Copy pytest setup command** を選び、
+   コピーされたコマンドを、その環境を有効にしたターミナルで 1 度実行する。Windows の
+   既定の場所なら次のもの:
+   ```bat
+   python -I "%APPDATA%\QGIS\QGIS3\profiles\default\python\plugins\qgis_puppeteer\for_python\qgis_puppeteer_setup.py"
+   ```
 
-2 つを 1 つのコマンドで入れる。pip は `pytest-qgis-puppeteer` が依存する
-`qgis-puppeteer` を PyPI に探すので、`pytest-qgis-puppeteer` だけでは入らない。
-PyPI に公開したあとは `pip install pytest-qgis-puppeteer` で入る。
+その環境に `qgis_puppeteer.pth` が 1 つでき、プラグインの `for_python` フォルダが見えるように
+なる。`import qgis_puppeteer` と、pytest の `qgis` fixture が使える。
+
+- 何もコピーしないので、プラグインを更新すれば pytest 側も同じ版になる。
+- 環境（venv）を作り直したとき、別のプロファイルのプラグインに替えるとき、つないだ
+  プロファイルを消したときは、もう 1 度実行する。CI では、環境を作ったあとの手順に入れる。
+- pip で入れた `qgis-puppeteer` が残っている環境では、そちらが使われてしまうので断る。
+  表示されるコマンドで消してから実行する。
+- つなぐのをやめるには、同じコマンドに `--remove` を付ける。
 
 ## Quickstart: Claude Desktop
 
@@ -218,7 +224,8 @@ Claude や pytest を介さず、自動化スクリプトから直接 QGIS を�
 
 ### 1. QGIS を起動
 
-QGIS Puppeteer プラグインを有効化した QGIS を起動しておく。Hub は自動 spawn。
+QGIS Puppeteer プラグインを有効化した QGIS を起動しておく。Hub は自動 spawn。スクリプトを
+動かす Python 環境は、プラグインにつないでおく（[インストール](#connect-python)）。
 
 ### 2. スクリプト
 
@@ -280,17 +287,12 @@ MCP のツールで、スクリプトからは呼べない）。
 
 QGIS の E2E テスト（モーダル操作含む）を書く。
 
-### 1. プロジェクトに依存追加
+### 1. プロジェクトの用意
 
+テストを動かす Python 環境を、プラグインにつないでおく（[インストール](#connect-python)）。
 `pyproject.toml`:
 
 ```toml
-[project.optional-dependencies]
-e2e = [
-  "pytest-qgis-puppeteer>=0.1.0",
-]
-# PyPI 公開前は、[インストール] のコマンドで先に入れておく（pip は入っているものを使う）
-
 [tool.pytest.ini_options]
 qgis_bin = "C:/Program Files/QGIS 3.34.6/bin/qgis-ltr-bin.exe"
 qgis_args = ["--profile", "test"]
@@ -2736,10 +2738,17 @@ QGIS を起こす前に（動いていれば全部閉じてから）、QGIS 付�
 写し方は問わない（共有フォルダ、`scp` など）。写した先を `QPUPPETEER_HUB_FILE` で指す:
 
 - **Claude Desktop**: `claude_desktop_config.json` の gateway の `env` に
-  `"QPUPPETEER_HUB_FILE": "C:\\Users\\<名前>\\qgis-vm-hub.json"`
+  `"QPUPPETEER_HUB_FILE": "C:\\Users\\<名前>\\qgis-vm-hub.json"`。操作する側の機械に QGIS が
+  無ければ、プラグインのフォルダ `qgis_puppeteer` を写し、そこの Python（3.10 以上、ほかに
+  入れるものは無い）で起こす:
+  ```json
+  "command": "python",
+  "args": ["-I", "C:\\Users\\<名前>\\qgis_puppeteer\\_mcp_bootstrap.py"]
+  ```
 - **Python スクリプト**: `AutomationClient(hub_file=r"C:\Users\<名前>\qgis-vm-hub.json")`、
-  または環境変数
-- **pytest**: 環境変数を立てて dev モードで走らせる:
+  または環境変数。QGIS が無ければ、写したフォルダの `for_python/qgis_puppeteer_setup.py` で
+  [環境をつなぐ](#connect-python)
+- **pytest**: 同じように環境をつなぎ、環境変数を立てて dev モードで走らせる:
 
   ```bash
   export QPUPPETEER_HUB_FILE=~/qgis-vm-hub.json
@@ -2776,6 +2785,13 @@ Windows で 1 の `--listen` の Hub を起こし、その `remote\hub.json` を
 
 ```bash
 export QPUPPETEER_HUB_FILE=/mnt/c/Users/<名前>/AppData/Local/qgis_puppeteer/remote/hub.json
+```
+
+プラグインのフォルダも、写さずに `/mnt/c` から使える。WSL の中の環境は次でつなぐ（gateway なら
+`python3 -I <フォルダ>/_mcp_bootstrap.py` を Claude に登録する）:
+
+```bash
+python -I "/mnt/c/Users/<名前>/AppData/Roaming/QGIS/QGIS3/profiles/default/python/plugins/qgis_puppeteer/for_python/qgis_puppeteer_setup.py"
 ```
 
 - WSL の既定のネットワーク（NAT モード）では、WSL から Windows の 127.0.0.1 に
@@ -3171,15 +3187,10 @@ coverage が有効化される。
    （指定されたパスが見つかりません）— 起動ファイルは QGIS を起こしたときに作られ、
    指している QGIS やプロファイルを消したときも、次に QGIS を起こせば直る
    （[起動ファイル](#mcp-launcher)）。プラグインが有効な QGIS を 1 度起こす
-2. `spawn python ENOENT` や `No module named 'qgis_puppeteer'`（gateway を `pip install` した
-   とき）— `command` の
-   `python` が、`pip install` した Python と違う。Claude Desktop は PATH で最初に
-   見つかった `python` を使う。入れた Python で次を実行し、出たパスを `command` に書く:
+2. `spawn python ENOENT`（QGIS の無い機械で、`command` に `python` と書いたとき）— Claude
+   Desktop の PATH に `python` が無い。ターミナルで次を実行し、出たパスを `command` に書く:
    ```bat
    python -c "import sys; print(sys.executable)"
-   ```
-   ```json
-   "command": "C:/Users/<you>/AppData/Local/Programs/Python/Python312/python.exe",
    ```
 3. 起動したあとすぐ落ちる — gateway 自身のログ `<TEMP>/qgis_puppeteer/gateway.log`
    （`QPUPPETEER_GATEWAY_LOG`）を見る
@@ -3247,8 +3258,9 @@ the same version)」。MCP ツールなら `hub_unreachable` で、`details.reas
 
 **対処**: 全部を同じ版にそろえる。
 
-- QGIS のプラグインのフォルダ、pytest の環境の `qgis-puppeteer` /
-  `pytest-qgis-puppeteer`、MCP gateway（`uvx --from` の先）
+- QGIS が読むプラグインのフォルダ、pytest の環境が[つないだ](#connect-python)プラグインの
+  フォルダ、MCP gateway（[起動ファイル](#mcp-launcher)の指すフォルダ）。1 つのフォルダに
+  そろえれば、ずれない
 - Hub は、それを起こしたものの版で動く。QGIS のプラグインが起こした Hub はプラグインの
   フォルダの版、pytest が起こした Hub は pytest の環境の版、`--listen` の Hub は
   `_hub_bootstrap.py` を走らせたフォルダの版。古い版の Hub が残っていれば止める
@@ -3815,15 +3827,14 @@ Issue / PR: <https://github.com/oruharo/qgis-puppeteer/issues>
 
 | プロセス | コードの出どころ | 新しくなるのは |
 |---|---|---|
-| MCP gateway | [起動ファイル](#mcp-launcher)の指すプラグインのフォルダ。`pip install` したものや `uvx --from ...@dev` を Claude の設定に書いたなら、それ | **MCP クライアントのセッションを張り直したとき**。セッション開始時に取得したものに固定される |
+| MCP gateway | [起動ファイル](#mcp-launcher)の指すプラグインのフォルダ | **MCP クライアントのセッションを張り直したとき**。セッション開始時に取得したものに固定される |
 | Hub | プラグインが auto-spawn。プラグインと同じ `qgis_puppeteer` のコピーで動く | Hub プロセスを kill したとき。Worker が数秒で新しい Hub を立て直して再接続する。MCP クライアントが繋がっている間は idle 終了しないので、放っておくと古いまま |
 | Worker（プラグイン） | QGIS のプラグインフォルダ（`QGIS_PLUGINPATH` 等）の `qgis_puppeteer` | QGIS を起動し直したとき |
 
 手順:
 
-1. コードを更新する。`pip install` で入れた gateway は入れ直す（`uvx --from ...@dev` は
-   新しいセッションで最新の commit を取る）。プラグインのフォルダは、コピーで入れたなら
-   新しいものをコピーし直す（ジャンクションなら `git pull` で済む）
+1. プラグインのフォルダを更新する。コピーで入れたなら新しいものをコピーし直す
+   （ジャンクションなら `git pull` で済む）
 2. Hub プロセスを止める。プラグインが起こした Hub の pid は、Hub ファイル
    （既定 `%LOCALAPPDATA%\qgis_puppeteer\hub.json`）の `pid` にある:
    ```powershell
@@ -3888,21 +3899,6 @@ QGIS のプラグインのフォルダはライブラリの写しで、版や co
 - MCP の gateway は、起動時に名乗る 1 行に自分の指紋を入れる（`fingerprint …`）。
   `qgis_list_instances` の `source_fingerprint` と比べる
 
-片側にしか入っていない修正は効かないので、pytest 側に入れる `qgis-puppeteer` /
-`pytest-qgis-puppeteer` と QGIS のプラグインのフォルダは、同じ commit からそろえる。
-
-### `uvx --from <ローカルディレクトリ>` は src の変更で再ビルドしない
-
-チェックアウトなどローカルのフォルダを `uvx --from` に渡すと、uvx はその環境を
-キャッシュして **src が変わっても作り直さない**（uv 0.8 で確認。pyproject.toml
-を書き換えても気づかない）。`git pull` で更新したつもりが古いビルドのまま、
-が起きる。回避:
-
-- `uvx --reinstall-package qgis-puppeteer --from <dir> ...`（毎回ビルド、数秒）
-- または git スペック `--from "qgis-puppeteer[mcp] @ git+...@dev#subdirectory=..."`
-  （commit が変われば作り直す）
-- `uv run --project <dir>` なら `[tool.uv] cache-keys` で src の変更に追従する
-
-`--with mcp` は上限なしで最新の mcp を連れてくるので、`[mcp]` extra
-（`mcp>=2,<3`）で入れること。
+片側にしか入っていない修正は効かないので、pytest の環境は、テストの QGIS が読むのと同じ版の
+プラグインに[つなぐ](#connect-python)。
 

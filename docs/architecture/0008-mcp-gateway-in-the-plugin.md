@@ -55,8 +55,8 @@ Claude から QGIS を操作するには、いま次の 2 つが要る。
 ### D1. gateway は標準ライブラリだけで動かす
 
 `mcp` と `pydantic` への依存をやめ、MCP のサーバー側を自分で持つ
-（`qgis_puppeteer/gateways/` の下の 1 モジュール）。**PyPI から入れた gateway も同じコードで動く。**
-SDK 版と自前版の 2 つを持たない。`[mcp]` extra は無くす。
+（`qgis_puppeteer/gateways/` の下の 1 モジュール）。SDK 版と自前版の 2 つは持たない。
+`[mcp]` extra は無くす。
 
 持つ範囲は、gateway が使う分だけにする。
 
@@ -145,15 +145,29 @@ JSON の設定では `%LOCALAPPDATA%` は展開されないので、利用者は
 
 `mcp` の新しい版が出たら、開発時の依存の更新でテストが食い違いを知らせる。
 
-### D7. 配り方
+### D7. 利用者が入れるものは、QGIS プラグイン 1 つにする
 
 | 使い方 | 入れるもの |
 |---|---|
 | Claude から、同じ機械の QGIS を操作する | QGIS プラグインだけ |
-| QGIS の無い機械や WSL の中の Claude から操作する | その機械に `pip install qgis-puppeteer`（QGIS の機械にはプラグイン） |
-| pytest で E2E テストを書く | `pip install pytest-qgis-puppeteer` とプラグイン |
+| pytest で E2E テストを書く、自分のスクリプトから操作する | QGIS プラグインと、pytest。その環境をプラグインに 1 度つなぐ |
+| QGIS の無い機械や WSL の中から操作する | プラグインのフォルダの写し（WSL なら `/mnt/c` のものをそのまま） |
 
-pytest は QGIS の外の Python で動き、利用者のテスト環境に入るものなので、PyPI に残す。
+`qgis-puppeteer` と `pytest-qgis-puppeteer` は **PyPI に公開しない**。リポジトリの `packages/` は、
+プラグインに入れる写しの元として残す。
+
+pytest は QGIS の外の Python で動く。そこで、プラグインに `for_python/` を置き、利用者の環境には
+それを見せるだけにする。
+
+- `for_python/pytest_qgis_puppeteer/`：pytest 用の部品の写し（`scripts/sync_plugin.py` が作る）
+- `for_python/qgis_puppeteer.py`：`import qgis_puppeteer` を、プラグインのフォルダのものにする。
+  プラグインの置き場そのものを `sys.path` に足すと、隣のプラグインのフォルダ名がほかの
+  パッケージを隠しうるので、足さない
+- `for_python/*.dist-info/`：pytest がプラグインとして自動で見つけるための名札
+- `for_python/qgis_puppeteer_setup.py`：利用者の環境の Python で 1 度実行すると、`for_python/` を
+  指す `.pth` を書く。プラグインのメニューから、このコマンドをコピーできる
+
+利用者の環境にコードをコピーしないので、プラグインを更新すれば pytest 側も同じ版になる。
 
 ## Consequences
 
@@ -162,8 +176,9 @@ pytest は QGIS の外の Python で動き、利用者のテスト環境に入�
 - Claude から使うのに入れるものが、プラグイン 1 つになる。Python・pip・uv の知識が要らない。
 - プラグインを更新すれば gateway も更新される。版がずれにくい。
 - QGIS の版やプロファイルを足しても消しても、Claude の設定を書き直さなくてよい。
-- PyPI の `qgis-puppeteer` の依存が無くなり、利用者のテスト環境のほかのパッケージと
-  ぶつからない。
+- pytest とスクリプトから使うのにも、このプロジェクトのものはプラグインだけで済む。QGIS の中と
+  外の版がずれにくい。公開と版上げの作業が 1 か所になる。
+- 依存が無いので、利用者のテスト環境のほかのパッケージとぶつからない。
 
 ### Negative / トレードオフ
 
@@ -173,6 +188,9 @@ pytest は QGIS の外の Python で動き、利用者のテスト環境に入�
   対応を書く必要がある。
 - ドメインの拡張のために自分の MCP サーバーを書く人（ADR-0001 §12.4 パターン A）は、これまで
   `[mcp]` extra で入っていた SDK を自分で入れる。
+- テストの環境を作り直すたびに、つなぐコマンドを実行し直す。`pyproject.toml` の依存には書けない。
+  CI では、プラグインのフォルダを用意する手順も要る。
+- プラグインに、QGIS の中では使わない pytest 用のコードが入る（約 400 KB）。
 - 起動ファイルの指す QGIS を消すと、次にほかの QGIS を起こすまで Claude からつながらない。
 - プラグインを無効にしても消しても、起動ファイルは残る（数百バイト）。消し方を文書に書く。
 
@@ -198,7 +216,8 @@ Windows の QGIS 3.34・3.44・4.4 と、公式の SDK のクライアント・C
 1. WebSocket クライアントを入れ、`websockets` を開発時だけの依存にする（D2、D3、D6）
 2. MCP サーバーを入れ、`mcp` と `pydantic` を開発時だけの依存にする（D1、D6）
 3. 起動ファイルとメニューを入れ、Claude Desktop と 3 つの OS で確かめる（D4、D5）
-4. ユーザーガイドと README、ADR-0001 §1 を書き直す（D7）
+4. pytest 用の部品をプラグインに入れ、つなぐコマンドとメニューを足す（D7）
+5. ユーザーガイドと README、ADR-0001 §1 を書き直す
 
 段階ごとにテストが通り、途中で止めても、いまの配り方のまま使える。
 
@@ -216,6 +235,10 @@ Windows の QGIS 3.34・3.44・4.4 と、公式の SDK のクライアント・C
 - **プラグインでは自前、PyPI では `websockets` を使う**：E2E テストは実績のあるライブラリのまま
   になる。同じ `AutomationClient` の下で 2 つの実装が動き、例外や切断のときの振る舞いを
   そろえ続ける必要がある。D2 のクライアントに不安が残るなら、この案に戻せる。
+- **pytest 用の部品だけ PyPI で配る**：`pyproject.toml` の依存に書ける。配るものが 2 系統になり、
+  QGIS の中と外の版合わせが利用者に残る。
+- **pytest を QGIS 付属の Python で動かす**：環境を 1 つにできる。QGIS の Python に利用者のテストの
+  依存を入れることになり、QGIS を更新すると消える。
 - **Hub に MCP を直接話させる（HTTP）**：Claude 側のプロセスが要らなくなる。Qt だけで HTTP の
   サーバーを書くことになり、認証もブラウザからの要求への備えも新しく要る。
 - **Claude の設定に、プラグインの中のパスを直接書く**：起動ファイルが要らない。QGIS の版や

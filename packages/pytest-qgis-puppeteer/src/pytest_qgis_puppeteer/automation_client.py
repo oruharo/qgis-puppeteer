@@ -1421,8 +1421,8 @@ class E2EAutomationClient:
         try:
             yield registered
         finally:
-            if self.unregister_dialog_handler(registered, instance=instance) and once:
-                assert entry is not None
+            unused = self.unregister_dialog_handler(registered, instance=instance) and once
+            if unused and entry is not None:
                 warnings.warn(
                     QgisUnusedDialogHandlerWarning(_unused_message(entry, "the with block")),
                     stacklevel=3,
@@ -1618,8 +1618,7 @@ class E2EAutomationClient:
         while time.monotonic() < deadline:
             snap = self.snapshot_ui(include_main_window=True, instance=instance)
             modal = read_window("modal", snap)
-            if evaluate_window("modal", modal, title_contains):
-                assert modal is not None
+            if modal is not None and evaluate_window("modal", modal, title_contains):
                 return modal
             time.sleep(poll_interval_s)
         raise TimeoutError(
@@ -1670,8 +1669,7 @@ class E2EAutomationClient:
         while time.monotonic() < deadline:
             popup = read_window("popup", self.snapshot_ui(instance=instance))
             # 題名の & を除いても比べる（"&Layer" を "Layer" で待てる）
-            if evaluate_window("popup", popup, title_contains):
-                assert popup is not None
+            if popup is not None and evaluate_window("popup", popup, title_contains):
                 return popup
             time.sleep(poll_interval_s)
         what = "" if title_contains is None else f" with title containing {title_contains!r}"

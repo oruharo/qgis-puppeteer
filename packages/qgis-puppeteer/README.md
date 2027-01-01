@@ -2,7 +2,6 @@
 
 Control QGIS from Claude Desktop, pytest, or any Python script via WebSocket.
 
-[![PyPI](https://img.shields.io/pypi/v/qgis-puppeteer.svg)](https://pypi.org/project/qgis-puppeteer/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 
 ## Features
@@ -16,40 +15,15 @@ Control QGIS from Claude Desktop, pytest, or any Python script via WebSocket.
 
 ## Installation
 
-```bash
-pip install qgis-puppeteer
-```
+This package is distributed inside the QGIS Puppeteer plugin, not on PyPI. Install the plugin
+(QGIS 3.34+ or QGIS 4); `plugins/qgis_puppeteer/` in the repository carries a copy of this package.
 
-You also need:
-- QGIS 3.34+ or QGIS 4
-- The QGIS Puppeteer plugin (install via QGIS Plugin Manager, or download from [QGIS Plugin Repo](https://plugins.qgis.org/)).
-  The plugin folder (`plugins/qgis_puppeteer/` in the repository) carries a copy of this package
-  plus its own GPL `qgis_plugin/` part, so QGIS needs nothing
-  from pip. Do not `pip install qgis-puppeteer` into QGIS's own Python: that copy would hide
-  the plugin folder
+- **Claude**: *Plugins → QGIS Puppeteer → Copy Claude Desktop configuration* (or *Copy Claude
+  Code command*) in QGIS gives you the configuration. The gateway runs on QGIS's own Python.
+- **pytest and your own scripts**: *Copy pytest setup command* gives you a command to run once in
+  your Python environment (3.10+).
 
-## Usage with Claude Desktop
-
-With the QGIS Puppeteer plugin, you do not need this package: the plugin contains the MCP
-gateway, and *Plugins → QGIS Puppeteer → Copy Claude Desktop configuration* in QGIS gives you
-the configuration.
-
-Use this package for a Claude that runs on a machine without QGIS, or inside WSL. The gateway
-needs nothing besides Python 3.10+. Edit `claude_desktop_config.json`:
-
-```json
-{
-  "mcpServers": {
-    "qgis-puppeteer": {
-      "command": "python",
-      "args": ["-m", "qgis_puppeteer.gateways.mcp"],
-      "env": { "QPUPPETEER_HUB_FILE": "<the remote/hub.json copied from the QGIS machine>" }
-    }
-  }
-}
-```
-
-Now Claude has tools available like:
+Claude then has tools available like:
 - `mcp__qgis-puppeteer__qgis_list_layers`
 - `mcp__qgis-puppeteer__qgis_select_features`
 - `mcp__qgis-puppeteer__qgis_screenshot`

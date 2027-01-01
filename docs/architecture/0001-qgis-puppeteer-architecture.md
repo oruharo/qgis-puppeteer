@@ -99,7 +99,7 @@ Claude Desktop から QGIS を操作するため、以下の構成で MCP 連携
 
 | コンポーネント | 実行環境 | WebSocket ライブラリ | 役割 |
 |---|---|---|---|
-| `McpGateway` | QGIS 付属の Python（プラグインの中のもの）か、`pip install` した Python（ADR-0008） | 標準ライブラリだけの自前のクライアント（`_websocket.py`） | MCP プロトコル実装。`@mcp.tool()` 定義群。Claude Desktop が spawn |
+| `McpGateway` | QGIS 付属の Python。コードはプラグインの中のもの（ADR-0008） | 標準ライブラリだけの自前のクライアント（`_websocket.py`） | MCP プロトコル実装。`@mcp.tool()` 定義群。Claude Desktop が spawn |
 | `Hub` | QGIS の `python.exe` を subprocess 起動 | `PyQt5.QtWebSockets.QWebSocketServer` | 単一ポート listen、ルーティング、ライフサイクル管理 |
 | `Worker` | QGIS の Python（Qt 込み） | `PyQt5.QtWebSockets.QWebSocket` | Hub に dial out、コマンド受信・実行・応答 |
 | `AutomationClient` | 任意の Python 環境 | 標準ライブラリだけの自前のクライアント（`_websocket.py`、ADR-0008） | Hub への WS クライアントラッパ。pytest や外部ツールから利用 |

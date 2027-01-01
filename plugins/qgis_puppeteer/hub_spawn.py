@@ -301,12 +301,12 @@ def _build_popen_kwargs(log_file: Path | None, env: dict[str, str] | None = None
     return kwargs
 
 
-def _taskkill_path() -> str:
-    """Windows の taskkill の絶対パス。
+def windows_tool_path(name: str) -> str:
+    """Windows に付いてくるコマンド（taskkill など）の絶対パス。
 
-    名前だけで起こすと、実行ファイルの検索順で先に見つかった別の taskkill.exe が動きうる。
+    名前だけで起こすと、実行ファイルの検索順で先に見つかった別の同名の exe が動きうる。
     """
-    return os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", "taskkill.exe")
+    return os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", f"{name}.exe")
 
 
 def kill_process_tree(proc: subprocess.Popen[bytes]) -> None:
@@ -323,7 +323,7 @@ def kill_process_tree(proc: subprocess.Popen[bytes]) -> None:
         try:
             # シェルを通さず、引数は自分で起こしたプロセスの pid だけ
             subprocess.run(  # nosec B603
-                [_taskkill_path(), "/PID", str(proc.pid), "/T", "/F"],
+                [windows_tool_path("taskkill"), "/PID", str(proc.pid), "/T", "/F"],
                 check=False,
                 capture_output=True,
                 timeout=10,

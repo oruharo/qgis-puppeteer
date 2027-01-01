@@ -34,6 +34,7 @@ from pytest_qgis_puppeteer.spawn import (
     stop_registered_worker,
 )
 from qgis_puppeteer.client import RegistrationRejectedError
+from qgis_puppeteer.hub_spawn import windows_tool_path
 from qgis_puppeteer.protocol import RejectedRegistration
 
 # ============================================================
@@ -645,7 +646,7 @@ class TestSpawnQgisContextManager:
 
         def _fake_run(cmd: Any, *args: Any, **kwargs: Any) -> Any:
             # Windows: taskkill /PID <pid> ... → 対応する _FakePopen を terminate/kill
-            if isinstance(cmd, list) and len(cmd) >= 3 and cmd[0] == "taskkill":
+            if isinstance(cmd, list) and len(cmd) >= 3 and cmd[0] == windows_tool_path("taskkill"):
                 try:
                     pid = int(cmd[2])
                 except (ValueError, IndexError):
@@ -1248,7 +1249,7 @@ class TestForceKillPid:
         monkeypatch.setattr(spawn_module.sys, "platform", "win32")
         monkeypatch.setattr(spawn_module.subprocess, "run", lambda cmd, **kwargs: calls.append(cmd))
         spawn_module._force_kill_pid(23456)
-        assert calls == [["taskkill", "/PID", "23456", "/F"]]
+        assert calls == [[windows_tool_path("taskkill"), "/PID", "23456", "/F"]]
 
     @pytest.mark.skipif(sys.platform == "win32", reason="SIGKILL is posix only")
     def test_posix_sends_sigkill(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1490,7 +1491,7 @@ class TestStopUnlistedQgis:
         taskkills = self._windows(monkeypatch, handle)
         with caplog.at_level(logging.WARNING, logger="pytest_qgis_puppeteer.spawn"):
             spawn_module._stop_unlisted_qgis(self._known(), graceful_timeout_s=3.0)
-        assert taskkills == [["taskkill", "/PID", "300"]]  # /F なし（穏やかに）
+        assert taskkills == [[windows_tool_path("taskkill"), "/PID", "300"]]  # /F なし（穏やかに）
         assert handle.waits == [0, 3.0]
         assert handle.terminated  # 同じハンドルで強制終了
         assert handle.closed
@@ -1505,7 +1506,7 @@ class TestStopUnlistedQgis:
         handle.closes_on_request = True
         taskkills = self._windows(monkeypatch, handle)
         spawn_module._stop_unlisted_qgis(self._known(), graceful_timeout_s=3.0)
-        assert taskkills == [["taskkill", "/PID", "300"]]
+        assert taskkills == [[windows_tool_path("taskkill"), "/PID", "300"]]
         assert not handle.terminated
         assert handle.closed
 
