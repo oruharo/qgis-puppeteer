@@ -60,6 +60,9 @@ uv run pytest                 # everything
 uv run pytest tests/plugin    # one part
 ```
 
+If you have `make`, the `Makefile` has short names for the commands in this guide: `make` lists
+them, and `make -j4 check` runs all the tests and checks that need no QGIS.
+
 All tests are mocked — you do **not** need a running QGIS to run the test
 suite. Tests that need real Qt or QGIS are skipped there; see below.
 
