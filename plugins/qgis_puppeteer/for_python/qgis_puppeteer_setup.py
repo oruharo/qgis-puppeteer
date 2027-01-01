@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import importlib.metadata
 import importlib.util
+import io
 import sys
 import sysconfig
 from pathlib import Path
@@ -95,6 +96,9 @@ def main() -> int:
     )
     parser.add_argument("--remove", action="store_true", help="disconnect this environment")
     args = parser.parse_args()
+    # 出力先の文字コードで書けないパスがあっても、表示のために失敗しない
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="backslashreplace")
     if sys.version_info < (3, 10):  # noqa: UP036  # 利用者が起こす Python は選べない
         raise SystemExit("Python 3.10 or later is needed.")
     site_packages = Path(sysconfig.get_path("purelib"))

@@ -41,14 +41,18 @@ PYTEST_PARTS = (
 
 
 class Environment:
-    """何も入っていない Python 環境と、日本語と空白の入ったフォルダのプラグイン。"""
+    """何も入っていない Python 環境と、空白と ASCII でない字の入ったフォルダのプラグイン。
+
+    日本語とハングルを混ぜ、どの Windows の文字コードでも全部は書けない名前にする。
+    """
 
     def __init__(self, root: Path) -> None:
         self.root = root
-        self.plugin = root / "プロファイル 1" / "qgis_puppeteer"
+        self.plugin = root / "プロファイル 한글 1" / "qgis_puppeteer"
         shutil.copytree(PLUGIN_DIR, self.plugin, ignore=shutil.ignore_patterns("__pycache__"))
-        venv.create(root / "venv", with_pip=False)
         windows = sys.platform == "win32"
+        # `python -m venv` と同じ。Linux の Python 3.10 には、写すと起動しないものがある
+        venv.create(root / "venv", with_pip=False, symlinks=not windows)
         self.python = root / "venv" / ("Scripts/python.exe" if windows else "bin/python")
         self.site = Path(self.run("-c", "import sysconfig; print(sysconfig.get_path('purelib'))"))
         for name in PYTEST_PARTS:
