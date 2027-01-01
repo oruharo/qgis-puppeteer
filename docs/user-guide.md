@@ -3251,12 +3251,19 @@ accept the proof. ...)`。MCP ツールなら `hub_unreachable` で、`details.r
 Hub speaks protocol 2..2 (qgis-puppeteer 0.1.0), but the client asked for protocol 3
 ...)`。QGIS ならメッセージバーに「QGIS Puppeteer: register failed
 (protocol_version_mismatch: the Hub runs qgis-puppeteer … and this plugin is …; install
-the same version)」。MCP ツールなら `hub_unreachable` で、`details.reason` が同じ文。
+the same version, close every QGIS, wait 2 minutes, then start again)」。MCP ツールなら
+`hub_unreachable` で、`details.reason` が同じ文。
 
 **原因**: Hub とつなぐ側で qgis-puppeteer の版が違い、話すプロトコルの版が重ならない。
 エラーの `details` に、双方の版の範囲と `package_version` が入る。
 
-**対処**: 全部を同じ版にそろえる。
+プロファイルごとにプラグインの版が違うときにも起きる。Hub は 1 つだけで、先に起動した
+QGIS のプラグインの版で動く。後から起動した QGIS は、プロトコルが合わなければつながらない
+（先の QGIS はそのまま使える）。`package_version` が違っても、プロトコルが合えば
+一緒に使える。
+
+**対処**: 全部を同じ版にそろえ、QGIS をすべて閉じて、2 分待ってから起動し直す。すぐに
+起動すると、古い版の Hub がまだ残っていて、また断られる。
 
 - QGIS が読むプラグインのフォルダ、pytest の環境が[つないだ](#connect-python)プラグインの
   フォルダ、MCP gateway（[起動ファイル](#mcp-launcher)の指すフォルダ）。1 つのフォルダに
@@ -3264,8 +3271,8 @@ the same version)」。MCP ツールなら `hub_unreachable` で、`details.reas
 - Hub は、それを起こしたものの版で動く。QGIS のプラグインが起こした Hub はプラグインの
   フォルダの版、pytest が起こした Hub は pytest の環境の版、`--listen` の Hub は
   `_hub_bootstrap.py` を走らせたフォルダの版。古い版の Hub が残っていれば止める
-  （プラグインが起こした Hub は、QGIS を全部閉じれば 30 秒で止まる。`--listen` の Hub は
-  そのウィンドウで Ctrl+C）
+  （プラグインが起こした Hub は、QGIS を全部閉じれば 2 分以内に
+  止まる。`--listen` の Hub はそのウィンドウで Ctrl+C）
 - 版が同じでも中身が違うことがある（dev を追いかけているとき）。
   [版の食い違い](#qgis-のプラグインと-pytest-側の版の食い違い) を参照
 

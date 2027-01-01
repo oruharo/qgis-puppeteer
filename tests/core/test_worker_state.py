@@ -468,12 +468,13 @@ class TestRegisterFailureReason:
         err = Error(ErrorCode.PROTOCOL_VERSION_MISMATCH, "x", {"hub_package_version": "9.9.9"})
         assert register_failure_reason(err) == (
             "protocol_version_mismatch: the Hub runs qgis-puppeteer 9.9.9 and this "
-            f"plugin is {__version__}; install the same version"
+            f"plugin is {__version__}; install the same version, close every QGIS, "
+            "wait 2 minutes, then start again"
         )
         # Hub の版が分からなくても言う
         bare = register_failure_reason(Error(ErrorCode.PROTOCOL_VERSION_MISMATCH, "x"))
         assert "(unknown)" in bare
-        assert bare.endswith("install the same version")
+        assert bare.endswith("then start again")
 
 
 def test_registration_carries_the_source_fingerprint() -> None:

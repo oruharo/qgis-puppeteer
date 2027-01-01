@@ -979,6 +979,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A plugin of another protocol version no longer starts a second Hub.** When
+  two QGIS had plugins whose protocol versions do not overlap, the later one
+  took the refusal for "no Hub", started its own and overwrote the Hub file, so
+  clients lost sight of the first QGIS without a message. It now leaves the
+  running Hub alone and says in the message bar which versions differ and what
+  to do. `find_live_hub` returns such a Hub, and `greet_hub` raises the new
+  `HubVersionError`, a `HubProbeError`. Plugins of different versions that speak
+  the same protocol work together as before.
+
 - **Connecting a signal in `execute_python` no longer crashes QGIS later.** With
   `layer.selectionChanged.connect(lambda ...)`, where `layer` is a variable of
   the code, Python's garbage collector removed the function while Qt still held

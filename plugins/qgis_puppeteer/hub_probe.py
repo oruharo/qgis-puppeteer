@@ -16,6 +16,10 @@ mirrored モードで Windows の Hub ファイルを読むと、Windows の pid
 使っている、など）とみなして無視する。指紋の合わない相手が出たら、ほかのアドレスは
 試さない（``AutomationClient`` と同じ。確かめた結果とつないだ結果をそろえる）。
 
+例外は、プロトコルの版が合わずに断られたとき。つなげないが、そのファイルを使っている
+Hub はいるので「生きている」とする。いないとすると、2 つ目の Hub が起きてファイルを
+上書きし、先の Hub につないでいる QGIS を誰も見つけられなくなる。
+
 挨拶は、小さな同期の WebSocket クライアントで行う（イベントループの無い所、
 プラグインが Hub を起こすか決めるときなどにも使うため）。``automation_client``
 として register し、Hub の hub_proof を確かめたらすぐ切る。
@@ -61,6 +65,7 @@ from qgis_puppeteer.hub_remote import (
 )
 from qgis_puppeteer.protocol import (
     SUPPORTED_PROTOCOL,
+    ErrorCode,
     Hello,
     ProtocolDecodeError,
     RegisterAck,
@@ -79,6 +84,10 @@ _MAX_MESSAGE_BYTES = 1024 * 1024
 
 class HubProbeError(Exception):
     """挨拶が通らなかった（つながらない・Hub でない・token が違う・時間切れ）。"""
+
+
+class HubVersionError(HubProbeError):
+    """Hub はいるが、話すプロトコルの版が重ならないので断られた。"""
 
 
 class HubFingerprintError(HubProbeError):
@@ -119,6 +128,7 @@ def greet_hub(
 
     Raises:
         HubFingerprintError: 証明書の指紋が合わない
+        HubVersionError: プロトコルの版が合わず、Hub が断った
         HubProbeError: つながらない・hello が来ない・Hub が断った・hub_proof が合わない
     """
     deadline = time.monotonic() + timeout
@@ -160,7 +170,9 @@ def greet_hub(
         if not ack.ok:
             code = error_code_value(ack.error.code) if ack.error is not None else "unknown"
             message = ack.error.message if ack.error is not None else ""
-            raise HubProbeError(f"{address} refused the register ({code}): {message}")
+            mismatch = code == ErrorCode.PROTOCOL_VERSION_MISMATCH.value
+            error_type = HubVersionError if mismatch else HubProbeError
+            raise error_type(f"{address} refused the register ({code}): {message}")
         conn.close()
         return ack
     except (OSError, ValueError) as e:
@@ -203,6 +215,9 @@ def find_live_hub(
     合わない相手が出たら、ほかのアドレスは試さずに None（``AutomationClient`` はそこで
     ``HubAuthError`` になるので、ここで「生きている」と答えない）。
 
+    版が合わずに断られた Hub も「生きている」とする。つなぐ側は、つないだときに
+    ``protocol_version_mismatch`` を受けて、版をそろえるよう利用者に伝える。
+
     Args:
         address: ファイルの ``addresses`` の代わりに試すアドレス（VM の NAT の先など、
             Hub から見えない宛先を使うとき）
@@ -217,6 +232,8 @@ def find_live_hub(
             greet_hub(candidate, info.token, timeout=timeout, tls_fingerprint=fingerprint)
         except HubFingerprintError:
             return None
+        except HubVersionError:
+            return info
         except HubProbeError:
             continue
         return info

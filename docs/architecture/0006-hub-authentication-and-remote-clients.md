@@ -112,7 +112,14 @@ Hub:          register_ack {…, protocol_version, package_version, hub_proof}
 - **版を proof より先に見る**。重ならなければ `protocol_version_mismatch` を返し、details に
   双方の版の範囲と `package_version` を載せる。版 1 の相手は proof を持たないので、proof を
   先に見ると「版を合わせて」が伝わらない。QGIS のプラグインはメッセージバーに「同じ版を入れて」と出す。
+- **版が合わずに断られても、Hub はいるとみなす**（`find_live_hub`）。いないとみなすと、QGIS の
+  プラグインが 2 つ目の Hub を起こして Hub ファイルを上書きし、先の Hub につないでいる QGIS を
+  誰も見つけられなくなる。断られた QGIS は、利用者が版をそろえて起動し直すまでつながない。
 - `PROTOCOL_VERSION = 2`。最初の公開の前なので、版 1 とは互換を取らない。
+- **公開したあとにプロトコルを変えるときは、1 つ前の版も話せるようにする**（`SUPPORTED_PROTOCOL` の
+  `min` を 1 つ前にする）。Hub は先に起動した QGIS の版で動くので、プロファイルごとにプラグインの
+  版が違うと、新旧のどちらが Hub にもなる。重なる版で話せば、そろえなくても一緒に使える。
+  新しい版でしかできないことは、重なる版が古いあいだは使えない。
 - `register` / `register_ack` / `InstanceInfo` に `package_version` を載せる。pytest は
   Hub や QGIS の `package_version` が自分と違えば警告する（失敗にはしない）。
 

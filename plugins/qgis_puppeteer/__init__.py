@@ -30,6 +30,7 @@ from qgis_puppeteer.hub_file import (
 from qgis_puppeteer.hub_probe import (
     HubFingerprintError,
     HubProbeError,
+    HubVersionError,
     describe_hub_file,
     find_live_hub,
     greet_hub,
@@ -160,6 +161,7 @@ __all__ = [
     # hub_probe（生きた Hub の確かめ）
     "HubFingerprintError",
     "HubProbeError",
+    "HubVersionError",
     "describe_hub_file",
     "find_live_hub",
     "greet_hub",

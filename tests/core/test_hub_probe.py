@@ -22,19 +22,22 @@ from pathlib import Path
 import pytest
 from qgis_puppeteer._version import __version__
 from qgis_puppeteer.handshake import check_register, generate_nonce, generate_token, hub_proof
-from qgis_puppeteer.hub_file import HubFileInfo, write_hub_file
+from qgis_puppeteer.hub_file import HubFileInfo, read_hub_file, write_hub_file
 from qgis_puppeteer.hub_probe import (
     HubFingerprintError,
     HubProbeError,
+    HubVersionError,
     describe_hub_file,
     find_live_hub,
     greet_hub,
     split_address,
 )
+from qgis_puppeteer.hub_spawn import EnsureOutcome, ensure_hub
 from qgis_puppeteer.protocol import (
     PROTOCOL_VERSION,
     SUPPORTED_PROTOCOL,
     Hello,
+    ProtocolRange,
     RegisterAck,
     RegisterRequest,
     decode_message,
@@ -53,8 +56,15 @@ from tests.core._tls_helpers import server_ssl_context, tls_identity
 class _FakeHub:
     """hello → register の proof を確かめる → hub_proof 付きの register_ack。"""
 
-    def __init__(self, *, wrong_hub_proof: bool = False, silent: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        wrong_hub_proof: bool = False,
+        silent: bool = False,
+        protocol: ProtocolRange = SUPPORTED_PROTOCOL,
+    ) -> None:
         self.token = generate_token()
+        self.protocol = protocol
         self.wrong_hub_proof = wrong_hub_proof
         # True なら hello を送らない（Hub でないサーバの代わり）
         self.silent = silent
@@ -67,14 +77,14 @@ class _FakeHub:
         hub_nonce = generate_nonce()
         # 長い（126 バイト以上、長さが 2 バイトの）フレームも読めることを兼ねて確かめる
         ws.send(
-            encode_message(
-                Hello(hub_version=__version__, protocol=SUPPORTED_PROTOCOL, nonce=hub_nonce)
-            )
+            encode_message(Hello(hub_version=__version__, protocol=self.protocol, nonce=hub_nonce))
         )
         with contextlib.suppress(ConnectionClosed, TimeoutError):
             req = decode_message(ws.recv(timeout=5.0))  # type: ignore[arg-type]
             assert isinstance(req, RegisterRequest)
-            refused = check_register(req, token=self.token, hub_nonce=hub_nonce)
+            refused = check_register(
+                req, token=self.token, hub_nonce=hub_nonce, hub_range=self.protocol
+            )
             if refused is not None:
                 ws.send(encode_message(RegisterAck(id=req.id, ok=False, error=refused)))
                 return
@@ -278,6 +288,21 @@ class TestFindLiveHub:
         with _serve(hub) as address:
             _write(tmp_path / "hub.json", address, token="an-old-token")
             assert find_live_hub(tmp_path / "hub.json") is None
+
+    @pytest.mark.parametrize("newer", [True, False])
+    def test_a_hub_of_another_protocol_is_live(self, tmp_path: Path, newer: bool) -> None:
+        """版が合わずに断られても、Hub はいる。いないと答えると 2 つ目の Hub が起きる。"""
+        version = PROTOCOL_VERSION + (1 if newer else -1)
+        hub = _FakeHub(protocol=ProtocolRange(min=version, max=version))
+        with _serve(hub) as address:
+            written = _write(tmp_path / "hub.json", address, token=hub.token)
+            with pytest.raises(HubVersionError, match="protocol_version_mismatch"):
+                greet_hub(address, hub.token)
+            assert find_live_hub(tmp_path / "hub.json") == written
+            ready = ensure_hub(hub_file=tmp_path / "hub.json", command=["must-not-run"])
+        assert ready.outcome == EnsureOutcome.ALREADY_RUNNING
+        assert ready.info == written
+        assert read_hub_file(tmp_path / "hub.json") == written
 
     def test_the_addresses_are_tried_in_order(self, tmp_path: Path) -> None:
         hub = _FakeHub()
