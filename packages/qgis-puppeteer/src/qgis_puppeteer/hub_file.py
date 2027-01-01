@@ -15,7 +15,7 @@ token を読み、挨拶（``qgis_puppeteer.handshake``）で「同じ token を
 Hub・Worker・クライアントの全員が同じ規則で決めるので、プラグインが起こした
 Hub と、その QGIS の Worker は同じファイルを見る。
 
-標準ライブラリだけで書く（websockets の無い QGIS の Python からも import する）。
+標準ライブラリだけで書く（QGIS の Python からも import する）。
 """
 
 from __future__ import annotations

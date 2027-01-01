@@ -99,10 +99,10 @@ Claude Desktop から QGIS を操作するため、以下の構成で MCP 連携
 
 | コンポーネント | 実行環境 | WebSocket ライブラリ | 役割 |
 |---|---|---|---|
-| `McpGateway` | `uv --directory ... run` | `websockets`（pypi） | MCP プロトコル実装。`@mcp.tool()` 定義群。Claude Desktop が spawn |
+| `McpGateway` | QGIS 付属の Python（プラグインの中のもの）か、`pip install` した Python（ADR-0008） | 標準ライブラリだけの自前のクライアント（`_websocket.py`） | MCP プロトコル実装。`@mcp.tool()` 定義群。Claude Desktop が spawn |
 | `Hub` | QGIS の `python.exe` を subprocess 起動 | `PyQt5.QtWebSockets.QWebSocketServer` | 単一ポート listen、ルーティング、ライフサイクル管理 |
 | `Worker` | QGIS の Python（Qt 込み） | `PyQt5.QtWebSockets.QWebSocket` | Hub に dial out、コマンド受信・実行・応答 |
-| `AutomationClient` | 任意の Python 環境 | `websockets`（pypi） | Hub への WS クライアントラッパ。pytest や外部ツールから利用 |
+| `AutomationClient` | 任意の Python 環境 | 標準ライブラリだけの自前のクライアント（`_websocket.py`、ADR-0008） | Hub への WS クライアントラッパ。pytest や外部ツールから利用 |
 
 ### 2. パッケージ構造
 
@@ -1190,7 +1190,7 @@ E2E fixture は両方設定する。dev Claude Desktop ユーザーは両方未�
 - Hub プロセスはオンデマンド起動・idle 自動終了するので運用負担ゼロ
 - MCP 非依存の自動化層として E2E テスト（pytest）からも同じ基盤を使える（ADR-0002）
 - 将来 HTTP API や CLI 層を `qgis_puppeteer.gateways.*` として並列に追加できる
-- 依存ライブラリが最小（pypi 追加は McpGateway / AutomationClient 側の `websockets` のみ）
+- 依存ライブラリが無い（標準ライブラリと、QGIS に付いてくる Qt だけで動く。ADR-0008）
 
 ### Negative
 

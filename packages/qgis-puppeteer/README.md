@@ -30,20 +30,20 @@ You also need:
 
 ## Usage with Claude Desktop
 
-Install the MCP extra first — it pulls in the MCP SDK the gateway imports:
+With the QGIS Puppeteer plugin, you do not need this package: the plugin contains the MCP
+gateway, and *Plugins → QGIS Puppeteer → Copy Claude Desktop configuration* in QGIS gives you
+the configuration.
 
-```bash
-pip install "qgis-puppeteer[mcp]"
-```
-
-Edit `claude_desktop_config.json`:
+Use this package for a Claude that runs on a machine without QGIS, or inside WSL. The gateway
+needs nothing besides Python 3.10+. Edit `claude_desktop_config.json`:
 
 ```json
 {
   "mcpServers": {
     "qgis-puppeteer": {
       "command": "python",
-      "args": ["-m", "qgis_puppeteer.gateways.mcp"]
+      "args": ["-m", "qgis_puppeteer.gateways.mcp"],
+      "env": { "QPUPPETEER_HUB_FILE": "<the remote/hub.json copied from the QGIS machine>" }
     }
   }
 }

@@ -8,6 +8,17 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **The QGIS plugin is all you need to use QGIS from Claude (ADR-0008).** The
+  MCP gateway in the plugin now runs on the Python that comes with QGIS, so
+  Python, pip or uv are no longer needed for it. *Plugins → QGIS Puppeteer*
+  copies the configuration for Claude Desktop or the command for Claude Code.
+  Both name one launcher file outside the QGIS profiles
+  (`%LOCALAPPDATA%\qgis_puppeteer\mcp.cmd` on Windows). The plugin points it at
+  the newest installed plugin and repairs it when that one is gone. A QGIS
+  started with `QPUPPETEER_HUB_FILE`, such as one that pytest starts, leaves it
+  alone. Checked with Claude Code on Windows; not yet with Claude Desktop, macOS
+  or Linux.
+
 - **QGIS 4 (Qt 6).** The plugin, the Hub and the Worker now run on PyQt6 as
   well as PyQt5, from one source and one plugin zip (`metadata.txt` has
   `qgisMaximumVersion=4.99`). They take the PyQt that the running QGIS uses,
@@ -664,6 +675,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   fires too late to capture import-time lines and would silently under-report.
 
 ### Changed (breaking)
+
+- **`qgis-puppeteer` has no dependencies, and the `mcp` extra is gone
+  (ADR-0008).** The MCP gateway and `AutomationClient` no longer use the MCP SDK,
+  pydantic and websockets, but a small MCP server and WebSocket client of their
+  own. The tools, their schemas and the responses are the same, and the tests
+  compare them with the SDK. Install `qgis-puppeteer` without `[mcp]`. If you
+  write your own MCP server on top of it, install the SDK yourself. The gateway
+  speaks the MCP versions that start with `initialize` (2024-11-05 to
+  2025-11-25).
 
 - **Dates in results are ISO strings.** A date, time or date-time attribute, for
   example from `qgis_get_selected_features`, was `"PyQt5.QtCore.QDate(2026, 1,

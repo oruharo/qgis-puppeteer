@@ -1,0 +1,171 @@
+"""`qgis_plugin/mcp_launcher.py`：Claude の設定に書く固定の起動ファイル（ADR-0008 D4・D5）。"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from qgis_puppeteer.qgis_plugin import mcp_launcher
+from qgis_puppeteer.qgis_plugin.mcp_launcher import LauncherTarget
+
+ODD_FOLDERS = ["plain", "地図 と空白", "100%PATH% & (x86) 'q'", "한국어 中文简体"]
+
+
+def _install(folder: Path, version: str = "0.1.0", python: str = sys.executable) -> LauncherTarget:
+    """``folder`` に、自分の引数を書き出すだけの偽の gateway を置く。"""
+    folder.mkdir(parents=True, exist_ok=True)
+    script = folder / "_mcp_bootstrap.py"
+    script.write_text(
+        "import json, sys\nprint(json.dumps([__file__, sys.argv[1:], sys.flags.isolated]))\n"
+        "sys.exit(7)\n"
+    )
+    return LauncherTarget(python=python, script=str(script), version=version)
+
+
+def _run(path: Path, *args: str) -> tuple[int, list[object]]:
+    command = ["cmd", "/c", str(path)] if sys.platform == "win32" else [str(path)]
+    r = subprocess.run([*command, *args], capture_output=True, timeout=60)
+    assert r.stdout, r.stderr
+    return r.returncode, json.loads(r.stdout)
+
+
+class TestRunning:
+    @pytest.mark.parametrize("name", ODD_FOLDERS)
+    def test_runs_the_target_wherever_it_is(self, tmp_path: Path, name: str) -> None:
+        mine = _install(tmp_path / name)
+        path = tmp_path / "home" / "mcp.cmd"
+        assert mcp_launcher.update_launcher(path, mine)
+        code, (script, args, isolated) = _run(path, "--x", "a b")
+        assert Path(str(script)) == Path(mine.script)
+        assert args == ["--x", "a b"]
+        assert isolated == 1
+        assert code == 7  # gateway の終了コードがそのまま返る
+
+    @pytest.mark.parametrize("name", ODD_FOLDERS)
+    def test_remembers_where_it_points(self, tmp_path: Path, name: str) -> None:
+        mine = _install(tmp_path / name)
+        path = tmp_path / "mcp.cmd"
+        mcp_launcher.update_launcher(path, mine)
+        assert mcp_launcher.read_target(path) == mine
+
+
+class TestUpdating:
+    """QGIS の版やプロファイルが複数あるとき、どれを指すか。"""
+
+    def _points_at(self, path: Path) -> LauncherTarget | None:
+        return mcp_launcher.read_target(path)
+
+    def test_writes_once_and_then_leaves_it(self, tmp_path: Path) -> None:
+        path, mine = tmp_path / "mcp.cmd", _install(tmp_path / "a")
+        assert mcp_launcher.update_launcher(path, mine)
+        assert not mcp_launcher.update_launcher(path, mine)
+        assert [p.name for p in tmp_path.iterdir() if p.is_file()] == ["mcp.cmd"]
+
+    def test_the_first_of_two_equal_versions_stays(self, tmp_path: Path) -> None:
+        path = tmp_path / "mcp.cmd"
+        first, second = _install(tmp_path / "a"), _install(tmp_path / "b")
+        mcp_launcher.update_launcher(path, first)
+        assert not mcp_launcher.update_launcher(path, second)
+        assert self._points_at(path) == first
+
+    def test_a_newer_version_takes_over_and_an_older_one_does_not(self, tmp_path: Path) -> None:
+        path = tmp_path / "mcp.cmd"
+        old = _install(tmp_path / "a", "0.9.0")
+        new = _install(tmp_path / "b", "0.10.0")
+        mcp_launcher.update_launcher(path, old)
+        assert mcp_launcher.update_launcher(path, new)
+        assert not mcp_launcher.update_launcher(path, old)
+        assert self._points_at(path) == new
+
+    @pytest.mark.parametrize("gone", ["script", "python"])
+    def test_a_dead_target_is_replaced_even_by_an_older_version(
+        self, tmp_path: Path, gone: str
+    ) -> None:
+        path = tmp_path / "mcp.cmd"
+        python = tmp_path / "python"
+        python.write_text("")
+        new = _install(tmp_path / "a", "2.0.0", python=str(python))
+        old = _install(tmp_path / "b", "1.0.0")
+        mcp_launcher.update_launcher(path, new)
+        Path(getattr(new, gone)).unlink()
+        assert mcp_launcher.update_launcher(path, old)
+        assert self._points_at(path) == old
+
+    def test_its_own_plugin_may_go_back_to_an_older_version(self, tmp_path: Path) -> None:
+        path = tmp_path / "mcp.cmd"
+        mcp_launcher.update_launcher(path, _install(tmp_path / "a", "2.0.0"))
+        older = _install(tmp_path / "a", "1.0.0")
+        assert mcp_launcher.update_launcher(path, older)
+        assert self._points_at(path) == older
+
+    @pytest.mark.parametrize(
+        "content",
+        [b"", b"@echo hello\r\n", b"@rem qgis-puppeteer-launcher: {broken\r\n", b"\xff\xfe\x00"],
+    )
+    def test_a_file_it_cannot_read_is_rewritten(self, tmp_path: Path, content: bytes) -> None:
+        path, mine = tmp_path / "mcp.cmd", _install(tmp_path / "a")
+        path.write_bytes(content)
+        assert mcp_launcher.update_launcher(path, mine)
+        assert self._points_at(path) == mine
+
+    def test_a_damaged_body_is_repaired(self, tmp_path: Path) -> None:
+        path, mine = tmp_path / "mcp.cmd", _install(tmp_path / "a")
+        mcp_launcher.update_launcher(path, mine)
+        path.write_bytes(path.read_bytes() + b"garbage\r\n")
+        assert mcp_launcher.update_launcher(path, mine)
+
+
+class TestPlace:
+    def test_is_outside_the_profile_on_every_system(self) -> None:
+        home = Path.home()
+        place = mcp_launcher.launcher_path
+        appdata = str(home / "L")
+        assert place({"LOCALAPPDATA": appdata}, "win32") == home / "L/qgis_puppeteer/mcp.cmd"
+        assert place({}, "win32") == home / "AppData/Local/qgis_puppeteer/mcp.cmd"
+        assert place({}, "darwin") == home / "Library/Application Support/qgis_puppeteer/mcp"
+        assert place({}, "linux") == home / ".local/share/qgis_puppeteer/mcp"
+        assert place({"XDG_DATA_HOME": "relative"}, "linux") == place({}, "linux")
+        absolute = str(home / "data")
+        assert place({"XDG_DATA_HOME": absolute}, "linux") == home / "data/qgis_puppeteer/mcp"
+
+    def test_points_at_the_bootstrap_of_this_plugin(self) -> None:
+        mine = mcp_launcher.own_target()
+        assert mine is not None
+        assert Path(mine.script).name == "_mcp_bootstrap.py"
+        assert Path(mine.script).parent == Path(mcp_launcher.__file__).resolve().parent.parent
+
+    def test_refresh_survives_a_place_it_cannot_write(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        blocker = tmp_path / "file"
+        blocker.write_text("x")
+        monkeypatch.setattr(mcp_launcher, "launcher_path", lambda: blocker / "sub" / "mcp.cmd")
+        assert mcp_launcher.refresh_launcher() is None
+
+
+class TestSetupTexts:
+    def test_desktop_configuration_is_json_with_the_real_path(self) -> None:
+        path = Path("C:/Users/山田 太郎/mcp.cmd")
+        windows = json.loads(mcp_launcher.desktop_config(path, "win32"))
+        assert windows["mcpServers"]["qgis-puppeteer"] == {
+            "command": "cmd",
+            "args": ["/c", str(path)],
+        }
+        linux = json.loads(mcp_launcher.desktop_config(path, "linux"))
+        assert linux["mcpServers"]["qgis-puppeteer"]["command"] == str(path)
+
+    def test_claude_code_command_quotes_the_path(self) -> None:
+        text = mcp_launcher.claude_code_command(Path("/a b/mcp"), "linux")
+        quoted = "'" + str(Path("/a b/mcp")) + "'"
+        assert text == f"claude mcp add --scope user qgis-puppeteer -- {quoted}"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+def test_only_the_user_may_change_it(tmp_path: Path) -> None:
+    path = tmp_path / "mcp"
+    mcp_launcher.update_launcher(path, _install(tmp_path / "a"))
+    assert path.stat().st_mode & 0o777 == 0o700

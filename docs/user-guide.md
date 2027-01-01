@@ -60,7 +60,7 @@ qgis-puppeteer は QGIS を **WebSocket 経由で外部から操作する** 基�
 |---|---|---|
 | `qgis-puppeteer`（PyPI） | コア（Hub / Worker / AutomationClient / MCP gateway） | Apache-2.0 |
 | `pytest-qgis-puppeteer`（PyPI） | pytest 用ヘルパ（Locator / fixture / 診断バンドル） | Apache-2.0 |
-| QGIS Puppeteer プラグイン（フォルダ名 `qgis_puppeteer`） | QGIS 内で動く Worker。リポジトリの `plugins/qgis_puppeteer/`。コアの写しを含むので単体で動く | GPL-3.0-or-later（写しの部分は Apache-2.0） |
+| QGIS Puppeteer プラグイン（フォルダ名 `qgis_puppeteer`） | QGIS 内で動く Worker と、Claude が使う MCP gateway。リポジトリの `plugins/qgis_puppeteer/`。コアの写しを含むので単体で動く | GPL-3.0-or-later（写しの部分は Apache-2.0） |
 
 ペルソナ別の入り口:
 
@@ -75,7 +75,8 @@ qgis-puppeteer は QGIS を **WebSocket 経由で外部から操作する** 基�
 必要なもの:
 
 - QGIS 3.34 以上（QGIS 4 を含む）
-- QGIS の外で動かす側（MCP gateway・pytest・スクリプト）の Python 3.10 以上
+- pytest・スクリプトから使うなら、QGIS の外の Python 3.10 以上（Claude から使うだけなら
+  要らない）
 
 `qgis-puppeteer` と `pytest-qgis-puppeteer` はまだ PyPI に公開していない。下の
 GitHub から入れるコマンドを使う。
@@ -94,9 +95,8 @@ QGIS Puppeteer プラグインを QGIS に組み込む（必須）:
    ```
 2. QGIS を起動し、Plugin Manager で `QGIS Puppeteer` を有効化
 
-プラグインのフォルダが `qgis_puppeteer` パッケージ一式を含むので、QGIS の
-Python に追加で入れるものは無い（websockets も要らない。websockets を使うのは
-AutomationClient と MCP gateway だけで、どちらも QGIS の外で動く）。
+プラグインのフォルダが `qgis_puppeteer` パッケージ一式を含み、標準ライブラリと QGIS に
+付いてくる Qt だけで動くので、QGIS の Python に追加で入れるものは無い。
 
 **QGIS の Python に `pip install qgis-puppeteer` しないこと。** QGIS は
 プラグインフォルダを sys.path の先頭に足してから `import qgis_puppeteer` するので、
@@ -108,15 +108,15 @@ site-packages、user site、ホストアプリの vendor 等にあるもの）�
 
 ### Claude Desktop ユーザー向け
 
-Claude Desktop 起動側の Python に MCP gateway を入れる:
+ほかに入れるものは無い。MCP gateway もプラグインの中にあり、QGIS に付いてくる Python で
+動く。[Quickstart: Claude Desktop](#quickstart-claude-desktop) へ。
+
+QGIS の無い機械や WSL の中の Claude から操作するときだけ、そこの Python（3.10 以上）に
+gateway を入れる（[別の機械・WSL から操作する](#remote)）:
 
 ```bash
-pip install "qgis-puppeteer[mcp] @ git+https://github.com/oruharo/qgis-puppeteer.git@dev#subdirectory=packages/qgis-puppeteer"
+pip install "qgis-puppeteer @ git+https://github.com/oruharo/qgis-puppeteer.git@dev#subdirectory=packages/qgis-puppeteer"
 ```
-
-`[mcp]` extra が MCP SDK を連れてくる。付けずに入れると
-`python -m qgis_puppeteer.gateways.mcp` が ImportError で起動しない。
-PyPI に公開したあとは `pip install "qgis-puppeteer[mcp]"` で入る。
 
 ### pytest E2E 作者向け
 
@@ -132,44 +132,56 @@ PyPI に公開したあとは `pip install pytest-qgis-puppeteer` で入る。
 
 Claude Desktop の MCP 機能を介して QGIS を制御する。
 
-### 1. `claude_desktop_config.json` に MCP server を登録
-
-Windows: `%APPDATA%\Claude\claude_desktop_config.json`
-
-```json
-{
-  "mcpServers": {
-    "qgis-puppeteer": {
-      "command": "python",
-      "args": ["-m", "qgis_puppeteer.gateways.mcp"]
-    }
-  }
-}
-```
-
-gateway を `pip install` せず、`uvx` に GitHub から取らせてもよい（uv が要る）:
-
-```json
-{
-  "mcpServers": {
-    "qgis-puppeteer": {
-      "command": "uvx",
-      "args": [
-        "--from",
-        "qgis-puppeteer[mcp] @ git+https://github.com/oruharo/qgis-puppeteer.git@dev#subdirectory=packages/qgis-puppeteer",
-        "python", "-m", "qgis_puppeteer.gateways.mcp"
-      ]
-    }
-  }
-}
-```
-
-### 2. QGIS を起動
+### 1. QGIS を起動
 
 QGIS が起動すると QGIS Puppeteer プラグインが自動的に Hub を spawn し、
 Worker として登録される。Hub は 127.0.0.1 の空いたポート（OS が選ぶ）で待ち受け、
 そのアドレスと接続の token を **Hub ファイル**（[Hub 接続関連](#hub-接続関連)）に書く。
 MCP gateway は、つなぐたびにこのファイルを読む。
+
+### 2. Claude に登録する
+
+QGIS のメニューの **プラグイン → QGIS Puppeteer** から、どちらかを選ぶ。クリップボードに
+入る。
+
+- **Copy Claude Desktop configuration** — `claude_desktop_config.json`（Windows では
+  `%APPDATA%\Claude\claude_desktop_config.json`）に貼り付ける。すでに `mcpServers` が
+  あれば、その中に `qgis-puppeteer` の項目だけを足す
+- **Copy Claude Code command** — ターミナルに貼り付けて実行する
+
+Claude Desktop なら、コピーされるのは次のような内容になる:
+
+```json
+{
+  "mcpServers": {
+    "qgis-puppeteer": {
+      "command": "cmd",
+      "args": ["/c", "C:\\Users\\<you>\\AppData\\Local\\qgis_puppeteer\\mcp.cmd"]
+    }
+  }
+}
+```
+
+<a id="mcp-launcher"></a>
+
+`mcp.cmd` は、プラグインが QGIS の起動時に作る**起動ファイル**で、QGIS に付いてくる Python で
+プラグインの中の gateway を起こす。場所はユーザーごとに 1 つで、QGIS の版やプロファイルが
+いくつあっても変わらない:
+
+| OS | 場所 |
+|---|---|
+| Windows | `%LOCALAPPDATA%\qgis_puppeteer\mcp.cmd` |
+| macOS | `~/Library/Application Support/qgis_puppeteer/mcp` |
+| Linux | `$XDG_DATA_HOME/qgis_puppeteer/mcp`（無ければ `~/.local/share/qgis_puppeteer/mcp`） |
+
+- プラグインがいくつもあるときは、いちばん新しい版を指す。同じ版なら、先に指したものの
+  まま変えない。
+- 指している QGIS やプロファイルを消すと、次にほかの QGIS（プラグインが有効なもの）を
+  起こしたときに、そちらへ向け直す。
+- `QPUPPETEER_HUB_FILE` を立てて起こした QGIS（pytest が起こすものなど）は、起動ファイルに
+  触らない。
+- プラグインを消しても、起動ファイルは残る。要らなくなったら、Claude の設定から
+  `qgis-puppeteer` を外して、このファイルを消す。
 
 ### 3. Claude Desktop を起動して試す
 
@@ -3155,7 +3167,12 @@ coverage が有効化される。
 %APPDATA%\Claude\logs\mcp-server-qgis-puppeteer.log
 ```
 
-1. `spawn python ENOENT` や `No module named 'qgis_puppeteer'` — `command` の
+1. 起動ファイル（`mcp.cmd`）が無い、または `The system cannot find the path specified`
+   （指定されたパスが見つかりません）— 起動ファイルは QGIS を起こしたときに作られ、
+   指している QGIS やプロファイルを消したときも、次に QGIS を起こせば直る
+   （[起動ファイル](#mcp-launcher)）。プラグインが有効な QGIS を 1 度起こす
+2. `spawn python ENOENT` や `No module named 'qgis_puppeteer'`（gateway を `pip install` した
+   とき）— `command` の
    `python` が、`pip install` した Python と違う。Claude Desktop は PATH で最初に
    見つかった `python` を使う。入れた Python で次を実行し、出たパスを `command` に書く:
    ```bat
@@ -3164,8 +3181,6 @@ coverage が有効化される。
    ```json
    "command": "C:/Users/<you>/AppData/Local/Programs/Python/Python312/python.exe",
    ```
-2. `McpGateway requires the 'mcp' optional dependency` — `[mcp]` を付けずに
-   入れた。`pip install "qgis-puppeteer[mcp]"` で入れ直す
 3. 起動したあとすぐ落ちる — gateway 自身のログ `<TEMP>/qgis_puppeteer/gateway.log`
    （`QPUPPETEER_GATEWAY_LOG`）を見る
 
@@ -3800,7 +3815,7 @@ Issue / PR: <https://github.com/oruharo/qgis-puppeteer/issues>
 
 | プロセス | コードの出どころ | 新しくなるのは |
 |---|---|---|
-| MCP gateway | MCP クライアントが起動する `qgis-puppeteer`（`pip install` したもの、または `uvx --from ...@dev`。[Quickstart](#1-claude_desktop_configjson-に-mcp-server-を登録)） | **MCP クライアントのセッションを張り直したとき**。セッション開始時に取得したものに固定される |
+| MCP gateway | [起動ファイル](#mcp-launcher)の指すプラグインのフォルダ。`pip install` したものや `uvx --from ...@dev` を Claude の設定に書いたなら、それ | **MCP クライアントのセッションを張り直したとき**。セッション開始時に取得したものに固定される |
 | Hub | プラグインが auto-spawn。プラグインと同じ `qgis_puppeteer` のコピーで動く | Hub プロセスを kill したとき。Worker が数秒で新しい Hub を立て直して再接続する。MCP クライアントが繋がっている間は idle 終了しないので、放っておくと古いまま |
 | Worker（プラグイン） | QGIS のプラグインフォルダ（`QGIS_PLUGINPATH` 等）の `qgis_puppeteer` | QGIS を起動し直したとき |
 
@@ -3837,13 +3852,13 @@ Claude Desktop の `claude_desktop_config.json` にも `qgis-puppeteer` を定�
 に何も書かれない」「一部のツールだけ本文なしの `Error executing tool` で落ちる」。
 
 ```powershell
-Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'gateways\.mcp' } |
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'gateways\.mcp|_mcp_bootstrap' } |
   Select-Object ProcessId, ParentProcessId, CreationDate, CommandLine
 ```
 
-`python -m qgis_puppeteer.gateways.mcp` が複数あり、親が `Claude.exe`（Desktop）
+gateway（`_mcp_bootstrap.py` か `python -m qgis_puppeteer.gateways.mcp`）が複数あり、親が `Claude.exe`（Desktop）
 と `claude.exe`（Code CLI）に分かれていればこれ。Desktop 側の定義を消すか、
-両方を同じスペック（git の `@dev`）に揃える。
+両方を同じものに揃える。
 
 どのビルドが応答しているかは、gateway が起動時に名乗る 1 行で照合できる
 （stderr と `gateway.log` の両方に出る）:
@@ -3852,7 +3867,8 @@ Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'gateways\.
 INFO Gateway qgis-puppeteer 0.1.0, commit 1c1ff51… (git+https://…@dev), code at C:\…\site-packages\qgis_puppeteer, fingerprint 3f9a1c07b2e4, pid 12345, python 3.13.5
 ```
 
-git インストールなら `serverInfo.version` も `0.1.0+g1c1ff51` の形になるので、
+プラグインの中の gateway なら、commit の代わりに `not installed with pip (QGIS plugin or
+source)` と出る。git インストールなら `serverInfo.version` も `0.1.0+g1c1ff51` の形になるので、
 Claude Code の MCP ログ（`Connection established with capabilities: … "version"`）
 でも commit が分かる。
 

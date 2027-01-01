@@ -3,7 +3,7 @@
 QGIS はプラグインフォルダ `qgis_puppeteer`（このパッケージの写し + プラグイン
 固有のファイル）を `import qgis_puppeteer` して `classFactory(iface)` を呼ぶ。
 
-- QGIS の Python に websockets が無くても import が通る（client は遅延 import）
+- 標準ライブラリだけで import が通る（QGIS の Python には pip のパッケージが無い）
 - プラグイン固有の部分を持たないコピー（= このライブラリ、wheel）が QGIS に
   読まれたら、そう言って止まる
 
@@ -21,16 +21,19 @@ import pytest
 import qgis_puppeteer
 
 
-class TestImportWithoutWebsockets:
-    def test_package_imports_when_websockets_is_missing(self) -> None:
+class TestImportWithoutPackages:
+    def test_package_imports_with_the_standard_library_only(self) -> None:
         code = """
             import sys
-            sys.modules["websockets"] = None  # import websockets -> ImportError
+            for name in ("websockets", "mcp", "pydantic"):
+                sys.modules[name] = None  # import すると ImportError
             import qgis_puppeteer
             import qgis_puppeteer.hub_spawn, qgis_puppeteer.hub_state
             import qgis_puppeteer.protocol, qgis_puppeteer.worker_state
             assert callable(qgis_puppeteer.classFactory)
             assert "qgis_puppeteer.client" not in sys.modules
+            assert qgis_puppeteer.AutomationClient
+            import qgis_puppeteer.gateways.mcp
             print("ok")
         """
         r = subprocess.run(

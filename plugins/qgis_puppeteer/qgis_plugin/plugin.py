@@ -22,9 +22,12 @@ Hub へ逆向き接続する。QGIS 終了時は `aboutToQuit` + close 待機で
 from __future__ import annotations
 
 import contextlib
+import functools
 import logging
 import os
 import sys
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 # `Worker` は PyQt 依存のため top-level `qgis_puppeteer` からは export されない。
@@ -35,10 +38,12 @@ from qgis.PyQt.QtCore import (
     Qt,
     QTimer,
 )
+from qgis.PyQt.QtWidgets import QAction, QApplication
 
 from qgis_puppeteer.hub_file import resolve_hub_file_path
 from qgis_puppeteer.worker import Worker
 
+from . import mcp_launcher
 from .plugin_helpers import (
     CLOSE_UNWANTED_QGIS_EXIT_MS,
     ENV_HUB_PYTHON,
@@ -54,6 +59,9 @@ from .plugin_helpers import (
 )
 
 logger = logging.getLogger(__name__)
+
+# プラグインメニューの中の、このプラグインの欄の名前
+MENU_NAME = "QGIS Puppeteer"
 
 # ==============================================================
 # 環境変数キー
@@ -104,6 +112,7 @@ class QgisPuppeteerPlugin:
         self._instance_id: str | None = None
         self._about_to_quit_hooked: bool = False
         self._project_signal_hooked: bool = False
+        self._menu_actions: list[Any] = []
 
     # ------------------------------------------------------------
     # QGIS ライフサイクル hook
@@ -194,6 +203,42 @@ class QgisPuppeteerPlugin:
         # 用 polling timer。registry が空でも tick は cheap（QApplication.
         # activeModalWidget() + dict lookup のみ）なので常時動かす。
         self._start_dialog_handler_polling()
+
+        # Claude の設定に書く固定の起動ファイル（ADR-0008 D4）。持ち主が別にいる QGIS
+        # （pytest が起こしたものなど）は、ふだん使う Claude のつなぎ先を変えない
+        if not external_owner:
+            mcp_launcher.refresh_launcher()
+        self._add_menu()
+
+    # ------------------------------------------------------------
+    # 内部：メニュー（Claude の設定のコピー、ADR-0008 D5）
+    # ------------------------------------------------------------
+
+    def _add_menu(self) -> None:
+        if self.iface is None:
+            return
+        for text, build in (
+            ("Copy Claude Desktop configuration", mcp_launcher.desktop_config),
+            ("Copy Claude Code command", mcp_launcher.claude_code_command),
+        ):
+            action = QAction(text, self.iface.mainWindow())
+            action.triggered.connect(functools.partial(self._copy_claude_setup, build))
+            self.iface.addPluginToMenu(MENU_NAME, action)
+            self._menu_actions.append(action)
+
+    def _remove_menu(self) -> None:
+        for action in self._menu_actions:
+            self.iface.removePluginMenu(MENU_NAME, action)
+            action.deleteLater()
+        self._menu_actions.clear()
+
+    def _copy_claude_setup(self, build: Callable[[Path], str], _checked: bool = False) -> None:
+        path = mcp_launcher.launcher_path()
+        if not path.is_file():
+            self._show_message(f"The MCP launcher {path} does not exist; see the log", warning=True)
+            return
+        QApplication.clipboard().setText(build(path))
+        self._show_message("Copied to the clipboard")
 
     def _register_handlers(self) -> None:
         """Core `qgis_*` を登録後、外部プラグインから Tier 2/3 ハンドラを discover する。
@@ -308,6 +353,7 @@ class QgisPuppeteerPlugin:
         # Dialog handler の polling timer を停止して registry をクリア。
         # 再 load 時に古い handler が残らないように。
         self._stop_dialog_handler_polling()
+        self._remove_menu()
         self._close_worker()
 
     # ------------------------------------------------------------

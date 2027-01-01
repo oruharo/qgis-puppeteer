@@ -11,10 +11,9 @@ QGIS プラグインのフォルダ名は `qgis_puppeteer` で、中身はこの
 ある。実装は `qgis_plugin/` サブパッケージで、プラグインフォルダにだけ存在する
 （このライブラリ側・wheel には無い）。
 
-QGIS の Python には websockets が無いことが多い。websockets を使うのは
-`client`（と MCP gateway）だけなので、`client` の公開名は最初に参照された
-ときに import する（下の `__getattr__`）。プラグインの読み込みは websockets
-無しで通る。
+どの部分も、標準ライブラリと Qt のほかには何も要らない（ADR-0008）。`client` は
+QGIS の中では使わないので、その公開名は最初に参照されたときに import する（下の
+`__getattr__`）。
 """
 
 from __future__ import annotations
@@ -101,7 +100,7 @@ if TYPE_CHECKING:
         RequestNotSentError,
     )
 
-# client の公開名。websockets を要するので、参照されたときに import する。
+# client の公開名。参照されたときに import する。
 _CLIENT_EXPORTS = frozenset(
     {
         "AutomationClient",

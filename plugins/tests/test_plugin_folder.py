@@ -16,11 +16,12 @@ import qgis_puppeteer
 from conftest import PLUGIN_DIR
 
 
-def test_folder_imports_like_qgis_does_without_websockets() -> None:
+def test_folder_imports_like_qgis_does_without_packages() -> None:
     code = f"""
         import sys
         sys.path.insert(0, {str(PLUGIN_DIR.parent)!r})
-        sys.modules["websockets"] = None  # QGIS の Python には無い
+        for name in ("websockets", "mcp", "pydantic"):
+            sys.modules[name] = None  # QGIS の Python には無い
         import qgis_puppeteer
         import qgis_puppeteer.qgis_plugin.plugin_helpers as ph
         import qgis_puppeteer.qgis_plugin.handlers

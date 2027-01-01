@@ -38,10 +38,8 @@ import os
 import uuid
 from typing import Any
 
-import websockets
-from websockets.asyncio.client import ClientConnection, connect
-
 from qgis_puppeteer._version import __version__
+from qgis_puppeteer._websocket import Connection, ConnectionClosed, connect
 from qgis_puppeteer.handshake import (
     ack_is_trusted,
     choose_protocol_version,
@@ -49,6 +47,7 @@ from qgis_puppeteer.handshake import (
     generate_nonce,
 )
 from qgis_puppeteer.hub_file import read_hub_file, resolve_hub_file_path
+from qgis_puppeteer.hub_probe import split_address
 from qgis_puppeteer.hub_remote import (
     client_ssl_context,
     fingerprint_mismatch_message,
@@ -316,7 +315,7 @@ class AutomationClient:
         # register_ack で分かる Hub の版
         self._hub_package_version: str | None = None
 
-        self._ws: ClientConnection | None = None
+        self._ws: Connection | None = None
         self._reader_task: asyncio.Task[None] | None = None
         # 送信済みリクエスト id → 応答を待つ Future
         self._pending: dict[str, asyncio.Future[Message]] = {}
@@ -407,7 +406,7 @@ class AutomationClient:
 
     async def _open(
         self, addresses: tuple[str, ...], fingerprint: str | None, path: object
-    ) -> ClientConnection:
+    ) -> Connection:
         """アドレスを順に試し、最初につながった WebSocket を ``self._ws`` に置いて返す。
 
         ``fingerprint`` があれば wss でつなぎ、証明書が合わなければ HubAuthError
@@ -417,20 +416,16 @@ class AutomationClient:
         for address in addresses:
             self._address = address
             try:
+                host, port = split_address(address)
                 # Origin ヘッダを明示（Hub 側で完全一致検証されるため）
-                if fingerprint is None:
-                    ws = self._ws = await connect(
-                        f"ws://{address}",
-                        additional_headers={"Origin": self._origin},
-                        open_timeout=self._connect_timeout,
-                    )
-                else:
-                    ws = self._ws = await connect(
-                        f"wss://{address}",
-                        additional_headers={"Origin": self._origin},
-                        open_timeout=self._connect_timeout,
-                        ssl=client_ssl_context(),
-                    )
+                ws = self._ws = await connect(
+                    host,
+                    port,
+                    origin=self._origin,
+                    open_timeout=self._connect_timeout,
+                    ssl_context=None if fingerprint is None else client_ssl_context(),
+                )
+                if fingerprint is not None:
                     await self._check_peer(ws, address, fingerprint, path)
                 return ws
             except (TimeoutError, asyncio.TimeoutError):
@@ -440,16 +435,16 @@ class AutomationClient:
                 )
             except OSError as e:
                 last_error = e
+            except ValueError as e:  # アドレスの形が違う
+                last_error = ConnectionRefusedError(str(e))
             logger.debug("Could not connect to the Hub at %s: %s", address, last_error)
         raise last_error
 
     async def _check_peer(
-        self, ws: ClientConnection, address: str, fingerprint: str, path: object
+        self, ws: Connection, address: str, fingerprint: str, path: object
     ) -> None:
         """つないだ相手の証明書を指紋と照合する。合わなければ切って HubAuthError。"""
-        ssl_object = ws.transport.get_extra_info("ssl_object")
-        cert = None if ssl_object is None else ssl_object.getpeercert(binary_form=True)
-        if peer_matches(cert, fingerprint):
+        if peer_matches(ws.peer_certificate(), fingerprint):
             return
         await self._hard_close()
         raise HubAuthError(fingerprint_mismatch_message(address, path))
@@ -486,7 +481,7 @@ class AutomationClient:
     # register
     # ------------------------------------------------------------
 
-    async def _receive_hello(self, ws: ClientConnection) -> Hello:
+    async def _receive_hello(self, ws: Connection) -> Hello:
         """Hub の挨拶（hello）を待つ。来ない・hello でなければ HubAuthError。"""
         try:
             raw = await asyncio.wait_for(ws.recv(), timeout=self._register_timeout)
@@ -495,7 +490,7 @@ class AutomationClient:
                 f"{self._address} sent no hello within {self._register_timeout}s: it is not a "
                 "qgis-puppeteer Hub, or a Hub too old to greet (protocol 1)"
             ) from e
-        except websockets.exceptions.ConnectionClosed as e:
+        except ConnectionClosed as e:
             raise NotConnectedError(f"the Hub closed the connection before its hello: {e}") from e
         msg: Message | None = None
         if isinstance(raw, str):
@@ -878,14 +873,14 @@ class AutomationClient:
     async def _send(self, msg: Message) -> None:
         """送る。送れなかったら待っている Future を外して RequestNotSentError。
 
-        websockets は閉じた（閉じかけの）接続への send を書き込む前に
+        WebSocket は閉じた（閉じかけの）接続への send を書き込む前に
         ConnectionClosed で断るので、ここで落ちた要求は Hub に届いていない。
         """
         try:
             if self._ws is None:
                 raise ConnectionError("the connection is closed")
             await self._ws.send(encode_message(msg))
-        except (websockets.exceptions.ConnectionClosed, OSError) as e:
+        except OSError as e:  # ConnectionClosed も OSError
             msg_id = getattr(msg, "id", None)
             if msg_id is not None:
                 self._pending.pop(msg_id, None)
@@ -895,7 +890,7 @@ class AutomationClient:
     # reader：受信ループ
     # ------------------------------------------------------------
 
-    async def _reader_loop(self, ws: ClientConnection) -> None:
+    async def _reader_loop(self, ws: Connection) -> None:
         try:
             async for raw in ws:
                 if isinstance(raw, bytes):
@@ -908,7 +903,7 @@ class AutomationClient:
                     logger.warning("Decode error: %s", e)
                     continue
                 self._dispatch(msg)
-        except websockets.exceptions.ConnectionClosed:
+        except ConnectionClosed:
             if not self._closing:
                 logger.info("Hub connection closed unexpectedly")
         except asyncio.CancelledError:

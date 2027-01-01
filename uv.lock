@@ -1013,23 +1013,6 @@ wheels = [
 name = "qgis-puppeteer"
 version = "0.1.0"
 source = { editable = "packages/qgis-puppeteer" }
-dependencies = [
-    { name = "websockets" },
-]
-
-[package.optional-dependencies]
-mcp = [
-    { name = "mcp" },
-    { name = "pydantic" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2,<3" },
-    { name = "pydantic", marker = "extra == 'mcp'", specifier = ">=2" },
-    { name = "websockets", specifier = ">=13.0" },
-]
-provides-extras = ["mcp"]
 
 [[package]]
 name = "qgis-puppeteer-monorepo"
@@ -1040,12 +1023,15 @@ source = { virtual = "." }
 dev = [
     { name = "bandit" },
     { name = "detect-secrets" },
+    { name = "mcp" },
+    { name = "pydantic" },
     { name = "pyqt5", marker = "sys_platform == 'linux'" },
     { name = "pyqt5-stubs" },
     { name = "pyright" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "ruff" },
+    { name = "websockets" },
 ]
 
 [package.metadata]
@@ -1054,12 +1040,15 @@ dev = [
 dev = [
     { name = "bandit", specifier = ">=1.8" },
     { name = "detect-secrets", specifier = ">=1.5" },
+    { name = "mcp", specifier = ">=2,<3" },
+    { name = "pydantic", specifier = ">=2" },
     { name = "pyqt5", marker = "sys_platform == 'linux'", specifier = ">=5.15.10" },
     { name = "pyqt5-stubs", specifier = ">=5.15.6" },
     { name = "pyright", specifier = ">=1.1" },
     { name = "pytest", specifier = ">=8.4" },
     { name = "pytest-asyncio", specifier = ">=0.21" },
     { name = "ruff", specifier = ">=0.5" },
+    { name = "websockets", specifier = ">=13.0" },
 ]
 
 [[package]]

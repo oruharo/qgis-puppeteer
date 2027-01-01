@@ -240,7 +240,6 @@ def test_env_switch_records_the_whole_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """QPUPPETEER_MCP_RECORD=1 なら gateway の起動から終了まで記録する。"""
-    pytest.importorskip("mcp")
     import asyncio
 
     from qgis_puppeteer.gateways.mcp import _default_lifespan
@@ -260,7 +259,6 @@ def test_env_switch_records_the_whole_session(
 def test_unwritable_record_dir_does_not_stop_the_gateway(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pytest.importorskip("mcp")
     import asyncio
 
     from qgis_puppeteer.gateways.mcp import _default_lifespan

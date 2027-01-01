@@ -16,25 +16,36 @@ mirrored モードで Windows の Hub ファイルを読むと、Windows の pid
 使っている、など）とみなして無視する。指紋の合わない相手が出たら、ほかのアドレスは
 試さない（``AutomationClient`` と同じ。確かめた結果とつないだ結果をそろえる）。
 
-挨拶は、標準ライブラリだけで書いた小さな同期の WebSocket クライアントで行う
-（QGIS の Python には websockets が無い。プラグインが Hub を起こすか決めるときにも
-使うため）。``automation_client`` として register し、Hub の hub_proof を確かめたら
-すぐ切る。
+挨拶は、小さな同期の WebSocket クライアントで行う（イベントループの無い所、
+プラグインが Hub を起こすか決めるときなどにも使うため）。``automation_client``
+として register し、Hub の hub_proof を確かめたらすぐ切る。
 """
 
 from __future__ import annotations
 
-import base64
 import contextlib
-import hashlib
 import os
 import socket
-import struct
 import time
 import uuid
 from pathlib import Path
 
 from qgis_puppeteer._version import __version__
+from qgis_puppeteer._websocket import (
+    CLOSE_NORMAL,
+    MAX_HEADER_BYTES,
+    OP_BINARY,
+    OP_CLOSE,
+    OP_PING,
+    OP_PONG,
+    OP_TEXT,
+    FrameParser,
+    build_request,
+    check_response,
+    encode_close,
+    encode_frame,
+    generate_key,
+)
 from qgis_puppeteer.handshake import (
     ack_is_trusted,
     choose_protocol_version,
@@ -63,15 +74,7 @@ from qgis_puppeteer.protocol import (
 DEFAULT_PROBE_TIMEOUT_SECONDS: float = 2.0
 # Hub は Origin を確かめる（ADR-0001 §9.2）。ほかのクライアントと同じものを送る
 _ORIGIN = "http://localhost"
-_WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-_MAX_HEADER_BYTES = 16 * 1024
 _MAX_MESSAGE_BYTES = 1024 * 1024
-
-_OP_CONTINUATION = 0x0
-_OP_TEXT = 0x1
-_OP_CLOSE = 0x8
-_OP_PING = 0x9
-_OP_PONG = 0xA
 
 
 class HubProbeError(Exception):
@@ -236,7 +239,7 @@ def describe_hub_file(path: str | os.PathLike[str]) -> str:
 
 
 # ============================================================
-# 小さな同期 WebSocket クライアント（RFC 6455 のうち挨拶に要るところだけ）
+# 挨拶だけをする同期の WebSocket（フレームの読み書きは _websocket と共通）
 # ============================================================
 
 
@@ -244,7 +247,7 @@ class _WebSocket:
     def __init__(self, sock: socket.socket, deadline: float) -> None:
         self._sock = sock
         self._deadline = deadline
-        self._buf = b""
+        self._parser = FrameParser(max_message_bytes=_MAX_MESSAGE_BYTES)
 
     def _remaining(self) -> float:
         remaining = self._deadline - time.monotonic()
@@ -259,105 +262,40 @@ class _WebSocket:
             raise ConnectionError("connection closed")
         return chunk
 
-    def _recv_exact(self, n: int) -> bytes:
-        while len(self._buf) < n:
-            self._buf += self._recv_some()
-        data, self._buf = self._buf[:n], self._buf[n:]
-        return data
-
     def _sendall(self, data: bytes) -> None:
         self._sock.settimeout(self._remaining())
         self._sock.sendall(data)
 
     def handshake(self, host: str, port: int) -> None:
-        key = base64.b64encode(os.urandom(16)).decode("ascii")
-        host_header = f"[{host}]" if ":" in host else host
-        request = (
-            "GET / HTTP/1.1\r\n"
-            f"Host: {host_header}:{port}\r\n"
-            "Upgrade: websocket\r\n"
-            "Connection: Upgrade\r\n"
-            f"Sec-WebSocket-Key: {key}\r\n"
-            "Sec-WebSocket-Version: 13\r\n"
-            f"Origin: {_ORIGIN}\r\n"
-            "\r\n"
-        )
-        self._sendall(request.encode("ascii"))
-        while b"\r\n\r\n" not in self._buf:
-            if len(self._buf) > _MAX_HEADER_BYTES:
+        key = generate_key()
+        self._sendall(build_request(host, port, key=key, origin=_ORIGIN))
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            if len(buf) > MAX_HEADER_BYTES:
                 raise ConnectionError("WebSocket handshake response too large")
-            self._buf += self._recv_some()
-        head, self._buf = self._buf.split(b"\r\n\r\n", 1)
-        lines = head.decode("latin-1").split("\r\n")
-        status = lines[0].split()
-        if len(status) < 2 or status[1] != "101":
-            raise ConnectionError(f"WebSocket handshake refused: {lines[0]!r}")
-        headers = {}
-        for line in lines[1:]:
-            name, _, value = line.partition(":")
-            headers[name.strip().lower()] = value.strip()
-        expected = base64.b64encode(
-            hashlib.sha1(
-                (key + _WS_GUID).encode("ascii"), usedforsecurity=False
-            ).digest()  # RFC 6455
-        ).decode("ascii")
-        if headers.get("sec-websocket-accept") != expected:
-            raise ConnectionError("WebSocket handshake: bad Sec-WebSocket-Accept")
-
-    def _send_frame(self, opcode: int, payload: bytes) -> None:
-        header = bytearray([0x80 | opcode])
-        length = len(payload)
-        if length < 126:
-            header.append(0x80 | length)
-        elif length < 1 << 16:
-            header.append(0x80 | 126)
-            header += struct.pack("!H", length)
-        else:
-            header.append(0x80 | 127)
-            header += struct.pack("!Q", length)
-        mask = os.urandom(4)
-        header += mask
-        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
-        self._sendall(bytes(header) + masked)
+            buf += self._recv_some()
+        head, rest = buf.split(b"\r\n\r\n", 1)
+        check_response(head, key)
+        self._parser.feed(rest)
 
     def send_text(self, text: str) -> None:
-        self._send_frame(_OP_TEXT, text.encode("utf-8"))
+        self._sendall(encode_frame(OP_TEXT, text.encode("utf-8")))
 
     def recv_text(self) -> str:
-        """テキストのメッセージを 1 つ受ける（分割されたものはつなぐ）。"""
-        parts: list[bytes] = []
-        total = 0
+        """テキストのメッセージを 1 つ受ける。"""
         while True:
-            first, second = self._recv_exact(2)
-            fin = bool(first & 0x80)
-            opcode = first & 0x0F
-            length = second & 0x7F
-            if length == 126:
-                (length,) = struct.unpack("!H", self._recv_exact(2))
-            elif length == 127:
-                (length,) = struct.unpack("!Q", self._recv_exact(8))
-            mask = self._recv_exact(4) if second & 0x80 else None
-            if length > _MAX_MESSAGE_BYTES:
-                raise ConnectionError("WebSocket message too large")
-            payload = self._recv_exact(length)
-            if mask is not None:
-                payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
-            if opcode == _OP_CLOSE:
+            frame = self._parser.next_frame()
+            if frame is None:
+                self._parser.feed(self._recv_some())
+            elif isinstance(frame.data, str):
+                return frame.data
+            elif frame.opcode == OP_PING:
+                self._sendall(encode_frame(OP_PONG, frame.data))
+            elif frame.opcode == OP_CLOSE:
                 raise ConnectionError("the Hub closed the connection")
-            if opcode == _OP_PING:
-                self._send_frame(_OP_PONG, payload)
-                continue
-            if opcode == _OP_PONG:
-                continue
-            if opcode not in (_OP_TEXT, _OP_CONTINUATION):
-                raise ConnectionError(f"unexpected WebSocket opcode {opcode}")
-            parts.append(payload)
-            total += length
-            if total > _MAX_MESSAGE_BYTES:
-                raise ConnectionError("WebSocket message too large")
-            if fin:
-                return b"".join(parts).decode("utf-8")
+            elif frame.opcode == OP_BINARY:
+                raise ConnectionError("unexpected binary message")
 
     def close(self) -> None:
-        with contextlib.suppress(OSError, TimeoutError):
-            self._send_frame(_OP_CLOSE, struct.pack("!H", 1000))
+        with contextlib.suppress(OSError):
+            self._sendall(encode_close(CLOSE_NORMAL))

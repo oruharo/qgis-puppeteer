@@ -26,19 +26,9 @@ classifiers = [
     "Topic :: Scientific/Engineering :: GIS",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
-dependencies = [
-    # AutomationClient / MCP gateway の WS（Hub / Worker は Qt の WS）。
-    # client.py が使う websockets.asyncio.client は 13.0 から
-    "websockets>=13.0",
-    # PyQt5 / qgis は QGIS バンドル経由 (Worker / Hub 起動時) なので pip 依存にしない
-]
-
-[project.optional-dependencies]
-# Claude Desktop / MCP gateway を使うときに追加で必要
-# gateway は mcp 2.x の API（mcp.server.mcpserver）に依存する。上限なしだと
-# 次のメジャーで import から壊れるので、メジャー単位で上限を付ける。
-# pydantic は gateway が Field を直接 import するので、mcp 経由で入るとしても宣言する。
-mcp = ["mcp>=2,<3", "pydantic>=2"]
+# 何も要らない（ADR-0008）：MCP gateway と AutomationClient は標準ライブラリだけで動き、
+# PyQt / qgis は QGIS に付いてくるもの（Worker / Hub）を使う。
+dependencies = []
 
 [project.urls]
 Homepage = "https://github.com/oruharo/qgis-puppeteer"

@@ -15,9 +15,8 @@ usage (repo root):
 環境変数 QGIS_ROOT でインストール先を上書きできる（既定は Program Files 配下の
 最新 "QGIS 3.*"、無ければ最新の "QGIS 4.*"）。QGIS 4 で回すときは
 QGIS_ROOT で指す。pytest 等は初回に QGIS の pip で ``.qgis-site/`` に入れる
-（gitignore 済み）。websockets もここに入れる: テストのクライアント側
-（AutomationClient）が使う。QGIS の Python 自体には入っていない前提で、
-プラグイン（Worker / Hub）は websockets 無しで動く。
+（gitignore 済み）。websockets もここに入れる: テストが立てる偽の相手が使う。
+製品のコードは使わない（ADR-0008）。
 
 CI（Linux）には PyQt5 の wheel が入るので同じテストが uv 経由で走る。
 Windows でこのスクリプトを回すのは、push 前に「実際の Qt で」確認するため。

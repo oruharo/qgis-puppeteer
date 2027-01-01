@@ -2,10 +2,12 @@
 
 ADR-0001 §5, §7 に基づき、MCP プロトコル層を自動化層の内部プロトコル
 （WebSocket + JSON）にブリッジする。Claude Desktop は stdio で本モジュール
-(`python -m qgis_puppeteer.gateways.mcp`) を spawn する。
+(`python -m qgis_puppeteer.gateways.mcp`、プラグインからは `_mcp_bootstrap.py`) を
+spawn する。
 
 ## 責務
-- `MCPServer`（mcp 2.x。1.x の `FastMCP`）で `qgis-puppeteer` 用の MCP ツール群を公開する
+- `MCPServer`（`gateways/_mcp_server.py`。標準ライブラリだけで動く。ADR-0008）で
+  `qgis-puppeteer` 用の MCP ツール群を公開する
 - 接続ごとに `AutomationClient` を 1 つ開き、呼び出しごとに `.call(...)` で
   Hub に転送する
 - `GatewayContext` に sticky instance を保持し、lifespan 全体で共有する
@@ -44,9 +46,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypeVar
 
-import websockets.exceptions
-
 from qgis_puppeteer import waiting
+from qgis_puppeteer._version import __version__
 from qgis_puppeteer.client import (
     AutomationClient,
     AutomationClientError,
@@ -55,6 +56,15 @@ from qgis_puppeteer.client import (
     RequestError,
     RequestNotSentError,
 )
+from qgis_puppeteer.gateways._mcp_server import (
+    CallToolResult,
+    Context,
+    Field,
+    ImageContent,
+    MCPServer,
+    TextContent,
+    ToolAnnotations,
+)
 from qgis_puppeteer.gateways.recording import ENV_RECORD, McpRecorder
 from qgis_puppeteer.hub_file import resolve_hub_file_path
 from qgis_puppeteer.hub_probe import describe_hub_file
@@ -62,16 +72,6 @@ from qgis_puppeteer.hub_state import select_by_selector
 from qgis_puppeteer.protocol import Role, error_code_value
 from qgis_puppeteer.selector_match import live_only_keys
 from qgis_puppeteer.waiting import WaitUntil
-
-try:
-    from mcp.server.mcpserver import Context, MCPServer
-    from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
-    from pydantic import Field
-except ImportError as e:  # pragma: no cover - optional deps
-    raise ImportError(
-        "McpGateway requires the 'mcp' optional dependency (mcp 2.x). "
-        "Install with: uv pip install 'qgis-puppeteer[mcp]'"
-    ) from e
 
 logger = logging.getLogger("qgis_puppeteer.gateways.mcp")
 
@@ -87,7 +87,7 @@ MCP_SERVER_URL: str = "https://github.com/oruharo/qgis-puppeteer"
 
 
 def _server_version() -> str:
-    """serverInfo に載せる版。2026-07-28 では各結果の `_meta` に入る。
+    """serverInfo に載せる版。
 
     パッケージ版だけでは「どのビルドが応答しているか」を区別できない（同じ
     0.1.0 のまま数十コミット進む）ので、git インストールなら commit を
@@ -108,8 +108,8 @@ def _install_source() -> tuple[str, str]:
     """
     try:
         dist = importlib.metadata.distribution("qgis-puppeteer")
-    except importlib.metadata.PackageNotFoundError:  # pragma: no cover - 未インストール実行
-        return "", "not installed (running from source)"
+    except importlib.metadata.PackageNotFoundError:  # QGIS プラグインの中（pip の記録が無い）
+        return __version__, "not installed with pip (QGIS plugin or source)"
     version = dist.version
     raw = dist.read_text("direct_url.json")
     if not raw:
@@ -343,9 +343,9 @@ async def _default_lifespan(
 # ============================================================
 
 
-def _gateway_of(ctx: Context[Any, Any]) -> GatewayContext:
+def _gateway_of(ctx: Context) -> GatewayContext:
     """lifespan で作った共有状態。"""
-    return ctx.request_context.lifespan_context
+    return ctx.state
 
 
 def _resolve_target(gateway: GatewayContext, instance: str | None) -> str | None:
@@ -438,7 +438,6 @@ async def _connect_or_exc(
         asyncio.TimeoutError,
         TimeoutError,
         AutomationClientError,
-        websockets.exceptions.WebSocketException,
     ) as e:  # noqa: BLE001 - intentional
         logger.warning(
             "Hub unreachable (Hub file %s): %s: %s", gateway.hub_location, type(e).__name__, e
@@ -448,11 +447,10 @@ async def _connect_or_exc(
 
 # 送ったあとで Hub との接続が切れた。要求は QGIS で実行されたかもしれない。
 # `NotConnectedError`: client の reader が切断を見つけ、応答待ちの Future を落とした
-# `ConnectionClosed*` / `OSError`: client が包みきれなかった接続の失敗（念のため）
+# `OSError`: client が包みきれなかった接続の失敗（念のため）
 # 送る前に分かった切断（`RequestNotSentError`）はこれより先に捕る。
 _LOST_AFTER_SEND_EXC = (
     NotConnectedError,
-    websockets.exceptions.ConnectionClosed,
     OSError,
 )
 
@@ -514,9 +512,8 @@ async def _with_client(
         except Exception as e:  # noqa: BLE001 - 最後の砦
             # ここに来る例外は business error ではない（それは op が結果に変換
             # している）。接続まわりの可能性もあるのでリセットはするが、要求は
-            # 届いたかもしれないので送り直さない。SDK に任せて本文の無い
-            # "Error executing tool" にするのではなく、型と traceback を載せた
-            # JSON で返す — 呼び出し側から gateway の stderr は見えない。
+            # 届いたかもしれないので送り直さない。型と traceback を載せた JSON で
+            # 返す — 呼び出し側から gateway の stderr は見えない。
             await gateway.reset_client()
             return _internal_error_result(e)
     raise AssertionError("unreachable")  # pragma: no cover
@@ -567,10 +564,9 @@ def _internal_error_result(exc: BaseException) -> CallToolResult:
 def _guard_tool(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
     """tool 関数の最後の砦。操作記録もここで取る。
 
-    `_with_client` の外（引数解決や lifespan 取得）で例外が出ると、MCP SDK は
-    それを「クラッシュ」として本文の無い ``Error executing tool <name>`` にし、
-    型もメッセージも呼び出し側には渡さない。tool 本体をここで包んで、どこで
-    出た例外でも `gateway_internal_error` の JSON に落とす。
+    `_with_client` の外（引数解決や lifespan 取得）で出た例外も、型とメッセージを
+    載せた `gateway_internal_error` の JSON に落とす。そのままにすると、呼び出しの
+    失敗ではなく通信の error になり、呼んだモデルには理由が見えない。
 
     全ツールがここを通るので、操作記録（#8）もここで 1 か所で取る。
     `qgis_list_instances` のように Worker を呼ばないツールも漏れない。
@@ -869,8 +865,6 @@ def build_gateway(
     環境変数経由で AutomationClient に接続する。テスト時は
     外部から自作の lifespan を注入して Fake AutomationClient を差し替える。
     """
-    # mcp 2.x で位置引数の並びが変わった（name, title, description, instructions, ...）。
-    # 取り違えないよう、すべてキーワード引数で渡す。
     mcp = MCPServer(
         name=name,
         title=MCP_SERVER_TITLE,
@@ -952,16 +946,15 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     - ADR-0002 のダイアログ自動処理 4 種（worker 側 handler の公開）
 
     各ツールには表示名と注釈を付ける。結果は `_format_result` の JSON テキスト
-    1 本に揃える（`structured_output=False`）：`-> str` のまま SDK に任せると
-    `{"result": "<同じ JSON 文字列>"}` という outputSchema と structuredContent が
-    自動生成され、同じ内容が本文と二重に流れてしまう。
+    1 本に揃える（outputSchema と structuredContent は出さない。同じ内容が本文と
+    二重に流れてしまう）。
     """
-    # 以下の `@mcp.tool(...)` を全部 `_guard_tool` 経由にする。SDK に例外を
-    # 渡さない（本文の無い "Error executing tool" を二度と出さない）ため。
-    _sdk_tool = mcp.tool
+    # 以下の `@mcp.tool(...)` を全部 `_guard_tool` 経由にする。どこで
+    # 例外が出ても、型と traceback を載せた tool error で返すため。
+    _plain_tool = mcp.tool
 
     def _tool(**kwargs: Any) -> Callable[[Callable[..., Any]], Any]:
-        decorate = _sdk_tool(**kwargs)
+        decorate = _plain_tool(**kwargs)
 
         def register(fn: Callable[..., Any]) -> Any:
             return decorate(_guard_tool(fn))
@@ -974,7 +967,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     # Instance 管理
     # ------------------------------------------------------------
 
-    @mcp.tool(title="QGIS インスタンス一覧", annotations=_QUERY, structured_output=False)
+    @mcp.tool(title="QGIS インスタンス一覧", annotations=_QUERY)
     async def qgis_list_instances(ctx: Context) -> str | CallToolResult:
         """QGIS インスタンス一覧を返す（切断直後のものも含む）。
 
@@ -994,9 +987,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
 
         return await _with_client(gateway, op)
 
-    @mcp.tool(
-        title="使用する QGIS インスタンスを選ぶ", annotations=_MUTATE_SAFE, structured_output=False
-    )
+    @mcp.tool(title="使用する QGIS インスタンスを選ぶ", annotations=_MUTATE_SAFE)
     async def qgis_use_instance(ctx: Context, selector: str) -> str | CallToolResult:
         """以後のツール呼び出しで使う instance を sticky に設定する。
 
@@ -1055,7 +1046,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
 
         return await _with_client(gateway, op)
 
-    @mcp.tool(title="QGIS が使えるまで待つ", annotations=_QUERY, structured_output=False)
+    @mcp.tool(title="QGIS が使えるまで待つ", annotations=_QUERY)
     async def qgis_wait_ready(
         ctx: Context,
         timeout_s: Annotated[
@@ -1196,12 +1187,12 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     # Layer Tools
     # ------------------------------------------------------------
 
-    @mcp.tool(title="レイヤ一覧", annotations=_QUERY, structured_output=False)
+    @mcp.tool(title="レイヤ一覧", annotations=_QUERY)
     async def qgis_list_layers(ctx: Context, instance: InstanceArg = None) -> str | CallToolResult:
         """QGIS プロジェクトのレイヤ一覧を返す。"""
         return await _call(ctx, "qgis_list_layers", {}, instance=instance)
 
-    @mcp.tool(title="レイヤ情報", annotations=_QUERY, structured_output=False)
+    @mcp.tool(title="レイヤ情報", annotations=_QUERY)
     async def qgis_get_layer_info(
         ctx: Context, layer_name: str, instance: InstanceArg = None
     ) -> str | CallToolResult:
@@ -1213,7 +1204,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             instance=instance,
         )
 
-    @mcp.tool(title="フィーチャを選択", annotations=_MUTATE_SAFE, structured_output=False)
+    @mcp.tool(title="フィーチャを選択", annotations=_MUTATE_SAFE)
     async def qgis_select_features(
         ctx: Context,
         layer_name: str,
@@ -1234,7 +1225,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             instance=instance,
         )
 
-    @mcp.tool(title="選択中フィーチャを取得", annotations=_QUERY, structured_output=False)
+    @mcp.tool(title="選択中フィーチャを取得", annotations=_QUERY)
     async def qgis_get_selected_features(
         ctx: Context,
         layer_name: str,
@@ -1253,7 +1244,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     # Python Execution
     # ------------------------------------------------------------
 
-    @mcp.tool(title="Python を実行", annotations=_MUTATE_ARBITRARY, structured_output=False)
+    @mcp.tool(title="Python を実行", annotations=_MUTATE_ARBITRARY)
     async def qgis_execute_python(
         ctx: Context, code: str, instance: InstanceArg = None
     ) -> str | CallToolResult:
@@ -1265,9 +1256,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         """
         return await _call(ctx, "qgis_execute_python", {"code": code}, instance=instance)
 
-    @mcp.tool(
-        title="許可付きで Python を実行", annotations=_MUTATE_ARBITRARY, structured_output=False
-    )
+    @mcp.tool(title="許可付きで Python を実行", annotations=_MUTATE_ARBITRARY)
     async def qgis_execute_with_permission(
         ctx: Context,
         code: str,
@@ -1288,14 +1277,14 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             instance=instance,
         )
 
-    @mcp.tool(title="ホワイトリストを取得", annotations=_QUERY, structured_output=False)
+    @mcp.tool(title="ホワイトリストを取得", annotations=_QUERY)
     async def qgis_get_whitelist(
         ctx: Context, instance: InstanceArg = None
     ) -> str | CallToolResult:
         """現在のホワイトリスト内容を返す。"""
         return await _call(ctx, "qgis_get_whitelist", {}, instance=instance)
 
-    @mcp.tool(title="セッション許可をクリア", annotations=_MUTATE_SAFE, structured_output=False)
+    @mcp.tool(title="セッション許可をクリア", annotations=_MUTATE_SAFE)
     async def qgis_clear_session_permissions(
         ctx: Context, instance: InstanceArg = None
     ) -> str | CallToolResult:
@@ -1306,7 +1295,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     # Screenshot & Canvas
     # ------------------------------------------------------------
 
-    @mcp.tool(title="キャンバスを撮影", annotations=_MUTATE_SAFE, structured_output=False)
+    @mcp.tool(title="キャンバスを撮影", annotations=_MUTATE_SAFE)
     async def qgis_screenshot(
         ctx: Context,
         output_path: str | None = None,
@@ -1333,7 +1322,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             params["height"] = height
         return await _call(ctx, "qgis_screenshot", params, instance=instance)
 
-    @mcp.tool(title="地図を画像に描画", annotations=_MUTATE_SAFE, structured_output=False)
+    @mcp.tool(title="地図を画像に描画", annotations=_MUTATE_SAFE)
     async def qgis_render_map(
         ctx: Context,
         output_path: str | None = None,
@@ -1402,14 +1391,14 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             present=_present_with_image if include_image else _format_result,
         )
 
-    @mcp.tool(title="キャンバス範囲を取得", annotations=_QUERY, structured_output=False)
+    @mcp.tool(title="キャンバス範囲を取得", annotations=_QUERY)
     async def qgis_get_canvas_extent(
         ctx: Context, instance: InstanceArg = None
     ) -> str | CallToolResult:
         """現在のキャンバス範囲を返す。"""
         return await _call(ctx, "qgis_get_canvas_extent", {}, instance=instance)
 
-    @mcp.tool(title="キャンバス範囲を設定", annotations=_MUTATE_SAFE, structured_output=False)
+    @mcp.tool(title="キャンバス範囲を設定", annotations=_MUTATE_SAFE)
     async def qgis_set_canvas_extent(
         ctx: Context,
         xmin: float,
@@ -1427,7 +1416,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             instance=instance,
         )
 
-    @mcp.tool(title="残った状態を読む", annotations=_QUERY, structured_output=False)
+    @mcp.tool(title="残った状態を読む", annotations=_QUERY)
     async def qgis_get_leftover_state(
         ctx: Context,
         items: list[
@@ -1460,9 +1449,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         params: dict[str, Any] = {} if items is None else {"items": items}
         return await _call(ctx, "qgis_get_leftover_state", params, instance=instance)
 
-    @mcp.tool(
-        title="キャンバスをマウスで操作", annotations=_MUTATE_ARBITRARY, structured_output=False
-    )
+    @mcp.tool(title="キャンバスをマウスで操作", annotations=_MUTATE_ARBITRARY)
     async def qgis_canvas_mouse(
         ctx: Context,
         action: Literal["click", "double", "press", "release", "move", "drag", "wheel"] = "click",
@@ -1517,7 +1504,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             present=_present_widget_result,
         )
 
-    @mcp.tool(title="キーを押す", annotations=_MUTATE_ARBITRARY, structured_output=False)
+    @mcp.tool(title="キーを押す", annotations=_MUTATE_ARBITRARY)
     async def qgis_press_key(
         ctx: Context,
         key: str | None = None,
@@ -1565,7 +1552,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     # UI Tools
     # ------------------------------------------------------------
 
-    @mcp.tool(title="UI スナップショット", annotations=_QUERY, structured_output=False)
+    @mcp.tool(title="UI スナップショット", annotations=_QUERY)
     async def qgis_snapshot_ui(
         ctx: Context,
         max_depth: int = 8,
@@ -1593,7 +1580,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             instance=instance,
         )
 
-    @mcp.tool(title="操作できるかを読む", annotations=_QUERY, structured_output=False)
+    @mcp.tool(title="操作できるかを読む", annotations=_QUERY)
     async def qgis_check_actionability(
         ctx: Context,
         selector: SelectorArg,
@@ -1625,7 +1612,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             params["operation"] = operation
         return await _call(ctx, "qgis_check_actionability", params, instance=instance)
 
-    @mcp.tool(title="状態が変わるまで待つ", annotations=_QUERY, structured_output=False)
+    @mcp.tool(title="状態が変わるまで待つ", annotations=_QUERY)
     async def qgis_wait_for(
         ctx: Context,
         until: Annotated[
@@ -1718,9 +1705,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
 
         return await _with_client(gateway, op)
 
-    @mcp.tool(
-        title="ウィジェットをクリック", annotations=_MUTATE_ARBITRARY, structured_output=False
-    )
+    @mcp.tool(title="ウィジェットをクリック", annotations=_MUTATE_ARBITRARY)
     async def qgis_click_widget(
         ctx: Context,
         selector: SelectorArg,
@@ -1771,7 +1756,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             present=_present_widget_result,
         )
 
-    @mcp.tool(title="表の行を読む", annotations=_QUERY, structured_output=False)
+    @mcp.tool(title="表の行を読む", annotations=_QUERY)
     async def qgis_read_rows(
         ctx: Context,
         selector: SelectorArg,
@@ -1806,7 +1791,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             ctx, "qgis_read_rows", params, instance=instance, present=_present_widget_result
         )
 
-    @mcp.tool(title="窓を閉じる", annotations=_MUTATE_ARBITRARY, structured_output=False)
+    @mcp.tool(title="窓を閉じる", annotations=_MUTATE_ARBITRARY)
     async def qgis_close_widget(
         ctx: Context,
         selector: SelectorArg,
@@ -1831,7 +1816,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     # 値の操作は pytest の Locator のメソッドと 1 対 1（ADR-0007 D1）。記録から pytest へ
     # 書き起こすとき、名前をそのまま置き換えれば済む
 
-    @mcp.tool(title="入力欄に値を入れる", annotations=_MUTATE_WIDGET_INPUT, structured_output=False)
+    @mcp.tool(title="入力欄に値を入れる", annotations=_MUTATE_WIDGET_INPUT)
     async def qgis_fill(
         ctx: Context,
         selector: SelectorArg,
@@ -1864,7 +1849,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             ctx, "qgis_fill", selector, value, wait, verify, None, instance, commit=commit
         )
 
-    @mcp.tool(title="欄を離れる", annotations=_MUTATE_WIDGET_VALUE, structured_output=False)
+    @mcp.tool(title="欄を離れる", annotations=_MUTATE_WIDGET_VALUE)
     async def qgis_blur(
         ctx: Context,
         selector: SelectorArg,
@@ -1884,9 +1869,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             present=_present_widget_result,
         )
 
-    @mcp.tool(
-        title="項目・タブ・行を選ぶ", annotations=_MUTATE_WIDGET_INPUT, structured_output=False
-    )
+    @mcp.tool(title="項目・タブ・行を選ぶ", annotations=_MUTATE_WIDGET_INPUT)
     async def qgis_select(
         ctx: Context,
         selector: SelectorArg,
@@ -1911,7 +1894,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             ctx, "qgis_select", selector, value, wait, verify, None, instance
         )
 
-    @mcp.tool(title="チェックを付ける", annotations=_MUTATE_WIDGET_INPUT, structured_output=False)
+    @mcp.tool(title="チェックを付ける", annotations=_MUTATE_WIDGET_INPUT)
     async def qgis_check(
         ctx: Context,
         selector: SelectorArg,
@@ -1933,7 +1916,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             ctx, "qgis_check", selector, None, wait, verify, cell, instance
         )
 
-    @mcp.tool(title="チェックを外す", annotations=_MUTATE_WIDGET_INPUT, structured_output=False)
+    @mcp.tool(title="チェックを外す", annotations=_MUTATE_WIDGET_INPUT)
     async def qgis_uncheck(
         ctx: Context,
         selector: SelectorArg,
@@ -1950,11 +1933,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             ctx, "qgis_uncheck", selector, None, wait, verify, cell, instance
         )
 
-    @mcp.tool(
-        title="プログラムから値を入れる（前提作り）",
-        annotations=_MUTATE_WIDGET_VALUE,
-        structured_output=False,
-    )
+    @mcp.tool(title="プログラムから値を入れる（前提作り）", annotations=_MUTATE_WIDGET_VALUE)
     async def qgis_set_value(
         ctx: Context,
         selector: SelectorArg,
@@ -2015,11 +1994,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     # Dialog Handlers（ADR-0002: modal が出たときの自動処理）
     # ------------------------------------------------------------
 
-    @mcp.tool(
-        title="ダイアログ自動処理を登録",
-        annotations=_MUTATE_STANDING_RULE,
-        structured_output=False,
-    )
+    @mcp.tool(title="ダイアログ自動処理を登録", annotations=_MUTATE_STANDING_RULE)
     async def qgis_register_dialog_handler(
         ctx: Context,
         name: str,
@@ -2055,21 +2030,21 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             params["button"] = button
         return await _call(ctx, "qgis_register_dialog_handler", params, instance=instance)
 
-    @mcp.tool(title="ダイアログ自動処理を解除", annotations=_MUTATE_SAFE, structured_output=False)
+    @mcp.tool(title="ダイアログ自動処理を解除", annotations=_MUTATE_SAFE)
     async def qgis_unregister_dialog_handler(
         ctx: Context, name: str, instance: InstanceArg = None
     ) -> str | CallToolResult:
         """登録済みのダイアログ自動処理を name で解除する。"""
         return await _call(ctx, "qgis_unregister_dialog_handler", {"name": name}, instance=instance)
 
-    @mcp.tool(title="ダイアログ自動処理の一覧", annotations=_QUERY, structured_output=False)
+    @mcp.tool(title="ダイアログ自動処理の一覧", annotations=_QUERY)
     async def qgis_list_dialog_handlers(
         ctx: Context, instance: InstanceArg = None
     ) -> str | CallToolResult:
         """登録済みのダイアログ自動処理を一覧する。"""
         return await _call(ctx, "qgis_list_dialog_handlers", {}, instance=instance)
 
-    @mcp.tool(title="ダイアログ自動処理を全解除", annotations=_MUTATE_SAFE, structured_output=False)
+    @mcp.tool(title="ダイアログ自動処理を全解除", annotations=_MUTATE_SAFE)
     async def qgis_clear_dialog_handlers(
         ctx: Context, instance: InstanceArg = None
     ) -> str | CallToolResult:
@@ -2080,7 +2055,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     # 操作記録（#8）
     # ------------------------------------------------------------
 
-    @mcp.tool(title="操作の記録を始める", annotations=_RECORDING, structured_output=False)
+    @mcp.tool(title="操作の記録を始める", annotations=_RECORDING)
     async def qgis_record_start(
         ctx: Context,
         name: Annotated[
@@ -2106,7 +2081,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         except OSError as e:
             return _error_result({"error": {"code": "record_failed", "message": str(e)}})
 
-    @mcp.tool(title="記録に区切りを付ける", annotations=_RECORDING, structured_output=False)
+    @mcp.tool(title="記録に区切りを付ける", annotations=_RECORDING)
     async def qgis_record_step(
         ctx: Context,
         name: Annotated[
@@ -2118,7 +2093,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         gateway = _gateway_of(ctx)
         return _format_result(gateway.recorder.step(name))
 
-    @mcp.tool(title="操作の記録を止める", annotations=_RECORDING, structured_output=False)
+    @mcp.tool(title="操作の記録を止める", annotations=_RECORDING)
     async def qgis_record_stop(ctx: Context) -> str | CallToolResult:
         """記録を止め、保存先の path と記録した件数（actions）を返す。"""
         gateway = _gateway_of(ctx)
@@ -2128,7 +2103,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     # 操作の裏で起きたこと（未捕捉例外・QgsMessageLog）
     # ------------------------------------------------------------
 
-    @mcp.tool(title="未捕捉の例外を取得", annotations=_QUERY, structured_output=False)
+    @mcp.tool(title="未捕捉の例外を取得", annotations=_QUERY)
     async def qgis_get_recent_exceptions(
         ctx: Context,
         limit: Annotated[int | None, Field(description="末尾 N 件だけ返す。")] = None,
@@ -2142,14 +2117,14 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         params: dict[str, Any] = {} if limit is None else {"limit": limit}
         return await _call(ctx, "qgis_get_recent_exceptions", params, instance=instance)
 
-    @mcp.tool(title="未捕捉の例外の記録を消去", annotations=_MUTATE_SAFE, structured_output=False)
+    @mcp.tool(title="未捕捉の例外の記録を消去", annotations=_MUTATE_SAFE)
     async def qgis_clear_recent_exceptions(
         ctx: Context, instance: InstanceArg = None
     ) -> str | CallToolResult:
         """未捕捉の例外の記録を空にする。確かめたい操作の前に呼ぶ。"""
         return await _call(ctx, "qgis_clear_recent_exceptions", {}, instance=instance)
 
-    @mcp.tool(title="ログメッセージを取得", annotations=_QUERY, structured_output=False)
+    @mcp.tool(title="ログメッセージを取得", annotations=_QUERY)
     async def qgis_get_recent_messages(
         ctx: Context,
         min_level: Annotated[
@@ -2193,7 +2168,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         params = {k: v for k, v in optional.items() if v is not None}
         return await _call(ctx, "qgis_get_recent_messages", params, instance=instance)
 
-    @mcp.tool(title="ログメッセージの記録を消去", annotations=_MUTATE_SAFE, structured_output=False)
+    @mcp.tool(title="ログメッセージの記録を消去", annotations=_MUTATE_SAFE)
     async def qgis_clear_recent_messages(
         ctx: Context, instance: InstanceArg = None
     ) -> str | CallToolResult:
@@ -2267,7 +2242,7 @@ def main() -> int:
     )
     # stderr は MCP クライアントが飲み込んで呼び出し側からは見えない（Claude Code
     # はイベントだけ jsonl に残し、traceback は捨てる）。同じ内容をファイルにも
-    # 書く。SDK が "unexpected exception" として記録する traceback もここに来る。
+    # 書く。想定外の例外の traceback もここに来る。
     log_path = _gateway_log_path()
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)

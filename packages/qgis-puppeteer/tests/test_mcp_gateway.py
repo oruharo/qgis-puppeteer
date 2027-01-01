@@ -4,14 +4,9 @@ FakeHub + FakeWorker（`test_client.py` を流用）に対して in-memory の
 MCP セッションを張り、ツール呼び出しが Hub → Worker へ正しくルーティング
 されることを end-to-end で検証する。
 
-in-memory 接続には mcp 2.x の `mcp.Client` を使い、`build_gateway()` が返す
-`MCPServer` を直接渡してプロセス内で繋ぐ（接続時の握手も `Client` が行う）。
-`raise_exceptions=True` は、サーバ側の例外を汎用メッセージに丸めずに
-表へ出すテスト用の設定。
-
-既定の `mode="auto"` はサーバと DirectDispatcher で直結し、JSON-RPC の
-直列化も initialize 握手も通らない。stdio 本番と同じ経路（`Server.run`）は
-`TestMcpGatewayLegacyHandshake` が `mode="legacy"` で押さえる。
+つなぐのは公式の SDK（``mcp``）のクライアントで、本物の stdio と同じ 1 行 1 メッセージの
+JSON をやりとりする（`tests/_mcp_helpers.py`）。サーバーそのもののテストは
+`test_mcp_server.py`。
 """
 
 from __future__ import annotations
@@ -26,22 +21,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from qgis_puppeteer.client import AutomationClient, RegisterError
-from qgis_puppeteer.hub_file import ENV_HUB_FILE, HubFileInfo, write_hub_file
-
-# skip するのは mcp extra が入っていない環境だけ。gateway 側の import 失敗
-# （mcp のメジャー不一致など）まで skip に巻き込むと、テストが 1 本も
-# 実行されないまま緑に見えるので、ここでは `mcp` パッケージの有無だけを見る。
-pytest.importorskip("mcp", reason="qgis_puppeteer[mcp] extras not installed")
-
-from mcp import Client
 from mcp.types import CallToolResult
+from qgis_puppeteer.client import AutomationClient, RegisterError
 from qgis_puppeteer.gateways.mcp import (
     DEFAULT_ORIGIN,
     GatewayContext,
     build_gateway,
 )
+from qgis_puppeteer.hub_file import ENV_HUB_FILE, HubFileInfo, write_hub_file
 
+from tests._mcp_helpers import sdk_client
 from tests.test_client import _FakeWorker, fake_hub_server
 
 # ============================================================
@@ -108,7 +97,7 @@ class TestMcpGatewayListInstances:
                 await worker.ready.wait()
 
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     result = await client.call_tool("qgis_list_instances", {})
                     return json.loads(_extract_text(result))
 
@@ -144,7 +133,7 @@ class TestMcpGatewayListInstances:
                         await ctx.reset_client()
 
                 gateway = build_gateway(lifespan=_lifespan)
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     first = json.loads(
                         _extract_text(await client.call_tool("qgis_list_instances", {}))
                     )
@@ -203,7 +192,7 @@ class TestMcpGatewayListInstances:
                     return await original(self, **kw)
 
                 gateway = build_gateway(lifespan=_lifespan)
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     monkeypatch.setattr(AutomationClient, "list_instances", broken_once)
                     result = await client.call_tool("qgis_list_instances", {})
                     assert result.is_error
@@ -243,7 +232,7 @@ class TestMcpGatewayListInstances:
                         await ctx.reset_client()
 
                 gateway = build_gateway(lifespan=_lifespan)
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     await client.call_tool("qgis_list_instances", {})
                     assert ctx.client is not None
                     await ctx.client.close()  # Hub 再起動相当
@@ -277,7 +266,7 @@ class TestMcpGatewayListInstances:
                         await ctx.reset_client()
 
                 gateway = build_gateway(lifespan=_lifespan)
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     hub.drop_caller_on_request = True
                     result = await client.call_tool(
                         "qgis_click_widget", {"selector": {"object_name": "ok"}}
@@ -329,7 +318,7 @@ class TestMcpGatewayListInstances:
                         await ctx.reset_client()
 
                 gateway = build_gateway(lifespan=_lifespan)
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     result = await client.call_tool(
                         "qgis_click_widget", {"selector": {"object_name": "ok"}}
                     )
@@ -361,7 +350,7 @@ class TestMcpGatewayListInstances:
         async def run() -> tuple[bool, dict[str, Any]]:
             async with fake_hub_server() as (_, hub_url):
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     result = await client.call_tool("qgis_list_layers", {})
                     return bool(result.is_error), json.loads(_extract_text(result))
 
@@ -416,7 +405,7 @@ class TestMcpGatewayListInstances:
 
                 monkeypatch.setattr(AutomationClient, "_register", reject)
                 gateway = build_gateway(lifespan=_lifespan)
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     result = await client.call_tool("qgis_list_instances", {})
                     assert result.is_error
                     return json.loads(_extract_text(result))
@@ -441,7 +430,7 @@ class TestMcpGatewayListInstances:
                         await ctx.reset_client()
 
                 gateway = build_gateway(lifespan=_lifespan)
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     result = await client.call_tool("qgis_list_instances", {})
                     assert result.is_error
                     return json.loads(_extract_text(result))
@@ -470,7 +459,7 @@ class TestMcpGatewayListInstances:
                     await ctx.reset_client()
 
             gateway = build_gateway(lifespan=_lifespan)
-            async with Client(gateway, raise_exceptions=True) as client:
+            async with sdk_client(gateway) as client:
                 # (1) 期限内に Hub が立たない → not_ready（hub_unreachable ではない）
                 early = await client.call_tool("qgis_wait_ready", {"timeout_s": 0.6})
                 early_payload = json.loads(_extract_text(early))
@@ -513,7 +502,7 @@ class TestMcpGatewayListInstances:
                 await worker.start()
                 await worker.ready.wait()
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     result = await client.call_tool("qgis_wait_ready", {"timeout_s": 5})
                     payload = json.loads(_extract_text(result))
                     payload["_probed"] = [
@@ -537,7 +526,7 @@ class TestMcpGatewayListInstances:
                 await worker.ready.wait()
                 hub.unresponsive.add("worker-alpha-1111")
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     result = await client.call_tool("qgis_wait_ready", {"timeout_s": 0.3})
                     return bool(result.is_error), json.loads(_extract_text(result))
 
@@ -561,7 +550,7 @@ class TestMcpGatewayListInstances:
                     }
                 )
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     loop = asyncio.get_running_loop()
                     started = loop.time()
                     result = await client.call_tool(
@@ -600,7 +589,7 @@ class TestMcpGatewayToolDispatch:
                 await worker.ready.wait()
 
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     result = await client.call_tool("qgis_list_layers", {})
                     text = _extract_text(result)
                     return text, json.loads(text)
@@ -632,7 +621,7 @@ class TestMcpGatewayToolDispatch:
                 await worker.ready.wait()
 
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     result = await client.call_tool("qgis_execute_python", {"code": "1/0"})
                     return json.loads(_extract_text(result))
 
@@ -672,7 +661,7 @@ class TestMcpGatewayStickyInstance:
                 await w_b.ready.wait()
 
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     # sticky を b に設定
                     use_res = await client.call_tool("qgis_use_instance", {"selector": "b"})
                     assert "ok" in _extract_text(use_res)
@@ -711,7 +700,7 @@ class TestMcpGatewayStickyInstance:
                 await w_b.ready.wait()
 
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     await client.call_tool("qgis_use_instance", {"selector": "b"})
                     # instance= で明示指定すると sticky を上書き
                     result = await client.call_tool("qgis_list_layers", {"instance": "a"})
@@ -728,7 +717,7 @@ class TestMcpGatewayStickyInstance:
                 await w.ready.wait()
 
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     result = await client.call_tool(
                         "qgis_use_instance", {"selector": "does-not-exist"}
                     )
@@ -750,7 +739,7 @@ class TestMcpGatewayToolInventory:
                 await w.ready.wait()
 
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     listed = await client.list_tools()
                     return [t.name for t in listed.tools]
 
@@ -828,7 +817,7 @@ class TestMcpGatewayRenderMap:
                 await worker.start()
                 await worker.ready.wait()
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     return await client.call_tool("qgis_render_map", args)
 
         return _run(run()), seen
@@ -888,7 +877,7 @@ class TestMcpGatewayWidgetFailures:
                 await worker.start()
                 await worker.ready.wait()
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     return await client.call_tool(tool, args)
 
         return _run(run()), seen
@@ -1105,7 +1094,7 @@ class TestMcpGatewayCheckActionability:
                 await worker.start()
                 await worker.ready.wait()
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     return await client.call_tool(
                         "qgis_check_actionability", {"selector": {"object_name": "ok"}}
                     )
@@ -1165,7 +1154,7 @@ class TestMcpGatewayWaitFor:
                 await worker.start()
                 await worker.ready.wait()
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     return await client.call_tool("qgis_wait_for", args)
 
         return _run(run()), seen
@@ -1443,7 +1432,7 @@ class TestMcpGatewayWaitFor:
                 await worker.start()
                 await worker.ready.wait()
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     await client.call_tool("qgis_record_start", {"name": "wait"})
                     await client.call_tool(
                         "qgis_wait_for", {"until": "visible", "selector": {"object_name": "ok"}}
@@ -1480,7 +1469,7 @@ class TestMcpGatewayWorkerRecords:
                 await worker.start()
                 await worker.ready.wait()
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     return await client.call_tool(tool, args)
 
         result = _run(run())
@@ -1533,7 +1522,7 @@ class TestMcpGatewayRecording:
                 await worker.start()
                 await worker.ready.wait()
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     await client.call_tool("qgis_list_layers", {})  # 記録前：残らない
                     started = json.loads(
                         _extract_text(await client.call_tool("qgis_record_start", {"name": "t1"}))
@@ -1611,7 +1600,7 @@ class TestMcpGatewayHubUnreachable:
 
         async def run() -> dict[str, Any]:
             gateway = build_gateway(lifespan=_lifespan_no_hub)
-            async with Client(gateway, raise_exceptions=True) as client:
+            async with sdk_client(gateway) as client:
                 result = await client.call_tool("qgis_list_instances", {})
                 return json.loads(_extract_text(result))
 
@@ -1630,7 +1619,7 @@ class TestMcpGatewayHubUnreachable:
 
         async def run() -> dict[str, Any]:
             gateway = build_gateway(lifespan=_lifespan_no_hub)
-            async with Client(gateway, raise_exceptions=True) as client:
+            async with sdk_client(gateway) as client:
                 result = await client.call_tool("qgis_list_instances", {})
                 return json.loads(_extract_text(result))
 
@@ -1648,7 +1637,7 @@ class TestMcpGatewayHubUnreachable:
 
         async def run() -> dict[str, Any]:
             gateway = build_gateway(lifespan=_lifespan_no_hub)
-            async with Client(gateway, raise_exceptions=True) as client:
+            async with sdk_client(gateway) as client:
                 result = await client.call_tool("qgis_list_layers", {})
                 return json.loads(_extract_text(result))
 
@@ -1678,7 +1667,7 @@ class TestMcpGatewayHubUnreachable:
 
         async def run() -> dict[str, Any]:
             gateway = build_gateway(lifespan=_lifespan_timeout)
-            async with Client(gateway, raise_exceptions=True) as client:
+            async with sdk_client(gateway) as client:
                 result = await client.call_tool("qgis_list_instances", {})
                 return json.loads(_extract_text(result))
 
@@ -1708,7 +1697,7 @@ class TestMcpGatewayErrorSignalling:
 
         async def run() -> tuple[bool, dict[str, Any]]:
             gateway = build_gateway(lifespan=_lifespan)
-            async with Client(gateway, raise_exceptions=True) as client:
+            async with sdk_client(gateway) as client:
                 result = await client.call_tool("qgis_list_layers", {})
                 return result.is_error, json.loads(_extract_text(result))
 
@@ -1734,7 +1723,7 @@ class TestMcpGatewayErrorSignalling:
                 await worker.ready.wait()
 
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     result = await client.call_tool("qgis_execute_python", {"code": "1/0"})
                     return result.is_error, json.loads(_extract_text(result))
 
@@ -1750,7 +1739,7 @@ class TestMcpGatewayErrorSignalling:
                 await worker.ready.wait()
 
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     result = await client.call_tool(
                         "qgis_use_instance", {"selector": "does-not-exist"}
                     )
@@ -1768,7 +1757,7 @@ class TestMcpGatewayErrorSignalling:
                 await worker.ready.wait()
 
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     result = await client.call_tool("qgis_list_layers", {})
                     return result.is_error, json.loads(_extract_text(result))
 
@@ -1777,13 +1766,8 @@ class TestMcpGatewayErrorSignalling:
         assert isinstance(payload, dict)
 
 
-class TestMcpGatewayLegacyHandshake:
-    """`mode="legacy"`（initialize 握手＋JSON-RPC）でも同じように動くこと。
-
-    既定の `mode="auto"` は DirectDispatcher で直結するので、stdio 本番
-    （Claude Code / Claude Desktop）と同じ `Server.run` の経路を通らない。
-    ここで握手・ツール一覧・リクエストをまたぐ sticky の保持までを 1 本で押さえる。
-    """
+class TestMcpGatewayHandshake:
+    """握手・ツール一覧・リクエストをまたぐ sticky の保持までを 1 本で押さえる。"""
 
     def test_handshake_then_sticky_routing_over_jsonrpc(self) -> None:
         async def run() -> tuple[str | None, list[str], dict[str, Any]]:
@@ -1812,8 +1796,7 @@ class TestMcpGatewayLegacyHandshake:
                 await w_b.ready.wait()
 
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                # 公式の Testing ガイドに従い、legacy では raise_exceptions を付けない
-                async with Client(gateway, mode="legacy") as client:
+                async with sdk_client(gateway) as client:
                     server_info = client.server_info
                     listed = await client.list_tools()
                     use_res = await client.call_tool("qgis_use_instance", {"selector": "b"})
@@ -1844,7 +1827,7 @@ class TestMcpGatewayToolDescriptors:
     def _list_tools(self) -> list[Any]:
         async def run() -> list[Any]:
             gateway = build_gateway(lifespan=self._lifespan)
-            async with Client(gateway, raise_exceptions=True) as client:
+            async with sdk_client(gateway) as client:
                 return list((await client.list_tools()).tools)
 
         return _run(run())
@@ -1973,20 +1956,10 @@ class TestMcpGatewayToolDescriptors:
                 await worker.ready.wait()
 
                 gateway = build_gateway(lifespan=_build_test_lifespan())
-                async with Client(gateway, raise_exceptions=True) as client:
+                async with sdk_client(gateway) as client:
                     result = await client.call_tool("qgis_list_layers", {})
                     return result.structured_content, json.loads(_extract_text(result))
 
         structured, payload = _run(run())
         assert structured is None
         assert isinstance(payload, dict)
-
-
-# ============================================================
-# mcp.Client（sanity check）
-# ============================================================
-
-
-def test_client_type_is_mcp_type() -> None:
-    """import が破綻していないことの静的チェック。"""
-    assert Client is not None

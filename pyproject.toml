@@ -92,6 +92,11 @@ reportOptionalIterable = false
 dev = [
     "pytest>=8.4",
     "pytest-asyncio>=0.21",
+    # 自前の WebSocket と MCP を、本家のライブラリに照らして試す（ADR-0008 D6）。
+    # テストだけが使う
+    "websockets>=13.0",
+    "mcp>=2,<3",
+    "pydantic>=2",
     "ruff>=0.5",
     "pyright>=1.1",
     "PyQt5-stubs>=5.15.6",

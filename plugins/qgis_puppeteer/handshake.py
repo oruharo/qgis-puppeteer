@@ -15,7 +15,7 @@ token は通信に載せない。両方の nonce を混ぜるので、前の挨�
 通らない。向きごとに文字列を変えるので、相手の proof をそのまま返しても通らない。
 
 token は Hub ファイル（``qgis_puppeteer.hub_file``）にあり、本人だけが読める。
-ここは Qt にも websockets にも依らない純粋な関数だけを置く（Hub・Worker・
+ここは Qt にも WebSocket にも依らない純粋な関数だけを置く（Hub・Worker・
 ``AutomationClient`` が共有する）。
 """
 

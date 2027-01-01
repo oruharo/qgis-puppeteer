@@ -91,7 +91,8 @@ uv run python scripts/qt_tests.py                 # every file in the script's l
 uv run python scripts/qt_tests.py -k respawn -v   # arguments go to pytest as-is
 ```
 
-On the first run the script installs pytest, pytest-asyncio and websockets
+On the first run the script installs pytest, pytest-asyncio and websockets (for the
+tests' fake peers; the product does not use it)
 into `.qgis-site/` (git-ignored) with QGIS's pip. Set `QGIS_ROOT` to choose
 the QGIS install (by default, the newest `QGIS 3.*` under Program Files). To run
 them on QGIS 4, point `QGIS_ROOT` at it; on CI, the `Qt 6 tests` job runs the Hub
@@ -159,6 +160,10 @@ an ADR (Architecture Decision Record). The current numbering is:
 - ADR-0002: pytest plugin design (Locator, auto-wait, expect, fixtures)
 - ADR-0003: Test environments (partition model)
 - ADR-0004: Inline QGIS spawn helper
+- ADR-0005: Label lifecycle and stable identity
+- ADR-0006: Hub authentication and remote clients
+- ADR-0007: User input and setup
+- ADR-0008: MCP gateway in the QGIS plugin
 
 ADRs progress through `Proposed` → `Accepted`. Open an issue (or PR
 against the ADR file) to propose a new one. Keep ADRs focused on
