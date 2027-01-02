@@ -1032,7 +1032,7 @@ class TestCall:
                 worker = _FakeWorker(url, label="solo", pid=1111)
                 await worker.start()
                 try:
-                    async with AutomationClient(request_timeout=2.5) as client:
+                    async with AutomationClient(request_timeout_s=2.5) as client:
                         await client.call("cmd")
                         await client.call("cmd", timeout_s=0.7)
                 finally:

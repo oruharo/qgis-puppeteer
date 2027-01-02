@@ -419,12 +419,20 @@ class TestBatchFiles:
     ) -> None:
         monkeypatch.setattr(sys, "platform", "win32")
         with pytest.raises(ValueError, match="another meaning"):
-            spawn._refuse_cmd_syntax([launcher, "--nologo", value])
+            spawn.refuse_cmd_syntax([launcher, "--nologo", value])
+
+    def test_the_path_of_the_batch_file_is_checked_too(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(sys, "platform", "win32")
+        with pytest.raises(ValueError, match="another meaning"):
+            spawn.refuse_cmd_syntax([r"C:\R&D\qgis.bat"])
+        spawn.refuse_cmd_syntax([r"C:\R & D\qgis.bat"])
 
     def test_what_is_safe_passes(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(sys, "platform", "win32")
         # 空白があれば引用符が付き、その中の & は字のまま
-        spawn._refuse_cmd_syntax(["qgis.bat", "--profile", "test", r"C:\R & D\x.qgz"])
-        spawn._refuse_cmd_syntax(["qgis.exe", r"C:\R&D\x.qgz", "100%"])
+        spawn.refuse_cmd_syntax(["qgis.bat", "--profile", "test", r"C:\R & D\x.qgz"])
+        spawn.refuse_cmd_syntax(["qgis.exe", r"C:\R&D\x.qgz", "100%"])
         monkeypatch.setattr(sys, "platform", "linux")
-        spawn._refuse_cmd_syntax(["qgis.bat", "a&b"])
+        spawn.refuse_cmd_syntax(["qgis.bat", "a&b"])

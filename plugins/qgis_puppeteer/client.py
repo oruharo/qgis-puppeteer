@@ -294,7 +294,7 @@ class AutomationClient:
         hub_file: str | os.PathLike[str] | None = None,
         origin: str = DEFAULT_ORIGIN,
         role: Role = Role.AUTOMATION_CLIENT,
-        request_timeout: float = DEFAULT_REQUEST_TIMEOUT_SECONDS,
+        request_timeout_s: float = DEFAULT_REQUEST_TIMEOUT_SECONDS,
         register_timeout: float = DEFAULT_REGISTER_TIMEOUT_SECONDS,
         connect_timeout: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
     ) -> None:
@@ -321,7 +321,7 @@ class AutomationClient:
         self._address: str | None = address
         self._origin = origin
         self._role = role
-        self._request_timeout = request_timeout
+        self._request_timeout = request_timeout_s
         self._register_timeout = register_timeout
         self._connect_timeout = connect_timeout
         self._token = token
@@ -578,7 +578,7 @@ class AutomationClient:
             command: Worker 側で解釈するコマンド名
             params: コマンド引数
             instance: selector（launch_token / label / instance_id / project）
-            timeout_s: 待つ時間（秒）。省略すると ``request_timeout``。Hub に
+            timeout_s: 待つ時間（秒）。省略すると ``request_timeout_s``。Hub に
                 渡し、Hub はこの時間が過ぎても QGIS が応答しなければ
                 ``instance_timeout`` を返す。QGIS がまだ読んでいなかった要求は
                 実行されずに捨てられる

@@ -252,9 +252,19 @@ def _placeholder_suite(env_name: str, kind: str, message: str) -> ET.Element:
     return suite
 
 
-def forget_child_stats(config: pytest.Config, env_name: str) -> None:
-    """前の回の ``_env_stats.json`` を消す。子が書く前に止まったとき、取り違えないように。"""
-    (_env_output_dir(config, env_name) / "_env_stats.json").unlink(missing_ok=True)
+def forget_child_stats(config: pytest.Config, env_name: str) -> bool:
+    """前の回の ``_env_stats.json`` を消す。子が書く前に止まったとき、取り違えないように。
+
+    Returns:
+        前の回のものが残っていなければ True。消せなくても、ほかの env は回す。
+    """
+    path = _env_output_dir(config, env_name) / "_env_stats.json"
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:  # ほかのプロセスが開いている、名前にファイル名にできない字がある
+        logger.warning("Could not delete the previous %s: %s", path, exc)
+        return False
+    return True
 
 
 def read_child_stats(config: pytest.Config, env_name: str) -> dict[str, Any] | None:

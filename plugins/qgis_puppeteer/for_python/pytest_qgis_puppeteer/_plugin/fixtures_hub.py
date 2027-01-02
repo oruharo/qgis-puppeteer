@@ -204,6 +204,8 @@ def qgis_hub_process(
     from qgis_puppeteer.hub_file import ENV_HUB_FILE
     from qgis_puppeteer.hub_probe import describe_hub_file, find_live_hub, split_address
 
+    from pytest_qgis_puppeteer.spawn import refuse_cmd_syntax
+
     if is_dev_mode():
         address = hub_address(pytestconfig)
         if find_live_hub(qgis_hub_file, address=address) is None:
@@ -224,6 +226,7 @@ def qgis_hub_process(
         "--hub-file",
         os.path.abspath(qgis_hub_file),
     ]
+    refuse_cmd_syntax(cmd)
     logger.info("Spawning Hub: %s", " ".join(cmd))
     # 利用者の設定した QGIS の Python で、Hub をシェルを通さずに起こす
     proc = subprocess.Popen(  # nosec B603

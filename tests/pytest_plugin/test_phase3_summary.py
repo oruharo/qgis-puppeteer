@@ -436,6 +436,19 @@ class TestPrintEnvsAndExit:
         assert "\nauth\n" in captured.out or captured.out.endswith("auth\n")
 
 
+def test_stats_that_cannot_be_deleted_do_not_stop_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """開かれているとき、環境の名前がファイル名にできないとき（Windows の ``:`` など）。"""
+
+    def refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError(22, "invalid name")
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    config = _FakeConfig(diag_dir=str(tmp_path / "outputs" / "diagnostics"))
+    assert forget_child_stats(config, "QGIS 3:34") is False  # type: ignore[arg-type]
+
+
 def test_the_stats_of_an_earlier_run_are_not_read_again(tmp_path: Path) -> None:
     """子が書く前に止まったとき、前の回の結果を今回のものにしない。"""
     config = _FakeConfig(diag_dir=str(tmp_path / "outputs" / "diagnostics"))

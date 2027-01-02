@@ -25,7 +25,7 @@ Public API:
 
     - ``Canvas`` — ``qgis.canvas()`` が返す地図。クリック、作図、キー
     - ``SessionQgis`` — ``qgis_process`` fixture の値。QGIS を起こし直す、終わるのを待つ
-    - ``ModalBlockedError`` — ``wait_for_ready`` の間に、モーダルが開いて進めない
+    - ``ModalBlockedError`` — ``wait_for_project_loaded`` の間に、モーダルが開いて進めない
     - ``QgisNotAnsweringError`` — 前に応答しなかった QGIS に、続けて頼んだ
     - ``RequestError`` — Hub か Worker が要求を断った（時間切れ、QGIS が居ない、など）
 

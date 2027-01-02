@@ -307,7 +307,7 @@ class TestMcpGatewayListInstances:
 
         class _QuickClient(AutomationClient):
             def __init__(self, **kw: Any) -> None:
-                super().__init__(request_timeout=0.3, **kw)
+                super().__init__(request_timeout_s=0.3, **kw)
 
         monkeypatch.setattr(connection, "AutomationClient", _QuickClient)
 

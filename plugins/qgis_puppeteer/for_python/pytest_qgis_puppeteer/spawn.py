@@ -239,7 +239,7 @@ def spawn_qgis(
         )
 
     cmd = _build_command(qgis_bin=qgis_bin, args=args, command=command)
-    _refuse_cmd_syntax(cmd)
+    refuse_cmd_syntax(cmd)
     checked_env = _checked_environment(env, register_timeout_s=register_timeout_s)
     # ADR-0005 D6: launch_token を発番・注入して決定的に相関する（pid diff の
     # heuristic を廃止。pid 再利用 / 並列 spawn race に強い）。
@@ -427,24 +427,25 @@ def _build_command(
 _CMD_SPECIAL = frozenset("&|<>^")
 
 
-def _refuse_cmd_syntax(command: Sequence[str]) -> None:
+def refuse_cmd_syntax(command: Sequence[str]) -> None:
     """``.bat`` に渡すと cmd が別の意味に読む引数を、起こす前に断る。
 
-    ``C:\\R&D\\x.qgz`` は ``&`` で切れて、残りが別のコマンドとして動く。
+    ``C:\\R&D\\x.qgz`` は ``&`` で切れて、残りが別のコマンドとして動く。``.bat`` 自身のパスも
+    同じ。
 
     Raises:
         ValueError: そういう引数がある
     """
     if sys.platform != "win32" or Path(command[0]).suffix.lower() not in (".bat", ".cmd"):
         return
-    for argument in command[1:]:
+    for argument in command:
         quoted = " " in argument or "\t" in argument  # subprocess が引用符を付ける
         found = [c for c in argument if c in '%"' or (c in _CMD_SPECIAL and not quoted)]
         if found:
             raise ValueError(
-                f"cannot pass {argument!r} to {command[0]}: the Windows command processor, which "
-                f"runs batch files, gives {found[0]!r} another meaning. Start QGIS with its .exe "
-                "instead (qgis_bin), or use a value without that character"
+                f"cannot use {argument!r} to start {command[0]}: the Windows command processor, "
+                f"which runs batch files, gives {found[0]!r} another meaning. Start the .exe "
+                "instead (qgis_bin), or use a path or value without that character"
             )
 
 
@@ -1656,8 +1657,8 @@ def spawn_qgis_fixture(
         ... )
         >>>
         >>> # test_x.py
-        >>> def test_x(module_qgis, automation_client):
-        ...     automation_client.use_instance(module_qgis.instance_id)
+        >>> def test_x(module_qgis, qgis_client):
+        ...     qgis_client.use_instance(module_qgis.instance_id)
         ...     ...
 
         >>> # yield_client=True 版

@@ -114,7 +114,8 @@ class TestPytestIsKilled:
         bat.write_text(f'@start "" /b {line}\n@exit /b 0\n', encoding="ascii")
         host = _run_host([str(bat)], sleepers.folder / "qgis", "proc.wait(); os._exit(1)")
         pid = sleepers.pid("qgis")
-        host.communicate(timeout=30)
+        out, _ = host.communicate(timeout=30)
+        assert out.strip() == "True"
         assert _wait_for(lambda: _gone(pid))
 
     @windows_only

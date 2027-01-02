@@ -387,7 +387,7 @@ class Locator:
         なら :meth:`fill` の方が確か（欄を離れて確定もする）。
 
         途中で打てなくなったら（モーダルが開いた など）、打ち直さずに
-        ``WidgetOperationError``。``result["keys_sent"]`` が打ち終えた数。
+        ``WidgetOperationError``。``error.details["keys_sent"]`` が打ち終えた数。
         """
         return self._act(
             lambda: self._client.press_key(
@@ -730,12 +730,13 @@ class Locator:
             self._selector,
             last,
         )
+        reason = (last.get("diagnostics") or {}).get("reason")
         raise WidgetNotActionableError(
             f"Widget {self._selector!r} did not become actionable for {operation} within "
             f"{effective_timeout}s (last check: "
             f"status={last.get('status')} visible={last.get('visible')} "
             f"enabled={last.get('enabled')} not_covered={last.get('not_covered')} "
-            f"editable={last.get('editable')})",
+            f"editable={last.get('editable')}" + (f" reason={reason})" if reason else ")"),
             last_check=last,
         )
 

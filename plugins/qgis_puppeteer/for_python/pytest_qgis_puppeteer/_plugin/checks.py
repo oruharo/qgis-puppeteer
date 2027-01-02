@@ -344,11 +344,11 @@ def check_uncaught_exceptions(item: pytest.Item, client: Any, targets: Targets) 
         if name in unreachable:
             result.problems.append(f"QGIS {name} was already gone before the test")
             continue
-        _probe_gone_qgis(client, name, result)
+        _probe_gone_qgis(item, client, name, result)
     return result
 
 
-def _probe_gone_qgis(client: Any, name: str, result: _UncaughtCheck) -> None:
+def _probe_gone_qgis(item: pytest.Item, client: Any, name: str, result: _UncaughtCheck) -> None:
     """居なくなった QGIS が、落ちたのか、ふつうに閉じたのかを Hub に聞いて ``result`` に足す。
 
     急に切れた QGIS は、Hub がしばらく覚えている（``instance_disconnected``）。ふつうに
@@ -361,7 +361,7 @@ def _probe_gone_qgis(client: Any, name: str, result: _UncaughtCheck) -> None:
             # 切れた直後は、別れの挨拶がまだ Hub に届いていないことがある
             time.sleep(0.3)
         try:
-            result.exceptions += client.get_recent_exceptions(instance=name)
+            result.exceptions += _not_reported(item, client.get_recent_exceptions(instance=name))
             return
         except Exception as exc:  # noqa: BLE001
             code = _error_code(exc)

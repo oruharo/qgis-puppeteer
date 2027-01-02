@@ -118,10 +118,10 @@ def run_envs_and_aggregate(config: pytest.Config, env_names: Sequence[str]) -> i
                 remaining = parent_maxfail - cumulative_fails
                 # remaining > 0 はループ先頭の guard で保証
                 child_argv = inject_maxfail(child_argv, remaining)
-            forget_child_stats(config, name)
+            forgotten = forget_child_stats(config, name)
             if junit_target is not None:
                 child_junit = child_junit_path(config, name)
-                with contextlib.suppress(FileNotFoundError):
+                with contextlib.suppress(OSError):
                     child_junit.unlink()  # 前の回のものを、この回の結果と取り違えない
                 # 最後に足した値が、親の引数や ini の addopts の --junit-xml より勝つ
                 child_argv = [*child_argv, f"--junit-xml={child_junit}"]
@@ -141,7 +141,7 @@ def run_envs_and_aggregate(config: pytest.Config, env_names: Sequence[str]) -> i
             results.append((name, rc_int))
 
             # 子が書いた _env_stats.json を読み、累計 fail / env_results を更新
-            child_stats = read_child_stats(config, name)
+            child_stats = read_child_stats(config, name) if forgotten else None
             if child_stats is None:
                 # stats 不在 → exit code から推定（fail を 1 件以上と仮定するのは過剰
                 # なので、child の counts が見えないままにする。maxfail 累計には影響しない）

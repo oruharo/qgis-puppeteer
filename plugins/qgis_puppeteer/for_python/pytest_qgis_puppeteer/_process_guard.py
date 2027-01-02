@@ -18,10 +18,16 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+
+# ここで読み込んでおく。初めて読むと 10 ms ほどかかり、起こしたあとで読むと、すぐ終わる
+# ランチャー（``start`` だけの .bat）が、Job に入れる前に終わってしまう
+import ctypes
 import logging
 import os
 import subprocess
 import sys
+from ctypes import wintypes
+from functools import lru_cache
 from typing import Any
 
 from qgis_puppeteer.hub_spawn import windows_tool_path
@@ -105,10 +111,8 @@ def _kill_what_is_left() -> None:
 # ============================================================
 
 
+@lru_cache(maxsize=1)
 def _kernel32() -> Any:
-    import ctypes
-    from ctypes import wintypes
-
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
     kernel32.CreateJobObjectW.restype = wintypes.HANDLE
     kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
@@ -126,16 +130,11 @@ def _kernel32() -> Any:
 
 
 def _last_error(what: str) -> OSError:
-    import ctypes
-
     code = ctypes.get_last_error()  # type: ignore[attr-defined]
     return OSError(f"{what} failed (error {code})")
 
 
 def _set_limits(job: int, flags: int) -> bool:
-    import ctypes
-    from ctypes import wintypes
-
     class _BasicLimits(ctypes.Structure):
         _fields_ = [
             ("PerProcessUserTimeLimit", ctypes.c_int64),

@@ -110,7 +110,7 @@ def test_mcp_gets_the_result_when_told_to_wait_longer(
 ) -> None:
     @asynccontextmanager
     async def lifespan(_server: Any) -> AsyncIterator[GatewayContext]:
-        async with AutomationClient(request_timeout=DEFAULT_S) as client:
+        async with AutomationClient(request_timeout_s=DEFAULT_S) as client:
             yield GatewayContext(client=client)
 
     async def run() -> list[dict[str, Any]]:

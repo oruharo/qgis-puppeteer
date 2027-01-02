@@ -20,7 +20,7 @@ CLI 引数 > 環境変数 > pyproject.toml の `[tool.pytest.ini_options]`
 `qgis_command` を指定すると `qgis_bin + qgis_args` の代わりに使われる。ホスト
 独自の launcher (例: ホスト固有の env / DB 接続情報を立てる .bat) 経由で QGIS
 を起動する場合に利用する。`qgis_python` を未指定にすると
-`qgis_puppeteer.find_qgis_python_launcher()` で自動検出を試みる
+`qgis_puppeteer.qgis_env.find_qgis_python_launcher()` で自動検出を試みる
 （`qgis_bin` の隣、次に `OSGEO4W_ROOT/bin`）。
 
 ## fixture 依存順
