@@ -36,6 +36,7 @@ import json
 import logging
 import logging.handlers
 import os
+import re
 import sys
 import tempfile
 import time
@@ -44,7 +45,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated, Any, Literal, TypeVar
+from typing import Annotated, Any, Literal, Optional, TypeVar, Union
 
 from qgis_puppeteer import waiting
 from qgis_puppeteer._version import __version__
@@ -66,11 +67,11 @@ from qgis_puppeteer.gateways._mcp_server import (
     ToolAnnotations,
 )
 from qgis_puppeteer.gateways.recording import ENV_RECORD, McpRecorder
-from qgis_puppeteer.hub_file import resolve_hub_file_path
+from qgis_puppeteer.hub_file import read_hub_file, resolve_hub_file_path
 from qgis_puppeteer.hub_probe import describe_hub_file
 from qgis_puppeteer.hub_state import select_by_selector
 from qgis_puppeteer.protocol import Role, error_code_value
-from qgis_puppeteer.selector_match import live_only_keys
+from qgis_puppeteer.selector_match import live_only_keys, selector_problem
 from qgis_puppeteer.waiting import WaitUntil
 
 logger = logging.getLogger("qgis_puppeteer.gateways.mcp")
@@ -169,9 +170,14 @@ _MUTATE_STANDING_RULE = ToolAnnotations(
 # ============================================================
 # ツール引数（モデルが読む説明をスキーマに載せる）
 # ============================================================
+# ここと、ツールの関数の引数・戻り値の注釈は、動いているときに評価される
+# （`_mcp_server._Tool` の get_type_hints）。QGIS の Python が 3.9 のこともあるので、
+# `X | Y` ではなく Optional / Union で書く（`tests/core/test_python39.py` が確かめる）
+
+ToolResult = Union[str, CallToolResult]
 
 InstanceArg = Annotated[
-    str | None,
+    Optional[str],
     Field(
         description=(
             "対象の QGIS インスタンス（launch_token / @label / label / instance_id / "
@@ -212,12 +218,60 @@ PermissionArg = Annotated[
     ),
 ]
 
+# QGIS の応答を待つ秒数の上限。Hub は、GUI が塞がって応答しない QGIS を約 5 分で切るので
+# （hub_state の UNRESPONSIVE_CLOSE_SECONDS）、それより長くは待てない
+CALL_MAX_TIMEOUT_S: float = 300.0
+
+CallTimeoutArg = Annotated[
+    Optional[float],
+    Field(
+        description=(
+            "QGIS の応答を待つ上限秒（省略時は 30）。30 秒を超えそうな処理では "
+            "延ばす。足りないと instance_timeout になり、処理は QGIS で続いているかも"
+            "しれないのに、結果は受け取れない。"
+        ),
+        gt=0,
+        le=CALL_MAX_TIMEOUT_S,
+    ),
+]
+
+LayerNameArg = Annotated[
+    str,
+    Field(
+        description=(
+            "レイヤの名前か ID。同じ名前のレイヤが複数あれば layer_ambiguous で断るので、"
+            "details.candidates の ID で指し直す。"
+        )
+    ),
+]
+
+OutputPathArg = Annotated[
+    Optional[str],
+    Field(
+        description=(
+            "保存先。.png で終わる絶対パス（QGIS が書くので、QGIS から見たパス）。"
+            "省略すると一時ファイル。"
+        )
+    ),
+]
+
+OverwriteArg = Annotated[
+    bool,
+    Field(
+        description=(
+            "output_path に既にあるファイルを上書きする。false（既定）なら file_exists で断る。"
+        )
+    ),
+]
+
 DialogPredicateArg = Annotated[
     dict[str, Any],
     Field(
         description=(
-            "対象モーダルの条件。title / class / object_name を主に使い、書いたキーを "
-            "すべて満たすものに一致する。空の {} はすべての modal に一致する。"
+            "対象モーダルの条件。書いたキーをすべて満たすものに一致する。使えるキーは "
+            "class / class_inherits / object_name / object_name_re / title / "
+            "title_contains / window / popup で、ほかは断る。空の {} はすべての modal に "
+            "一致する。"
             "開いているメニューなどのポップアップには、'popup': true を書いた条件だけが "
             "一致する（title はメニューの題名）。"
         )
@@ -257,22 +311,46 @@ class GatewayContext:
     origin: str = DEFAULT_ORIGIN
     current_instance: str | None = field(default=None)
     recorder: McpRecorder = field(default_factory=McpRecorder)
+    hub_is_remote: bool = field(default=False, init=False)
+    """つないだ Hub が別の機械用のもの（Hub ファイルに ``tls`` がある）か。QGIS の返す
+    パスは、その機械のパスになる。"""
     _owns_client: bool = field(default=False, init=False)
+    _connecting: asyncio.Future[AutomationClient] | None = field(default=None, init=False)
+    _closed: bool = field(default=False, init=False)
 
     async def get_client(self) -> AutomationClient:
-        """接続済み `AutomationClient` を返す。未接続なら初回のみ接続する。
+        """接続済み `AutomationClient` を返す。未接続ならつなぐ。
+
+        同時に呼ばれても、つなぐのは 1 回だけ。結果（失敗も）をみなで分ける。呼んだ側の
+        1 つが取り消されても、ほかが待っているので、つなぐのは続ける。
 
         `ConnectionRefusedError` 等の接続失敗は上位に素通しする。tool 層で
         ユーザー向けエラー JSON に整形する。
         """
-        if self.client is None:
-            if self.hub_file is None:
-                raise RuntimeError("GatewayContext has neither hub_file nor injected client")
+        if self._closed:
+            raise NotConnectedError("the gateway is shutting down")
+        if self.client is not None:
+            return self.client
+        if self.hub_file is None:
+            raise RuntimeError("GatewayContext has neither hub_file nor injected client")
+        if self._connecting is None:
+            self._connecting = asyncio.ensure_future(self._connect(self.hub_file))
+        connecting = self._connecting
+        try:
+            return await asyncio.shield(connecting)
+        except asyncio.CancelledError:
+            if connecting.cancelled():  # 取り消されたのはこの呼び出しではなく、close() が止めた
+                raise NotConnectedError("the gateway is shutting down") from None
+            raise
+
+    async def _connect(self, hub_file: Path) -> AutomationClient:
+        """新しくつなぎ、共有する接続にする。`get_client` だけが呼ぶ。"""
+        try:
             # McpGateway は Role.MCP_GATEWAY として Hub に自己申告する。
             # これにより Hub が Worker 転送時に `caller_role=MCP_GATEWAY` を
             # 付与し、Worker 側で Tier 3（`test.*`）ハンドラへのアクセスが
             # 自動的に遮断される（ADR-0001 §12.7）。
-            c = AutomationClient(hub_file=self.hub_file, origin=self.origin, role=Role.MCP_GATEWAY)
+            c = AutomationClient(hub_file=hub_file, origin=self.origin, role=Role.MCP_GATEWAY)
             await c.connect()
             logger.info(
                 "Connected to the Hub at %s (Hub qgis-puppeteer %s)",
@@ -281,7 +359,10 @@ class GatewayContext:
             )
             self.client = c
             self._owns_client = True
-        return self.client
+            self.hub_is_remote = _is_remote_hub(hub_file)
+            return c
+        finally:
+            self._connecting = None
 
     @property
     def hub_location(self) -> str:
@@ -291,27 +372,40 @@ class GatewayContext:
         return "injected client"
 
     async def close(self) -> None:
-        """自前で接続した client だけ close する（注入された client は触らない）。"""
-        if self._owns_client and self.client is not None:
-            await self.client.close()
-            self.client = None
-            self._owns_client = False
+        """終わる。自前で接続した client だけ close する（注入された client は触らない）。
 
-    async def reset_client(self) -> None:
-        """接続が壊れた client を破棄する。次回 `get_client()` で再接続される。
-
-        tool 呼び出し中に QGIS/Worker がダウンした場合、cached `self.client`
-        は使いものにならない socket を抱えたままになる。呼び出し側で
-        `ConnectionClosed` 等を検知したらこれを呼んで client を捨てる。
-        注入された client（テスト用）の場合は触らず owned flag だけ戻す。
+        つないでいる途中なら、それも止める。このあとの `get_client()` はつながない。
         """
-        if self._owns_client and self.client is not None:
-            try:
-                await self.client.close()
-            except Exception:  # noqa: BLE001 - best-effort
-                logger.debug("close() failed during reset", exc_info=True)
+        self._closed = True
+        if self._connecting is not None:
+            self._connecting.cancel()
+            await asyncio.gather(self._connecting, return_exceptions=True)
+        if self.client is not None:
+            await self.reset_client(self.client)
+
+    async def reset_client(self, failed: AutomationClient) -> None:
+        """切れた接続 ``failed`` を捨てる。次の `get_client()` がつなぎ直す。
+
+        接続は並行の呼び出しで共有している。今の接続が ``failed`` のときだけ捨てる。遅れて
+        失敗に気付いた呼び出しが、ほかの呼び出しの張り直した接続を閉じないため。
+        注入された client（テスト用）は触らない。
+        """
+        if self.client is not failed or not self._owns_client:
+            return
         self.client = None
         self._owns_client = False
+        try:
+            await failed.close()
+        except Exception:  # noqa: BLE001 - best-effort
+            logger.debug("close() failed during reset", exc_info=True)
+
+
+def _is_remote_hub(hub_file: Path) -> bool:
+    """別の機械からつなぐための Hub ファイル（``tls`` がある）か。"""
+    try:
+        return read_hub_file(hub_file).tls is not None
+    except OSError:  # つないだ直後に消えた・書き換え中
+        return False
 
 
 @asynccontextmanager
@@ -366,6 +460,50 @@ def _format_result(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2, default=str)
 
 
+# 結果の error が説明の文で、コードが無いコマンドに付けるコード
+_FAILURE_CODES = {
+    "qgis_render_map": "render_failed",
+    "qgis_execute_python": "python_error",
+    "qgis_execute_with_permission": "python_error",
+    "qgis_unregister_dialog_handler": "dialog_handler_not_found",
+}
+_ERROR_CODE = re.compile(r"[a-z][a-z0-9_]*")
+
+
+def _failure_result(command: str, result: Any) -> CallToolResult | None:
+    """Worker の ``success: False`` を tool error にする（#23）。失敗でなければ None。
+
+    そのまま普通の結果として返すと、できていないのに成功したように見え、操作記録でも
+    失敗が分からない。本文は他の tool error と同じ
+    ``{"error": {"code", "message", "details"}}``。
+
+    実行の許可を待っている（``requires_confirmation``）・取りやめた（``cancelled``）は、
+    頼まれたとおりの答えなので失敗にしない。
+    """
+    if not isinstance(result, dict) or result.get("success") is not False:
+        return None
+    if result.get("requires_confirmation") or result.get("cancelled"):
+        return None
+    error, message = result.get("error"), result.get("message")
+    # traceback があれば、error は利用者のコードの例外の文。1 語でもコードではない
+    if isinstance(error, str) and "traceback" not in result and _ERROR_CODE.fullmatch(error):
+        code = error
+    else:
+        code = _FAILURE_CODES.get(command, "command_failed")
+        message = message or error
+    return _error_result(
+        {
+            "error": {
+                "code": code,
+                "message": str(message) if message else f"{command} failed: {code}",
+                "details": {
+                    k: v for k, v in result.items() if k not in ("success", "error", "message")
+                },
+            }
+        }
+    )
+
+
 def _error_result(payload: Any) -> CallToolResult:
     """失敗を MCP の tool error（`isError`）として返す。
 
@@ -401,6 +539,17 @@ def _format_unreachable(gateway: GatewayContext, exc: BaseException) -> CallTool
             }
         }
     )
+
+
+def _request_error_result(exc: RequestError) -> CallToolResult:
+    """Hub か Worker がエラーで答えた要求の tool error。"""
+    code = error_code_value(exc.code)
+    message = str(exc)
+    if code == "instance_lost" and "may have run" not in message:  # 送ったあとで QGIS が切れた
+        message += f" {_MAY_HAVE_RUN}"
+    elif code == "result_too_large":  # コマンドは済んでいる
+        message += f" {_ALREADY_RAN}"
+    return _error_result({"error": {"code": code, "message": message, "details": exc.details}})
 
 
 async def _get_client_or_error(
@@ -445,13 +594,10 @@ async def _connect_or_exc(
         return e
 
 
-# 送ったあとで Hub との接続が切れた。要求は QGIS で実行されたかもしれない。
-# `NotConnectedError`: client の reader が切断を見つけ、応答待ちの Future を落とした
-# `OSError`: client が包みきれなかった接続の失敗（念のため）
-# 送る前に分かった切断（`RequestNotSentError`）はこれより先に捕る。
-_LOST_AFTER_SEND_EXC = (
-    NotConnectedError,
-    OSError,
+_MAY_HAVE_RUN = "The command may have run in QGIS; check the state before sending it again."
+_ALREADY_RAN = (
+    "Do not repeat the same call: it would run again and fail the same way. "
+    "Return less, or write the result to a file and return its path."
 )
 
 
@@ -465,14 +611,19 @@ async def _with_client(
 
     QGIS/Hub の再起動を挟むと、cached client が死んだ WebSocket を抱えたまま
     残る。そのとき client は送る前に `RequestNotSentError` を投げるので、
-    client をリセットして再接続し、``op`` をもう 1 度走らせる。worker コマンド
+    その接続を捨ててつなぎ直し、``op`` をもう 1 度走らせる。worker コマンド
     だけでなく `qgis_list_instances` / `qgis_use_instance` / `qgis_wait_ready`
     も同じ経路を通す — Hub を入れ替えた直後に「list は通るのに use_instance は
     落ちる」のは、どのツールが先に stale socket を踏むかの運だった。
 
     送ったあとの失敗（応答待ちの時間切れ、切断、想定外の例外）は送り直さない。
-    クリックや Python の実行が QGIS で 2 回走ってしまう。接続はリセットして
-    次の呼び出しで張り直し、今回は「実行されたかもしれない」tool error を返す。
+    クリックや Python の実行が QGIS で 2 回走ってしまう。「実行されたかもしれない」
+    tool error を返す。
+
+    接続を捨てるのは、切れていると分かったときだけ。接続はほかの呼び出しも使っていて、
+    捨てるとその結果も失われる。時間切れや想定外の例外では捨てない。もし接続が切れて
+    いたのなら、次の呼び出しが送る前に気付いてつなぎ直す（黙って消えた相手は、client の
+    ping が見つける）。
 
     ``op`` が要求を 2 つ以上送るなら、送り直しで前の要求がもう 1 度走っても
     困らないもの（読むだけのもの）に限ること。
@@ -487,22 +638,24 @@ async def _with_client(
         try:
             return await op(client)
         except RequestNotSentError as e:
+            await gateway.reset_client(client)
             if attempt == 0:
                 logger.warning("Request was not sent (%s); reconnecting and sending again", e)
-                await gateway.reset_client()
                 continue
             return _format_unreachable(gateway, e)
         except (asyncio.TimeoutError, TimeoutError) as e:
-            # TimeoutError は OSError の子なので、_LOST_AFTER_SEND_EXC より先に捕る
-            await gateway.reset_client()
+            # TimeoutError は OSError の子なので、先に捕る
             return _may_have_run_result(
                 "request_timeout",
                 "No reply from the QGIS Puppeteer Hub in time.",
                 gateway,
                 e,
             )
-        except _LOST_AFTER_SEND_EXC as e:
-            await gateway.reset_client()
+        except (NotConnectedError, OSError) as e:
+            # NotConnectedError: client の reader が切断を見つけ、応答待ちの Future を落とした。
+            # OSError: client が包みきれなかった失敗（念のため）。接続のものとは限らない
+            if isinstance(e, NotConnectedError):
+                await gateway.reset_client(client)
             return _may_have_run_result(
                 "connection_lost",
                 "The connection to the QGIS Puppeteer Hub dropped before the reply came.",
@@ -511,10 +664,8 @@ async def _with_client(
             )
         except Exception as e:  # noqa: BLE001 - 最後の砦
             # ここに来る例外は business error ではない（それは op が結果に変換
-            # している）。接続まわりの可能性もあるのでリセットはするが、要求は
-            # 届いたかもしれないので送り直さない。型と traceback を載せた JSON で
-            # 返す — 呼び出し側から gateway の stderr は見えない。
-            await gateway.reset_client()
+            # している）。要求は届いたかもしれないので送り直さない。型と traceback を
+            # 載せた JSON で返す — 呼び出し側から gateway の stderr は見えない。
             return _internal_error_result(e)
     raise AssertionError("unreachable")  # pragma: no cover
 
@@ -527,10 +678,7 @@ def _may_have_run_result(
         {
             "error": {
                 "code": code,
-                "message": (
-                    message + " The command may have run in QGIS; check the state "
-                    "before sending it again."
-                ),
+                "message": f"{message} {_MAY_HAVE_RUN}",
                 "details": {
                     "type": type(exc).__name__,
                     "reason": str(exc),
@@ -569,7 +717,8 @@ def _guard_tool(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[An
     失敗ではなく通信の error になり、呼んだモデルには理由が見えない。
 
     全ツールがここを通るので、操作記録（#8）もここで 1 か所で取る。
-    `qgis_list_instances` のように Worker を呼ばないツールも漏れない。
+    `qgis_list_instances` のように Worker を呼ばないツールも漏れない。取り消された
+    呼び出しも、QGIS で実行されたかもしれないので残す。
     """
     name = fn.__name__
 
@@ -578,12 +727,29 @@ def _guard_tool(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[An
         started = time.perf_counter()
         try:
             result = await fn(*args, **kwargs)
+        except asyncio.CancelledError:
+            _record_call(
+                name, args, kwargs, _cancelled_result(), (time.perf_counter() - started) * 1000.0
+            )
+            raise
         except Exception as e:  # noqa: BLE001 - 最後の砦
             result = _internal_error_result(e)
         _record_call(name, args, kwargs, result, (time.perf_counter() - started) * 1000.0)
         return result
 
     return guarded
+
+
+def _cancelled_result() -> CallToolResult:
+    """操作記録に残す、取り消された呼び出しの結果。クライアントには返さない。"""
+    return _error_result(
+        {
+            "error": {
+                "code": "cancelled",
+                "message": f"The call was cancelled before its result came. {_MAY_HAVE_RUN}",
+            }
+        }
+    )
 
 
 def _record_call(
@@ -632,30 +798,26 @@ async def _call(
     *,
     instance: str | None,
     present: Callable[[Any], str | CallToolResult] = _format_result,
+    timeout_s: float | None = None,
 ) -> str | CallToolResult:
     """AutomationClient.call(...) を呼び、結果を文字列で返す。
 
     `RequestError` は worker 側の business error で、例外は投げず `isError` を
-    立てた tool error として返す。接続まわりは `_with_client` 参照。
+    立てた tool error として返す。Worker の ``success: False`` も同じ
+    （`_failure_result`）。接続まわりは `_with_client` 参照。
     ``present`` は成功時の結果の見せ方（既定は JSON テキスト 1 本）。
+    ``timeout_s`` は QGIS の応答を待つ秒数（None なら client の既定の 30 秒）。
     """
     gateway = _gateway_of(ctx)
     target = _resolve_target(gateway, instance)
+    timeout_ms = None if timeout_s is None else max(1, int(timeout_s * 1000))
 
     async def op(client: AutomationClient) -> str | CallToolResult:
         try:
-            result = await client.call(command, params, instance=target)
+            result = await client.call(command, params, instance=target, timeout_ms=timeout_ms)
         except RequestError as e:
-            return _error_result(
-                {
-                    "error": {
-                        "code": error_code_value(e.code),
-                        "message": str(e),
-                        "details": e.details,
-                    }
-                }
-            )
-        return present(result)
+            return _request_error_result(e)
+        return _failure_result(command, result) or present(result)
 
     return await _with_client(gateway, op)
 
@@ -664,6 +826,19 @@ async def _call(
 WAIT_FOR_DEFAULT_TIMEOUT_S: float = 5.0
 WAIT_FOR_MAX_TIMEOUT_S: float = 120.0
 WAIT_FOR_POLL_INTERVAL_S: float = 0.25
+
+
+def _invalid_selector_result(check: dict[str, Any]) -> CallToolResult | None:
+    """QGIS が selector の書き間違いで断った ``qgis_check_actionability`` を tool error にする。
+
+    その結果も ``exists`` / ``visible`` は False なので、そのまま読むと「消えた」「0 件」と
+    みなしてしまう。
+    """
+    diagnostics = check.get("diagnostics") or {}
+    if diagnostics.get("reason") != "invalid_selector":
+        return None
+    message = str(diagnostics.get("message") or "invalid selector")
+    return _error_result({"error": {"code": "invalid_selector", "message": message}})
 
 
 async def _wait_for(
@@ -708,6 +883,9 @@ async def _wait_for(
             check = await client.call(
                 "qgis_check_actionability", {"selector": selector}, instance=target
             )
+            refused = _invalid_selector_result(check)
+            if refused is not None:
+                return refused
             if waiting.is_ambiguous(check):
                 diagnostics = check.get("diagnostics") or {}
                 return _error_result(
@@ -743,6 +921,9 @@ async def _wait_for(
                 {"selector": waiting.count_selector(selector)},
                 instance=target,
             )
+            refused = _invalid_selector_result(check)
+            if refused is not None:
+                return refused
             count = waiting.count_from_check(check)
             observed = {"count": count}
             matched = count == expected
@@ -787,8 +968,10 @@ async def _wait_for(
         await asyncio.sleep(min(WAIT_FOR_POLL_INTERVAL_S, remaining))
 
 
-# 画像を本文に添える上限。これを超える PNG はパスだけ返す（会話の文脈を食い潰さない）。
-MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024
+# 画像を本文に添える上限。これを超える PNG はパスだけ返す。Claude Desktop は、結果が
+# 約 1 MB（1,048,576 文字）を超えると結果ごと捨てるという報告がある。base64 は 4/3 倍に
+# なるので、900,000 文字に収まる大きさにする（残りは本文の JSON の分）。
+MAX_INLINE_IMAGE_BYTES = 675_000
 
 
 def _with_wait(params: dict[str, Any], wait: bool) -> dict[str, Any]:
@@ -796,62 +979,123 @@ def _with_wait(params: dict[str, Any], wait: bool) -> dict[str, Any]:
     return params if wait else {**params, "wait": False}
 
 
-def _present_widget_result(result: Any) -> str | CallToolResult:
-    """click / 値の設定の ``success: False`` を tool error にする（#23）。
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
-    これまでは失敗も普通の結果として返していたので、押せていない・入っていない
-    のに成功したように見えた。本文は他の tool error と同じ
-    ``{"error": {"code", "message", "details"}}``。
-    """
-    if isinstance(result, dict) and result.get("success") is False:
-        code = result.get("error")
-        details = {k: v for k, v in result.items() if k not in ("success", "error")}
-        return _error_result(
-            {
-                "error": {
-                    "code": code,
-                    "message": f"widget operation failed: {code}",
-                    "details": details,
-                }
-            }
-        )
-    return _format_result(result)
+# 一時ファイルに描いた画像を「今描いたもの」とみなす、更新時刻のずれ（秒）。時刻を
+# 2 秒刻みでしか持たないファイルシステムがある
+_IMAGE_TIME_SLACK_S = 2.0
 
 
-def _present_with_image(result: Any) -> str | CallToolResult:
-    """``{"success": True, "path": ...}`` の画像を ImageContent として添える。
-
-    gateway は QGIS と同じ機械で動くので、Worker が保存したファイルをそのまま
-    読める。``success: False`` は tool error にする。
-    """
-    if not isinstance(result, dict):
-        return _format_result(result)
-    if result.get("success") is False:
-        return _error_result({"error": {"code": "render_failed", "message": result.get("error")}})
-    path = result.get("path")
-    if not isinstance(path, str):
-        return _format_result(result)
+def _file_state(path: str | None) -> tuple[int, ...] | None:
+    """ファイルが書き直されたかを比べるための値。無い・読めないなら None。"""
+    if path is None:
+        return None
     try:
-        data = Path(path).read_bytes()
-    except OSError as e:
-        return _format_result({**result, "inline_image": f"not attached: {e}"})
-    if len(data) > MAX_INLINE_IMAGE_BYTES:
-        return _format_result(
-            {**result, "inline_image": f"not attached: {len(data)} bytes is over the limit"}
-        )
-    return CallToolResult(
-        content=[
-            TextContent(type="text", text=_format_result(result)),
-            ImageContent(
-                type="image", data=base64.b64encode(data).decode("ascii"), mime_type="image/png"
-            ),
-        ]
-    )
+        st = os.stat(path)
+    except (OSError, ValueError):
+        return None
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+
+def _image_presenter(
+    gateway: GatewayContext, output_path: str | None
+) -> Callable[[Any], str | CallToolResult]:
+    """``{"success": True, "path": ...}`` の画像を ImageContent として添える関数。
+
+    頼む前に作ること。そのときのファイルの様子を覚えておき、描いたあとも変わっていなければ
+    添えない。添えないときは、理由を ``inline_image`` に書く。
+
+    Worker が保存したファイルを読めるのは、QGIS が同じ機械で動いているときだけ。別の機械の
+    QGIS なら、手元の同じパスにあるのは別のファイルなので読まない。Hub ファイルからは
+    分からないこともある（ポートの転送、WSL）ので、古いファイルかも確かめる。
+    """
+    before = _file_state(output_path)
+    asked_at = time.time()
+
+    def present(result: Any) -> str | CallToolResult:
+        if not isinstance(result, dict) or not isinstance(result.get("path"), str):
+            return _format_result(result)
+        path = result["path"]
+        if gateway.hub_is_remote:
+            reason = "QGIS runs on another machine, and path is a file on that machine"
+            return _format_result({**result, "inline_image": f"not attached: {reason}"})
+        try:
+            with open(path, "rb") as f:
+                st = os.fstat(f.fileno())
+                # 上限より 1 バイト多く読めば、大きすぎるかは分かる
+                data = f.read(MAX_INLINE_IMAGE_BYTES + 1)
+            if path == output_path:
+                is_old = before is not None and _file_state(path) == before
+            else:
+                is_old = st.st_mtime < asked_at - _IMAGE_TIME_SLACK_S
+        except (OSError, ValueError) as e:
+            return _format_result({**result, "inline_image": f"not attached: {e}"})
+        if not data.startswith(_PNG_SIGNATURE):
+            reason = "the file at path on this machine is not a PNG image"
+        elif is_old:
+            reason = (
+                "the file at path on this machine is older than this rendering. QGIS may be "
+                "running on another machine"
+            )
+        elif len(data) > MAX_INLINE_IMAGE_BYTES:
+            reason = (
+                f"the image is {st.st_size:,} bytes, over the limit of "
+                f"{MAX_INLINE_IMAGE_BYTES:,}. It is saved at path; open it there, or "
+                "render it with a smaller width and height"
+            )
+        else:
+            return CallToolResult(
+                content=[
+                    TextContent(type="text", text=_format_result(result)),
+                    ImageContent(
+                        type="image",
+                        data=base64.b64encode(data).decode("ascii"),
+                        mime_type="image/png",
+                    ),
+                ]
+            )
+        return _format_result({**result, "inline_image": f"not attached: {reason}"})
+
+    return present
 
 
 # ============================================================
 # McpGateway ファサード
 # ============================================================
+
+# クライアントがモデルに渡す、全体の案内。Claude Code は、これとツールの説明を 2,048 文字で
+# 切るという報告があるので、2,000 文字以内にし、大事な順に並べる。1 つのツールの話は、
+# そのツールの説明に書く（`tests/core/test_mcp_texts.py` が長さを確かめる）
+_INSTRUCTIONS = (
+    "QGIS automation gateway.\n"
+    "- A failed call has isError and a JSON body "
+    '{"error": {"code", "message", ...}}. code=hub_unreachable: QGIS, or its QGIS '
+    "Puppeteer plugin, is not running yet.\n"
+    "- Right after QGIS starts, call qgis_wait_ready before anything else.\n"
+    "- Several QGIS can be connected: qgis_list_instances lists them with their state, "
+    "qgis_use_instance pins one, and every tool also takes `instance`.\n"
+    "- UI tools take a selector dict; build it from qgis_snapshot_ui output.\n"
+    "- Enter values for the user with qgis_fill / qgis_select / qgis_check / qgis_uncheck. "
+    "qgis_set_value only sets up preconditions: the app does not react to it as to a "
+    "person.\n"
+    "- A click or value change that opens a confirmation (QMessageBox.question and the "
+    "like) does not return until it closes, and times out. Pass wait=false, and answer it "
+    "with qgis_register_dialog_handler(action='button', button='Yes').\n"
+    "- To wait for the UI to change, call qgis_wait_for, not qgis_snapshot_ui again and "
+    "again.\n"
+    "- No file can be chosen in a native OS file dialog (QFileDialog in the snapshot): "
+    "close it with qgis_close_widget. "
+    "Type paths into a QgsFileWidget with qgis_fill instead.\n"
+    "- qgis_execute_python returns what the code assigns to `_result`.\n"
+    "- After an operation, look for failures that never reach the screen: "
+    "qgis_get_recent_exceptions and qgis_get_recent_messages(min_level='critical').\n"
+    "- Map tools are driven with qgis_canvas_mouse and qgis_press_key, in map coordinates; "
+    "read qgis_get_canvas_extent first.\n"
+    "- Clicks and keys move the focus in the user's QGIS. If the user is typing there, "
+    "their keystrokes may go to the widget acted on.\n"
+    "- To turn an exploration into a pytest later, record it: qgis_record_start, "
+    "qgis_record_step, qgis_record_stop."
+)
 
 
 def build_gateway(
@@ -871,61 +1115,7 @@ def build_gateway(
         version=_server_version(),
         website_url=MCP_SERVER_URL,
         description="Control a running QGIS from Claude via the QGIS Puppeteer plugin.",
-        instructions=(
-            "QGIS automation gateway.\n"
-            "- Several QGIS processes can be connected: qgis_list_instances lists them, "
-            "qgis_use_instance pins one for later calls, and every tool also takes an "
-            "explicit `instance`.\n"
-            "- Each listed instance has a state: active, or unresponsive when QGIS is alive "
-            "but its GUI thread is busy (loading a project, running a long script) and has "
-            "not answered the Hub's heartbeat for 20s. An unresponsive instance still "
-            "accepts calls; they run once the GUI thread is free. If a call is slow, check "
-            "last_seen_ago before assuming the selector is wrong.\n"
-            "- Right after QGIS starts, call qgis_wait_ready before anything else: it "
-            "returns once the instance answers a round trip, not merely once it is listed.\n"
-            "- code=instance_disconnected means the instance was registered but its "
-            "connection dropped; grace_expires_in says how long the Hub still waits for it "
-            "to reconnect (QGIS auto-reconnects when it can).\n"
-            "- UI tools take a selector dict; build it from qgis_snapshot_ui output.\n"
-            "- To enter values for the user, use qgis_fill / qgis_select / qgis_check / "
-            "qgis_uncheck (one per pytest Locator method). qgis_set_value only sets up "
-            "preconditions from the program: the app does not react to it as to a person.\n"
-            "- Acting as a person makes the target window active in Qt and moves the focus. "
-            "qgis_fill / qgis_select / qgis_check / qgis_uncheck / qgis_blur give them back "
-            "afterwards; qgis_click_widget and qgis_press_key leave them on the widget, as a "
-            "person's click does, so scope='active_window' then means that window. If the user "
-            "is typing in QGIS at the same time, their half-typed field is committed, and "
-            "after a click or key press their keystrokes may go to the widget acted on.\n"
-            "- To wait for the UI to change (a dialog to open or close, a button to become "
-            "enabled, a text to appear), call qgis_wait_for instead of calling "
-            "qgis_snapshot_ui again and again.\n"
-            "- Map tools (digitizing, moving, selecting) are driven with qgis_canvas_mouse and "
-            "qgis_press_key, in map coordinates of the canvas CRS; read the range with "
-            "qgis_get_canvas_extent first. qgis_press_key with a selector clicks into that "
-            "widget first, as a person would, and types there.\n"
-            "- A click or value change that opens a confirmation (QMessageBox.question and "
-            "the like) does not return until the confirmation closes, and times out. Pass "
-            "wait=false so it returns at once, and answer the confirmation with "
-            "qgis_register_dialog_handler(action='button', button='Yes'), registered "
-            "before or after the call.\n"
-            "- A native file dialog (the OS dialog QFileDialog.getOpenFileName and the like "
-            "show by default on Windows) is not a Qt widget: it is not in qgis_snapshot_ui "
-            "and no dialog handler can answer it, so ask the user to close it. Where the "
-            "path field is a QgsFileWidget, type the path with qgis_fill "
-            "instead of opening the dialog.\n"
-            "- qgis_execute_python runs code inside QGIS and returns whatever that code "
-            "assigns to `_result`.\n"
-            "- To keep a record of an exploration (to turn it into a pytest later), call "
-            "qgis_record_start, mark phases with qgis_record_step, and qgis_record_stop; "
-            "the result says where the JSONL file is.\n"
-            "- Failures that never reach the screen: qgis_get_recent_exceptions (uncaught "
-            "Python exceptions) and qgis_get_recent_messages (the QGIS message log, "
-            "including message bar text; min_level='critical' for errors). Pass the "
-            "previous result's last_seq as after_seq to see only new messages.\n"
-            "- A failed call comes back with isError and a JSON body "
-            '{"error": {"code", "message", ...}}; code=hub_unreachable means QGIS, or the '
-            "QGIS Puppeteer plugin inside it, is not running yet."
-        ),
+        instructions=_INSTRUCTIONS,
         lifespan=lifespan or _default_lifespan,
     )
 
@@ -968,14 +1158,15 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     # ------------------------------------------------------------
 
     @mcp.tool(title="QGIS インスタンス一覧", annotations=_QUERY)
-    async def qgis_list_instances(ctx: Context) -> str | CallToolResult:
+    async def qgis_list_instances(ctx: Context) -> ToolResult:
         """QGIS インスタンス一覧を返す（切断直後のものも含む）。
 
         各要素の state は "active" / "unresponsive" / "disconnected"。
         unresponsive は QGIS は生きているが GUI スレッドが塞がっていて（プロジェクト
         読み込み中、長いスクリプト実行中など）Hub のハートビートに 20 秒以上応答して
         いない状態。起動直後のプロジェクト読み込み中は普通にこうなる。呼び出しは
-        受け付けられ、GUI スレッドが空き次第処理される。disconnected は接続が切れて
+        受け付けられ、GUI スレッドが空き次第処理される。呼び出しが遅いときは、selector を
+        疑う前に last_seen_ago を見る。disconnected は接続が切れて
         Hub が再接続を待っている状態で、grace_expires_in 秒後に登録が消える。
         last_seen_ago は最後に応答を確認してからの秒数。package_version はその QGIS の
         プラグインの版。この MCP サーバと版が違うときだけ version_note が付く。
@@ -989,14 +1180,15 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         return await _with_client(gateway, op)
 
     @mcp.tool(title="使用する QGIS インスタンスを選ぶ", annotations=_MUTATE_SAFE)
-    async def qgis_use_instance(ctx: Context, selector: str) -> str | CallToolResult:
+    async def qgis_use_instance(ctx: Context, selector: str) -> ToolResult:
         """以後のツール呼び出しで使う instance を sticky に設定する。
 
         selector は launch_token > @label > label > instance_id > プロジェクト名
         の順に解決する。以後 instance を省略した呼び出しは、ここで選んだ
         インスタンスに送られる。該当が無い場合と複数一致した場合は
         instance_not_found、該当はあるが接続が切れて再接続待ちなら
-        instance_disconnected（grace_expires_in 付き）を返す。
+        instance_disconnected を返す（QGIS は、できれば自分でつなぎ直す。Hub はあと
+        grace_expires_in 秒待つ）。
         """
         # ADR-0005 D6 の解決順を Hub と共有する。ADR-0005 D3: sticky には解決後の
         # instance_id ではなく **安定キー**（launch_token > label、無ければ
@@ -1069,7 +1261,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             ),
         ] = False,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """QGIS インスタンスが呼び出しを処理できる状態になるまで待つ。
 
         QGIS を起動した直後や、重いプロジェクトを開いた直後に使う。起動直後は
@@ -1165,15 +1357,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
                     }
                 )
             except RequestError as e:
-                return _error_result(
-                    {
-                        "error": {
-                            "code": error_code_value(e.code),
-                            "message": str(e),
-                            "details": e.details,
-                        }
-                    }
-                )
+                return _request_error_result(e)
             return _format_result(
                 {
                     "ok": True,
@@ -1189,14 +1373,14 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     # ------------------------------------------------------------
 
     @mcp.tool(title="レイヤ一覧", annotations=_QUERY)
-    async def qgis_list_layers(ctx: Context, instance: InstanceArg = None) -> str | CallToolResult:
+    async def qgis_list_layers(ctx: Context, instance: InstanceArg = None) -> ToolResult:
         """QGIS プロジェクトのレイヤ一覧を返す。"""
         return await _call(ctx, "qgis_list_layers", {}, instance=instance)
 
     @mcp.tool(title="レイヤ情報", annotations=_QUERY)
     async def qgis_get_layer_info(
-        ctx: Context, layer_name: str, instance: InstanceArg = None
-    ) -> str | CallToolResult:
+        ctx: Context, layer_name: LayerNameArg, instance: InstanceArg = None
+    ) -> ToolResult:
         """指定レイヤのメタデータを返す。"""
         return await _call(
             ctx,
@@ -1208,11 +1392,11 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     @mcp.tool(title="フィーチャを選択", annotations=_MUTATE_SAFE)
     async def qgis_select_features(
         ctx: Context,
-        layer_name: str,
+        layer_name: LayerNameArg,
         expression: str,
         wait: bool = True,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """式に一致するフィーチャを選択する（QGIS の式構文）。
 
         例: "population" > 1000
@@ -1229,10 +1413,10 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     @mcp.tool(title="選択中フィーチャを取得", annotations=_QUERY)
     async def qgis_get_selected_features(
         ctx: Context,
-        layer_name: str,
+        layer_name: LayerNameArg,
         limit: int = 100,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """選択中フィーチャの属性を最大 limit 件返す。"""
         return await _call(
             ctx,
@@ -1247,23 +1431,30 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
 
     @mcp.tool(title="Python を実行", annotations=_MUTATE_ARBITRARY)
     async def qgis_execute_python(
-        ctx: Context, code: str, instance: InstanceArg = None
-    ) -> str | CallToolResult:
+        ctx: Context,
+        code: str,
+        timeout_s: CallTimeoutArg = None,
+        instance: InstanceArg = None,
+    ) -> ToolResult:
         """ホワイトリストで許可された Python コードを QGIS 内で実行する。
 
         値を受け取るには、コード内で `_result` に代入する。最終式の自動評価は
         行わないので、代入しなければ result_set=false で返る。ホワイトリストに
-        無いコードは qgis_execute_with_permission を使う。
+        無いコードは qgis_execute_with_permission を使う。コードの例外は
+        code=python_error（details.traceback）。
         """
-        return await _call(ctx, "qgis_execute_python", {"code": code}, instance=instance)
+        return await _call(
+            ctx, "qgis_execute_python", {"code": code}, instance=instance, timeout_s=timeout_s
+        )
 
     @mcp.tool(title="許可付きで Python を実行", annotations=_MUTATE_ARBITRARY)
     async def qgis_execute_with_permission(
         ctx: Context,
         code: str,
         permission: PermissionArg,
+        timeout_s: CallTimeoutArg = None,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """ユーザー許可付きで Python コードを実行する。
 
         permission は "once"（この 1 回だけ）/ "session"（この QGIS が動いている
@@ -1276,19 +1467,18 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             "qgis_execute_with_permission",
             {"code": code, "permission": permission},
             instance=instance,
+            timeout_s=timeout_s,
         )
 
     @mcp.tool(title="ホワイトリストを取得", annotations=_QUERY)
-    async def qgis_get_whitelist(
-        ctx: Context, instance: InstanceArg = None
-    ) -> str | CallToolResult:
+    async def qgis_get_whitelist(ctx: Context, instance: InstanceArg = None) -> ToolResult:
         """現在のホワイトリスト内容を返す。"""
         return await _call(ctx, "qgis_get_whitelist", {}, instance=instance)
 
     @mcp.tool(title="セッション許可をクリア", annotations=_MUTATE_SAFE)
     async def qgis_clear_session_permissions(
         ctx: Context, instance: InstanceArg = None
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """セッション中に付与された実行許可をクリアする。"""
         return await _call(ctx, "qgis_clear_session_permissions", {}, instance=instance)
 
@@ -1299,18 +1489,20 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     @mcp.tool(title="キャンバスを撮影", annotations=_MUTATE_SAFE)
     async def qgis_screenshot(
         ctx: Context,
-        output_path: str | None = None,
-        width: int | None = None,
-        height: int | None = None,
+        output_path: OutputPathArg = None,
+        width: Optional[int] = None,
+        height: Optional[int] = None,
+        overwrite: OverwriteArg = False,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """マップキャンバスに今映っている画像を保存し、保存先のパスを返す。
 
         写るのはキャンバスだけ（メインウィンドウやダイアログは写らない）。サイズは
         キャンバス次第で、width / height はキャンバスの無い headless のときだけ効く。
         結果の width / height は保存した画像の実サイズ。範囲・サイズ・DPI を固定
-        したいときは qgis_render_map を使う。output_path を省略すると一時ファイルに
-        保存する。まだ何も描いていないキャンバスは背景色だけの画像になる。
+        したいときは qgis_render_map を使う。地図が描き終わるまで最大 10 秒待ってから撮る。
+        終わらなければ途中の画像を保存し、complete=false と warning を返すので、あとで
+        撮り直す。まだ何も描いていないキャンバスは背景色だけの画像になる。
         プロジェクトもレイヤも開いていない QGIS はキャンバスの代わりにようこそ画面を
         出しているので、そのあいだは失敗する。
         """
@@ -1321,14 +1513,16 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             params["width"] = width
         if height is not None:
             params["height"] = height
+        if overwrite:
+            params["overwrite"] = True
         return await _call(ctx, "qgis_screenshot", params, instance=instance)
 
     @mcp.tool(title="地図を画像に描画", annotations=_MUTATE_SAFE)
     async def qgis_render_map(
         ctx: Context,
-        output_path: str | None = None,
+        output_path: OutputPathArg = None,
         extent: Annotated[
-            list[float] | None,
+            Optional[list[float]],
             Field(
                 description=(
                     "[xmin, ymin, xmax, ymax]（crs の座標）。省略時は今のキャンバスの範囲。"
@@ -1337,13 +1531,14 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             ),
         ] = None,
         crs: Annotated[
-            str | None, Field(description="出力 CRS（例 'EPSG:3857'）。省略時はキャンバスの CRS。")
+            Optional[str],
+            Field(description="出力 CRS（例 'EPSG:3857'）。省略時はキャンバスの CRS。"),
         ] = None,
-        width: int | None = None,
-        height: int | None = None,
-        dpi: float | None = None,
+        width: Optional[int] = None,
+        height: Optional[int] = None,
+        dpi: Optional[float] = None,
         layers: Annotated[
-            list[str] | None,
+            Optional[list[str]],
             Field(
                 description=(
                     "描画するレイヤ ID（先頭が最前面）。省略時はキャンバスに表示中のレイヤ。"
@@ -1352,21 +1547,33 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             ),
         ] = None,
         background_color: Annotated[
-            str | None, Field(description="'#RRGGBB' / '#AARRGGBB' / 色名。")
+            Optional[str], Field(description="'#RRGGBB' / '#AARRGGBB' / 色名。")
         ] = None,
         antialiasing: bool = True,
         draw_labels: bool = True,
         draw_selection: bool = True,
         include_image: Annotated[
-            bool, Field(description="描画した PNG を結果に画像として添える。")
+            bool,
+            Field(
+                description=(
+                    "描画した PNG を結果に画像として添える。大きすぎる画像（675 KB 超）と、"
+                    "別の機械の QGIS が描いた画像は添えず、inline_image に理由を返す"
+                    "（保存先は path。QGIS の機械のパス）。"
+                )
+            ),
         ] = True,
+        overwrite: OverwriteArg = False,
+        timeout_s: CallTimeoutArg = None,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """範囲・CRS・サイズ・DPI・レイヤを指定して地図を PNG に描画する。
 
         qgis_screenshot と違い、キャンバスの大きさや画面の表示スケールに左右され
         ない。省略時は 800 x 600、96 dpi、今のキャンバスの範囲・CRS・表示中レイヤ。
         結果の render_errors はレイヤごとの描画エラー（画像には出ない失敗）。
+        skipped_layers は描かれなかったレイヤと理由（壊れている invalid_layer、縮尺の
+        範囲外 out_of_scale_range、範囲に無い outside_extent など）。空でなければ、
+        画像にそのレイヤは写っていない。
         """
         params: dict[str, Any] = {
             "antialiasing": antialiasing,
@@ -1384,19 +1591,22 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             "background_color": background_color,
         }
         params.update({k: v for k, v in optional.items() if v is not None})
+        if overwrite:
+            params["overwrite"] = True
         return await _call(
             ctx,
             "qgis_render_map",
             params,
             instance=instance,
-            present=_present_with_image if include_image else _format_result,
+            timeout_s=timeout_s,
+            present=(
+                _image_presenter(_gateway_of(ctx), output_path) if include_image else _format_result
+            ),
         )
 
     @mcp.tool(title="キャンバス範囲を取得", annotations=_QUERY)
-    async def qgis_get_canvas_extent(
-        ctx: Context, instance: InstanceArg = None
-    ) -> str | CallToolResult:
-        """現在のキャンバス範囲を返す。"""
+    async def qgis_get_canvas_extent(ctx: Context, instance: InstanceArg = None) -> ToolResult:
+        """現在のキャンバス範囲を返す。座標は地図の CRS（結果の crs）。"""
         return await _call(ctx, "qgis_get_canvas_extent", {}, instance=instance)
 
     @mcp.tool(title="キャンバス範囲を設定", annotations=_MUTATE_SAFE)
@@ -1408,8 +1618,14 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         ymax: float,
         wait: bool = True,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
-        """キャンバス範囲を指定する。wait は qgis_click_widget と同じ。"""
+    ) -> ToolResult:
+        """キャンバス範囲を指定する。wait は qgis_click_widget と同じ。
+
+        座標は地図の CRS（結果の crs。qgis_get_canvas_extent でも分かる）。キャンバスの
+        縦横比に合わせて広がるので、結果の extent は変えたあとに読み直した範囲、
+        requested_extent は頼んだ範囲。wait=false では extent は無い。幅か高さが 0 の
+        範囲は invalid_argument。
+        """
         return await _call(
             ctx,
             "qgis_set_canvas_extent",
@@ -1420,24 +1636,25 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     @mcp.tool(title="残った状態を読む", annotations=_QUERY)
     async def qgis_get_leftover_state(
         ctx: Context,
-        items: list[
-            Literal[
-                "dialogs",
-                "popup",
-                "editing",
-                "editing_modified",
-                "map_tool",
-                "selection",
-                "layer_tree",
-                "layers",
-                "active_layer",
-                "project_dirty",
-                "message_bar",
+        items: Optional[
+            list[
+                Literal[
+                    "dialogs",
+                    "popup",
+                    "editing",
+                    "editing_modified",
+                    "map_tool",
+                    "selection",
+                    "layer_tree",
+                    "layers",
+                    "active_layer",
+                    "project_dirty",
+                    "message_bar",
+                ]
             ]
-        ]
-        | None = None,
+        ] = None,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """作業のあとに確かめたい QGIS の状態を 1 回で読む（既定は全部）。
 
         見えているダイアログ（dialogs）、ポップアップ（popup）、編集中のレイヤと未保存の
@@ -1454,18 +1671,18 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     async def qgis_canvas_mouse(
         ctx: Context,
         action: Literal["click", "double", "press", "release", "move", "drag", "wheel"] = "click",
-        point: list[float] | None = None,
-        points: list[list[float]] | None = None,
+        point: Optional[list[float]] = None,
+        points: Optional[list[list[float]]] = None,
         button: Literal["left", "right", "middle"] = "left",
-        modifiers: list[Literal["shift", "ctrl", "alt", "meta"]] | None = None,
-        crs: str | None = None,
+        modifiers: Optional[list[Literal["shift", "ctrl", "alt", "meta"]]] = None,
+        crs: Optional[str] = None,
         pixel: bool = False,
-        steps: int | None = None,
-        delta: int | None = None,
-        canvas: dict[str, Any] | None = None,
+        steps: Optional[int] = None,
+        delta: Optional[int] = None,
+        canvas: Optional[dict[str, Any]] = None,
         wait: bool = True,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """地図のキャンバスにマウスの操作を送る（マップツールが受け取る、人の操作と同じ形）。
 
         point は地図の座標 [x, y]（既定はキャンバスの CRS。crs を付ければその CRS、
@@ -1502,21 +1719,20 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             "qgis_canvas_mouse",
             _with_wait(params, wait),
             instance=instance,
-            present=_present_widget_result,
         )
 
     @mcp.tool(title="キーを押す", annotations=_MUTATE_ARBITRARY)
     async def qgis_press_key(
         ctx: Context,
-        key: str | None = None,
-        text: str | None = None,
+        key: Optional[str] = None,
+        text: Optional[str] = None,
         action: Literal["tap", "press", "release"] = "tap",
-        modifiers: list[Literal["shift", "ctrl", "alt", "meta"]] | None = None,
-        target: Literal["canvas", "focus"] | dict[str, Any] = "canvas",
-        canvas: dict[str, Any] | None = None,
+        modifiers: Optional[list[Literal["shift", "ctrl", "alt", "meta"]]] = None,
+        target: Union[Literal["canvas", "focus"], dict[str, Any]] = "canvas",
+        canvas: Optional[dict[str, Any]] = None,
         wait: bool = True,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """キーを送る（既定は地図のキャンバスへ。マップツールの keyPressEvent が受ける）。
 
         key は Qt のキーの名前（"Escape" / "Backspace" / "Delete" / "Return" / "Tab" /
@@ -1526,7 +1742,12 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         押している間のパンなど）。target は "canvas"（既定）/ "focus"（フォーカスの
         ある widget。無ければ no_focus_widget で、キャンバスへは回さない。qgis_fill の
         あとはフォーカスが無い）/ selector（人と同じく、その部品を押してフォーカスを
-        移してから打つ。qgis_fill(commit=false) のあとの Enter などはこれ）。
+        移してから打つ。qgis_fill(commit=false) のあとの Enter などはこれ。フォーカスは
+        そこに残る）。
+        text の途中で送れなくなると失敗になり、details.keys_sent に送り終えた数が入る
+        （そこまでは打たれている）。canvas へ送るときは、QGIS が後ろにあっても Ctrl+Z
+        などのショートカットが効くように、その窓を Qt の中でアクティブにする。できなければ
+        結果の warning に出る。
         """
         params: dict[str, Any] = {}
         for name, value in (
@@ -1546,7 +1767,6 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             "qgis_press_key",
             _with_wait(params, wait),
             instance=instance,
-            present=_present_widget_result,
         )
 
     # ------------------------------------------------------------
@@ -1560,7 +1780,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         include_invisible: bool = False,
         include_main_window: bool = False,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """UI ウィジェットツリーの JSON スナップショットを返す。
 
         既定ではモーダルと可視ダイアログ、開いているポップアップ（active_popup。
@@ -1597,7 +1817,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             "press",
         ] = "click",
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """selector の widget が今、操作できる状態かを 1 回だけ読む（待たない）。
 
         exists（在るか）/ visible / enabled / not_covered（モーダルに隠れていないか）/
@@ -1626,7 +1846,8 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
                     "になる。count は見えている widget の数が expected になる（0 で全部"
                     "閉じた。複数に当たる selector でよい）。text / text_contains は"
                     "文字が expected と一致する / を含む。value は値が expected になる。"
-                    "checked / unchecked。row_count は表・ツリー・リストの行数が expected。"
+                    "checked / unchecked（チェックの状態が無い部品はどちらも満たさない）。"
+                    "row_count は表・ツリー・リストの行数が expected。"
                     "text から row_count までは widget が無ければ満たさない"
                     "（observed.found=false）。"
                     "modal / modal_closed、popup / popup_closed はモーダルの窓・"
@@ -1635,7 +1856,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             ),
         ],
         selector: Annotated[
-            dict[str, Any] | None,
+            Optional[dict[str, Any]],
             Field(
                 description=(
                     "対象ウィジェットの指定（qgis_click_widget と同じ形）。modal / "
@@ -1656,7 +1877,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             ),
         ] = None,
         title_contains: Annotated[
-            str | None,
+            Optional[str],
             Field(
                 description=(
                     "modal / popup で、題名にこれを含む窓・メニューだけを待つ。省くとどれでもよい。"
@@ -1668,7 +1889,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             Field(description="待つ上限秒。", gt=0, le=WAIT_FOR_MAX_TIMEOUT_S),
         ] = WAIT_FOR_DEFAULT_TIMEOUT_S,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """QGIS の UI が条件を満たすまで待つ。
 
         qgis_snapshot_ui を呼び直して確かめる代わりに使う。条件は 0.25 秒ごとに
@@ -1682,6 +1903,10 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         pytest の expect(locator).to_*() と同じなので、記録（qgis_record_*）
         から pytest に書き起こすときはそちらに置き換えられる。
         """
+        if selector is not None:
+            problem = selector_problem(selector)
+            if problem is not None:
+                return _error_result({"error": {"code": "invalid_selector", "message": problem}})
         problem = waiting.validate(until, selector, expected, title_contains)
         if problem is not None:
             return _error_result({"error": {"code": "invalid_params", "message": problem}})
@@ -1694,15 +1919,9 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
                     client, target, until, selector, expected, title_contains, timeout_s
                 )
             except RequestError as e:
-                return _error_result(
-                    {
-                        "error": {
-                            "code": error_code_value(e.code),
-                            "message": str(e),
-                            "details": e.details,
-                        }
-                    }
-                )
+                return _request_error_result(e)
+            except ValueError as e:  # selector の書き間違い。待っても直らない
+                return _error_result({"error": {"code": "invalid_selector", "message": str(e)}})
 
         return await _with_client(gateway, op)
 
@@ -1712,9 +1931,9 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         selector: SelectorArg,
         wait: bool = True,
         kind: Literal["left", "double", "right"] = "left",
-        cell: dict[str, Any] | int | None = None,
+        cell: Optional[Union[dict[str, Any], int]] = None,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """UI ウィジェットをクリックする。
 
         見つからない・複数一致・無効などは tool error で返る
@@ -1723,7 +1942,14 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         独自の部品の中心）、その点にほかの widget（メッセージバーの帯、別の窓など）が
         重なっていれば、人と同じく押せないので押さずに code=point_covered を返す
         （covered_by に重なっている widget）。コンボの左クリックは一覧を開くだけ
-        （項目を選ぶのは qgis_select）。
+        （項目を選ぶのは qgis_select）。人のクリックと同じく、窓がアクティブになり、
+        フォーカスはその部品に残る（scope='active_window' はその窓を指す。人が打ちかけて
+        いた欄は確定される）。
+
+        マウスで押すときは、その点の一番内側の部品に送る（pressed_widget）。どの部品も
+        受け取らなければ accepted: false と hint が付く。メニューを持つ QAction は
+        メニューバーの位置を押して開く（続けて scope='popup' で項目を選ぶ）。開けなければ
+        menu_not_opened、中心に項目の無いメニューバーやタブの並びは no_item_at_point。
 
         kind は left（既定）/ double / right。cell は表・ツリー・リストの行で、
         {"row": N} か {"text": セルの文字, "column": 見出しの名前か番号}（column を
@@ -1740,9 +1966,10 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         失敗は qgis_get_recent_exceptions に残る。
 
         Windows の OS のファイルダイアログ（QFileDialog.getOpenFileName などの既定）は
-        Qt のウィジェットではないので、qgis_snapshot_ui にも dialog handler にも見えず、
-        答えられない。開いてしまったら人に閉じてもらう。パスの欄が QgsFileWidget なら、
-        ダイアログを開かずに qgis_fill でパスを入れる。
+        Qt のウィジェットではないので、ファイルを選ぶことも、ボタンを押すこともできない。
+        qgis_snapshot_ui には中身の無い QFileDialog として出る。
+        qgis_close_widget（{"class": "QFileDialog"}）で閉じる（キャンセルと同じ）。パスの欄が
+        QgsFileWidget なら、ダイアログを開かずに qgis_fill でパスを入れる。
         """
         params: dict[str, Any] = {"selector": selector}
         if kind != "left":
@@ -1754,7 +1981,6 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             "qgis_click_widget",
             _with_wait(params, wait),
             instance=instance,
-            present=_present_widget_result,
         )
 
     @mcp.tool(title="表の行を読む", annotations=_QUERY)
@@ -1762,12 +1988,12 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         ctx: Context,
         selector: SelectorArg,
         start: int = 0,
-        max_rows: int | None = None,
-        path: list[str | int] | None = None,
-        role: str | int = "display",
-        cell: dict[str, Any] | int | None = None,
+        max_rows: Optional[int] = None,
+        path: Optional[list[Union[str, int]]] = None,
+        role: Union[str, int] = "display",
+        cell: Optional[Union[dict[str, Any], int]] = None,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """表・ツリー・リストの行を読む（snapshot の 100 行の上限なし）。
 
         1 回に 1000 行まで。残りは start を進めて読む（row_count が全体の行数）。path は
@@ -1788,9 +2014,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             params["max_rows"] = max_rows
         if path is not None:
             params["path"] = path
-        return await _call(
-            ctx, "qgis_read_rows", params, instance=instance, present=_present_widget_result
-        )
+        return await _call(ctx, "qgis_read_rows", params, instance=instance)
 
     @mcp.tool(title="窓を閉じる", annotations=_MUTATE_ARBITRARY)
     async def qgis_close_widget(
@@ -1798,7 +2022,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         selector: SelectorArg,
         wait: bool = True,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """selector の widget の窓を、人が × を押したときと同じく閉じる。
 
         closeEvent が走る（QDialog なら reject 相当）。closeEvent で閉じるのを断った窓は
@@ -1811,7 +2035,6 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             "qgis_close_widget",
             _with_wait({"selector": selector}, wait),
             instance=instance,
-            present=_present_widget_result,
         )
 
     # 値の操作は pytest の Locator のメソッドと 1 対 1（ADR-0007 D1）。記録から pytest へ
@@ -1826,7 +2049,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         verify: bool = True,
         commit: bool = True,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """入力欄に人と同じく打ち、欄を離れる。人の代わりに打つときはこれ（Locator の fill）。
 
         入力欄（LineEdit / TextEdit）・スピンボックス・日付（"yyyy-MM-dd"）・時刻
@@ -1855,7 +2078,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         ctx: Context,
         selector: SelectorArg,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """欄を離れる（qgis_fill(commit=false) のあと。Locator の blur）。
 
         qgis_fill の確定と同じく、補完の一覧を閉じてから離れ、editingFinished が出る。
@@ -1867,7 +2090,6 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             "qgis_blur",
             {"selector": selector},
             instance=instance,
-            present=_present_widget_result,
         )
 
     @mcp.tool(title="項目・タブ・行を選ぶ", annotations=_MUTATE_WIDGET_INPUT)
@@ -1878,7 +2100,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         wait: bool = True,
         verify: bool = True,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """コンボの項目・タブ・表やツリーやリストの行を選ぶ（Locator の select）。
 
         value はコンボなら項目の文字か番号、タブなら名前か番号、行なら番号か
@@ -1901,10 +2123,10 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         selector: SelectorArg,
         wait: bool = True,
         verify: bool = True,
-        cell: dict[str, Any] | int | None = None,
+        cell: Optional[Union[dict[str, Any], int]] = None,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
-        """チェックボックス・ラジオボタンのチェックを付ける（Locator の check）。
+    ) -> ToolResult:
+        """チェックボックス・ラジオボタン・チェックの付く QGroupBox のチェックを付ける。
 
         cell 付きなら、表・ツリー・リストのその行のチェックを付ける（cell の形は
         qgis_click_widget と同じ。ツリーの子の行は {"path": [...]}、QGIS のレイヤツリーの
@@ -1923,9 +2145,9 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         selector: SelectorArg,
         wait: bool = True,
         verify: bool = True,
-        cell: dict[str, Any] | int | None = None,
+        cell: Optional[Union[dict[str, Any], int]] = None,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """チェックを外す（Locator の uncheck）。cell は qgis_check と同じ。
 
         グループの中で排他のラジオボタンは外せない（value_not_applied）。
@@ -1941,9 +2163,9 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         value: Any,
         wait: bool = True,
         verify: bool = True,
-        cell: dict[str, Any] | int | None = None,
+        cell: Optional[Union[dict[str, Any], int]] = None,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """プログラムから値を入れる。アプリは人の操作のようには反応しない（前提作り専用）。
 
         人の操作の合図（activated・確定など）は出ない（Locator の set_value）。
@@ -1988,7 +2210,6 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             command,
             _with_wait(params, wait),
             instance=instance,
-            present=_present_widget_result,
         )
 
     # ------------------------------------------------------------
@@ -2002,20 +2223,22 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         predicate: DialogPredicateArg,
         action: Literal["accept", "reject", "close", "button"],
         once: bool = False,
-        button: str | None = None,
+        button: Optional[str] = None,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """モーダルダイアログが出たときの自動処理を登録する。
 
         以後、predicate に一致する modal が現れるたびに action を適用する。
         同じ name で登録し直すと上書きされる。once=true なら 1 度発火した
-        時点で自動的に解除される。
+        時点で自動的に解除される。wait=false の操作の確認に答えるなら、登録は操作の
+        前でも後でもよい。
 
         action="button" は button のボタンを押す。button は標準ボタン名
         （"Ok" / "Yes" / "No" / "Cancel" / "Save" / "Discard" など）か、ボタンの
         文言。QMessageBox の「OK で進む」処理には accept ではなくこれを使う
-        （accept では exec() が Ok を返さない）。ボタンが無ければ何もせず、
-        qgis_get_recent_exceptions に残る。
+        （accept では exec() が Ok を返さない）。ウィザードや進み具合の窓など、標準の
+        ボタン入れの無い窓は、見えているボタンを文言で探す。ボタンが無いか、同じ文言の
+        ボタンが 2 つ以上あれば何もせず、qgis_get_recent_exceptions に残る。
 
         ポップアップ（QMenu.exec() のメニューなど）は predicate に "popup": true を
         書いた handler だけが扱う。action は "button"（button に選ぶ項目の文言）か
@@ -2034,21 +2257,20 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     @mcp.tool(title="ダイアログ自動処理を解除", annotations=_MUTATE_SAFE)
     async def qgis_unregister_dialog_handler(
         ctx: Context, name: str, instance: InstanceArg = None
-    ) -> str | CallToolResult:
-        """登録済みのダイアログ自動処理を name で解除する。"""
+    ) -> ToolResult:
+        """登録済みのダイアログ自動処理を name で解除する。
+
+        その name が無ければ（once で使い切ったときも）dialog_handler_not_found。
+        """
         return await _call(ctx, "qgis_unregister_dialog_handler", {"name": name}, instance=instance)
 
     @mcp.tool(title="ダイアログ自動処理の一覧", annotations=_QUERY)
-    async def qgis_list_dialog_handlers(
-        ctx: Context, instance: InstanceArg = None
-    ) -> str | CallToolResult:
+    async def qgis_list_dialog_handlers(ctx: Context, instance: InstanceArg = None) -> ToolResult:
         """登録済みのダイアログ自動処理を一覧する。"""
         return await _call(ctx, "qgis_list_dialog_handlers", {}, instance=instance)
 
     @mcp.tool(title="ダイアログ自動処理を全解除", annotations=_MUTATE_SAFE)
-    async def qgis_clear_dialog_handlers(
-        ctx: Context, instance: InstanceArg = None
-    ) -> str | CallToolResult:
+    async def qgis_clear_dialog_handlers(ctx: Context, instance: InstanceArg = None) -> ToolResult:
         """登録済みのダイアログ自動処理をすべて解除する（teardown 用）。"""
         return await _call(ctx, "qgis_clear_dialog_handlers", {}, instance=instance)
 
@@ -2068,7 +2290,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
                 )
             ),
         ],
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """これ以降のツール呼び出しを JSONL に記録し始める。
 
         探索した手順を pytest の E2E テストに書き起こすときの元資料にする。形式は
@@ -2089,13 +2311,13 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
             str,
             Field(description="これ以降の記録に付けるステップ名（step_path）。空文字で解除。"),
         ],
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """これ以降の記録をステップ name に属させる（例: 'レイヤを開く'）。"""
         gateway = _gateway_of(ctx)
         return _format_result(gateway.recorder.step(name))
 
     @mcp.tool(title="操作の記録を止める", annotations=_RECORDING)
-    async def qgis_record_stop(ctx: Context) -> str | CallToolResult:
+    async def qgis_record_stop(ctx: Context) -> ToolResult:
         """記録を止め、保存先の path と記録した件数（actions）を返す。"""
         gateway = _gateway_of(ctx)
         return _format_result(gateway.recorder.stop())
@@ -2107,9 +2329,9 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     @mcp.tool(title="未捕捉の例外を取得", annotations=_QUERY)
     async def qgis_get_recent_exceptions(
         ctx: Context,
-        limit: Annotated[int | None, Field(description="末尾 N 件だけ返す。")] = None,
+        limit: Annotated[Optional[int], Field(description="末尾 N 件だけ返す。")] = None,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """QGIS 内で誰にも捕まらなかった Python 例外（Qt の slot 内のもの等）を古い順に返す。
 
         画面には出ず stderr に流れるだけの失敗。操作の後に確かめる。各要素は
@@ -2121,7 +2343,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     @mcp.tool(title="未捕捉の例外の記録を消去", annotations=_MUTATE_SAFE)
     async def qgis_clear_recent_exceptions(
         ctx: Context, instance: InstanceArg = None
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """未捕捉の例外の記録を空にする。確かめたい操作の前に呼ぶ。"""
         return await _call(ctx, "qgis_clear_recent_exceptions", {}, instance=instance)
 
@@ -2129,18 +2351,19 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
     async def qgis_get_recent_messages(
         ctx: Context,
         min_level: Annotated[
-            Literal["info", "warning", "critical"] | None,
+            Optional[Literal["info", "warning", "critical"]],
             Field(description="これ以上の重さだけ。裏のエラーを見るなら 'critical'。"),
         ] = None,
         tags: Annotated[
-            list[str] | None, Field(description="このタグ（ログのタブ名）のどれかに一致するもの。")
+            Optional[list[str]],
+            Field(description="このタグ（ログのタブ名）のどれかに一致するもの。"),
         ] = None,
         sources: Annotated[
-            list[Literal["log", "message_bar"]] | None,
+            Optional[list[Literal["log", "message_bar"]]],
             Field(description="'message_bar' でメッセージバーに出たものだけに絞る。"),
         ] = None,
         after_seq: Annotated[
-            int | None,
+            Optional[int],
             Field(
                 description=(
                     "この通し番号より後のものだけ。前回の結果の last_seq を渡すと、"
@@ -2148,9 +2371,9 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
                 )
             ),
         ] = None,
-        limit: Annotated[int | None, Field(description="絞り込んだ後の末尾 N 件。")] = None,
+        limit: Annotated[Optional[int], Field(description="絞り込んだ後の末尾 N 件。")] = None,
         instance: InstanceArg = None,
-    ) -> str | CallToolResult:
+    ) -> ToolResult:
         """QGIS の QgsMessageLog（ログメッセージパネル）に流れたメッセージを古い順に返す。
 
         例外を捕まえてログに書くプラグインの失敗は、画面にも例外にも出ずここにだけ
@@ -2170,9 +2393,7 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         return await _call(ctx, "qgis_get_recent_messages", params, instance=instance)
 
     @mcp.tool(title="ログメッセージの記録を消去", annotations=_MUTATE_SAFE)
-    async def qgis_clear_recent_messages(
-        ctx: Context, instance: InstanceArg = None
-    ) -> str | CallToolResult:
+    async def qgis_clear_recent_messages(ctx: Context, instance: InstanceArg = None) -> ToolResult:
         """ログメッセージの記録を空にする（通し番号は戻らない）。"""
         return await _call(ctx, "qgis_clear_recent_messages", {}, instance=instance)
 

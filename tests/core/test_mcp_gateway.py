@@ -147,7 +147,7 @@ class TestMcpGatewayListInstances:
                     try:
                         yield ctx
                     finally:
-                        await ctx.reset_client()
+                        await ctx.close()
 
                 gateway = build_gateway(lifespan=_lifespan)
                 async with sdk_client(gateway) as client:
@@ -177,7 +177,7 @@ class TestMcpGatewayListInstances:
     def test_unexpected_client_error_is_reported_with_type_and_not_sent_again(
         self, monkeypatch: Any
     ) -> None:
-        """想定外の例外は送り直さず、型付き JSON で返す。接続は張り直す。
+        """想定外の例外は送り直さず、型付き JSON で返す。次の呼び出しは通る。
 
         検証 3: Hub 入れ替え後に qgis_list_instances が本文の無い
         "Error executing tool" で落ち、何度呼んでも回復しなかった。gateway の
@@ -197,7 +197,7 @@ class TestMcpGatewayListInstances:
                     try:
                         yield ctx
                     finally:
-                        await ctx.reset_client()
+                        await ctx.close()
 
                 original = AutomationClient.list_instances
                 calls = {"n": 0}
@@ -228,7 +228,7 @@ class TestMcpGatewayListInstances:
         assert broken["error"]["details"]["type"] == "RuntimeError"
         assert "boom from a place nobody expected" in broken["error"]["message"]
         assert "broken_once" in broken["error"]["details"]["traceback"]
-        # 次の呼び出しは張り直した接続で通る
+        # 次の呼び出しは通る
         assert after[0]["label"] == "alpha"
 
     def test_a_command_that_never_left_is_sent_again_once(self) -> None:
@@ -246,7 +246,7 @@ class TestMcpGatewayListInstances:
                     try:
                         yield ctx
                     finally:
-                        await ctx.reset_client()
+                        await ctx.close()
 
                 gateway = build_gateway(lifespan=_lifespan)
                 async with sdk_client(gateway) as client:
@@ -280,7 +280,7 @@ class TestMcpGatewayListInstances:
                     try:
                         yield ctx
                     finally:
-                        await ctx.reset_client()
+                        await ctx.close()
 
                 gateway = build_gateway(lifespan=_lifespan)
                 async with sdk_client(gateway) as client:
@@ -332,7 +332,7 @@ class TestMcpGatewayListInstances:
                     try:
                         yield ctx
                     finally:
-                        await ctx.reset_client()
+                        await ctx.close()
 
                 gateway = build_gateway(lifespan=_lifespan)
                 async with sdk_client(gateway) as client:
@@ -415,7 +415,7 @@ class TestMcpGatewayListInstances:
                     try:
                         yield ctx
                     finally:
-                        await ctx.reset_client()
+                        await ctx.close()
 
                 async def reject(self: AutomationClient, *_args: Any) -> None:
                     raise RegisterError(None)
@@ -444,7 +444,7 @@ class TestMcpGatewayListInstances:
                     try:
                         yield ctx
                     finally:
-                        await ctx.reset_client()
+                        await ctx.close()
 
                 gateway = build_gateway(lifespan=_lifespan)
                 async with sdk_client(gateway) as client:
@@ -473,7 +473,7 @@ class TestMcpGatewayListInstances:
                 try:
                     yield ctx
                 finally:
-                    await ctx.reset_client()
+                    await ctx.close()
 
             gateway = build_gateway(lifespan=_lifespan)
             async with sdk_client(gateway) as client:
@@ -1362,7 +1362,7 @@ class TestMcpGatewayWaitFor:
         result, seen = self._call(
             {},
             until="text",
-            selector={"object_name": "status", "window": "Layer Properties"},
+            selector={"object_name": "status", "window": True},
             expected="x",
         )
         assert result.is_error

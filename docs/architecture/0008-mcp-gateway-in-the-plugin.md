@@ -63,7 +63,9 @@ Claude から QGIS を操作するには、いま次の 2 つが要る。
 - stdio（1 行 1 メッセージの JSON-RPC）
 - `initialize`、`ping`、`tools/list`、`tools/call`、取り消しの通知
 - 文字と画像の結果、ツールの annotations
-- 関数の型注釈と `Field` の説明から、引数の schema を作る。呼ばれたら schema に照らして確かめる
+- 関数の型注釈と `Field` の説明から、引数の schema を作る。呼ばれたら schema に照らして確かめる。
+  知らない引数は断る（schema も `additionalProperties: false`）。SDK は黙って捨てるが、それでは
+  頼まれたのと違う動きをしたのに「成功」と返してしまう
 
 resources・prompts・sampling・HTTP は持たない。
 
@@ -117,10 +119,22 @@ POSIX の Hub ファイルの場所（`$XDG_RUNTIME_DIR`）は、ログアウト
 
 - ファイルが無い、または壊れている
 - 指している Python か gateway がもう無い
-- 自分の版のほうが新しい
+- 自分の版のほうが新しく、Hub に登録できた
 - 指している gateway は自分だが、Python か版が変わった
 
+「新しい」だけで書き換えないのは、プロトコルの合わない Hub が先にいると、新しい QGIS は
+断られるからである。その QGIS へ向けると、次に始めた Claude のセッションは、先に動いている
+QGIS にもつながらない。ほかの 3 つは、Hub の返事を待たずに起動時に行う（初めて使うときや、
+Hub を起こせなかったときにも、起動ファイルはある）。
+
 書き換えは、一時ファイルから置き換えて行う。
+
+gateway の Python には、利用者の環境変数・ユーザーの site-packages・プラグインのフォルダの
+モジュールを読ませない。Windows では `-I` を付ける。**macOS と Linux では `-I` を使わない。**
+macOS の QGIS の `python3` は、`PYTHONHOME` を入れて本体を起こす包みで、`-I` はそれを無視する
+ので、標準ライブラリが見つからなくなる。代わりに、起動ファイルが利用者の `PYTHONHOME` や
+`PYTHONPATH` を消してから `-s` で起こし、`_mcp_bootstrap.py` が自分のフォルダを `sys.path` から
+外す（macOS では未確認）。
 
 **`QPUPPETEER_HUB_FILE` が指定されている QGIS は、起動ファイルに触らない。** pytest が起こした
 QGIS や開発中のプラグインが、ふだん使う Claude の接続先を変えないためである。
@@ -137,7 +151,8 @@ JSON の設定では `%LOCALAPPDATA%` は展開されないので、利用者は
 
 `mcp` と `websockets` は、**開発時のテストにだけ**使う。CI で次を確かめる。
 
-- ツールの一覧が、SDK で作ったものと一致する
+- ツールの一覧が、SDK で作ったものと一致する（違いは、知らない引数を断る
+  `additionalProperties: false` だけ）
 - SDK の公式クライアントから、自前のサーバーにつないで呼べる（画像の結果・取り消し・並行呼び出し・
   終了の間際の応答を含む）
 - 自前の WebSocket クライアントが、`websockets` のサーバーとも本物の Hub とも話せる

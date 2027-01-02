@@ -144,7 +144,7 @@ class TestRecorder:
         body = {
             "error": {
                 "code": "value_not_applied",
-                "message": "widget operation failed: value_not_applied",
+                "message": "qgis_fill failed: value_not_applied",
                 "details": {"value_after": None, "masked": True, "widget": {"masked": True}},
             }
         }

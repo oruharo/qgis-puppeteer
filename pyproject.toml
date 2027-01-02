@@ -41,6 +41,12 @@ markers = [
 line-length = 100
 target-version = "py310"
 
+# プラグインは QGIS の Python で動き、それが 3.9 のこともある（QGIS 3.34〜 の macOS 版など）。
+# pytest 用の部品は QGIS の外の Python（3.10 以上）で動く。あとの行が勝つ
+[tool.ruff.per-file-target-version]
+"plugins/qgis_puppeteer/**" = "py39"
+"plugins/qgis_puppeteer/for_python/**" = "py310"
+
 [tool.ruff.lint]
 # ANN: 引数と戻り値の型注釈を必須にする（テストと scripts も）
 select = ["E", "F", "I", "N", "UP", "B", "SIM", "ANN"]
@@ -57,6 +63,8 @@ ignore = [
 # 名前なので変更不可。N802 (function-name) を該当ファイルでだけ無視。
 "plugins/qgis_puppeteer/__init__.py" = ["N802"]
 "plugins/qgis_puppeteer/qgis_plugin/plugin.py" = ["N802"]
+# ツールの引数の注釈は動いているときに評価され、Python 3.9 では X | Y が使えない
+"plugins/qgis_puppeteer/gateways/mcp.py" = ["UP007", "UP045"]
 # Bench script は数学的慣習で大文字 1 文字変数を使う
 "scripts/bench_rtt.py" = ["N806"]
 # Tests: pytest.raises(Exception) を許容（broad ok。具体例外型は別 lint で見る）
@@ -72,6 +80,15 @@ pythonPlatform = "Windows"
 # typings/qgis: QGIS の代わりの型（qgis.PyQt は PyQt5-stubs、他は Any）
 stubPath = "typings"
 extraPaths = ["plugins", "plugins/qgis_puppeteer/for_python"]
+
+# プラグインは Python 3.9 でも動く（ruff の per-file-target-version と同じ分け方。
+# 先に当たったものが使われる）
+[[tool.pyright.executionEnvironments]]
+root = "plugins/qgis_puppeteer/for_python/pytest_qgis_puppeteer"
+
+[[tool.pyright.executionEnvironments]]
+root = "plugins/qgis_puppeteer"
+pythonVersion = "3.9"
 
 # テストは、None なら実行時に落ちるので、None の確かめを書かなくてよい
 [[tool.pyright.executionEnvironments]]

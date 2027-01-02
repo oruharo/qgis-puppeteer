@@ -20,6 +20,7 @@ import inspect
 import io
 import json
 import logging
+import re
 import sys
 import threading
 import types
@@ -129,8 +130,12 @@ _TRUE_WORDS = frozenset({"true", "1", "yes", "on"})
 _FALSE_WORDS = frozenset({"false", "0", "no", "off"})
 
 
+# `X | Y` の型。Python 3.9 には無い
+_UNION_ORIGINS = (Union, getattr(types, "UnionType", Union))
+
+
 def _is_union(tp: Any) -> bool:
-    return get_origin(tp) in (Union, types.UnionType)
+    return get_origin(tp) in _UNION_ORIGINS
 
 
 def json_schema(tp: Any) -> dict[str, Any]:
@@ -287,6 +292,34 @@ def _convert_number(tp: Any, value: Any, where: str, exact: bool) -> int | float
     raise _mismatch(where, expected, value)
 
 
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _refuse_broken_text(value: Any, where: str) -> None:
+    """片方だけのサロゲート（``\\ud83d`` など）のある文字列を断る。中の値とキーも見る。
+
+    長い文を絵文字の途中で切ると入る。UTF-8 にできないので、QGIS へは送れない。
+
+    Raises:
+        ValueError: ある（文は、呼んだモデルがそのまま読む）
+    """
+    rest = [value]
+    while rest:
+        item = rest.pop()
+        if isinstance(item, dict):
+            rest += [*item.keys(), *item.values()]
+        elif isinstance(item, list):
+            rest += item
+        elif isinstance(item, str):
+            found = _SURROGATE.search(item)
+            if found:
+                raise ValueError(
+                    f"{where}: has half of a character (\\u{ord(found.group()):04x}) at index "
+                    f"{found.start()} of a string, probably an emoji that was cut in two; "
+                    "send whole characters"
+                )
+
+
 def _parsed_or_same(value: str) -> Any:
     try:
         return json.loads(value)
@@ -334,7 +367,13 @@ class _Tool:
             else:
                 schema["default"] = default
             properties[name] = schema
-        schema = {"type": "object", "title": f"{self.name}Arguments", "properties": properties}
+        schema = {
+            "type": "object",
+            "title": f"{self.name}Arguments",
+            "properties": properties,
+            # 公式の SDK は知らない引数を黙って捨てるが、ここでは断る（call）
+            "additionalProperties": False,
+        }
         if required:
             schema["required"] = required
         return schema
@@ -345,11 +384,19 @@ class _Tool:
         for name, (tp, default) in self._arguments.items():
             if name in arguments:
                 try:
-                    kwargs[name] = convert(tp, arguments[name], name)
+                    value = convert(tp, arguments[name], name)
+                    _refuse_broken_text(value, name)  # 直して受け取った JSON の中も見る
+                    kwargs[name] = value
                 except ValueError as e:
                     problems.append(str(e))
             elif default is inspect.Parameter.empty:
                 problems.append(f"{name}: required")
+        # 無視して実行すると、頼まれたのと違う動きをしたのに「成功」と返してしまう
+        unknown = [name for name in arguments if name not in self._arguments]
+        if unknown:
+            known = ", ".join(self._arguments) or "none"
+            problems += [f"{name}: unknown argument" for name in unknown]
+            problems.append(f"Nothing was done. {self.name} takes: {known}")
         if problems:
             return _error_text(f"Invalid arguments for {self.name}:\n" + "\n".join(problems))
         if self._context_name is not None:

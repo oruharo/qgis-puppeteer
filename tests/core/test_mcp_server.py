@@ -136,6 +136,10 @@ def test_the_tool_list_is_what_the_sdk_would_send(monkeypatch: pytest.MonkeyPatc
     assert len(ours) > 30
     assert [t["name"] for t in ours] == [t["name"] for t in theirs]
     for mine, reference in zip(ours, theirs, strict=True):
+        # 違うのは 1 つだけ：SDK は知らない引数を黙って捨てるが、こちらは断る。捨てると、
+        # 頼まれたのと違う動きをしたのに「成功」と返してしまう
+        assert mine["inputSchema"].pop("additionalProperties") is False
+        assert "additionalProperties" not in reference["inputSchema"]
         assert mine == reference, mine["name"]
 
 
