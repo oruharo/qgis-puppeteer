@@ -233,7 +233,8 @@ plugins/qgis_puppet_test_helpers/      ← Tier 3 Test 用 extension plugin
   "pid": 1234,
   "label": "A",
   "project": "D:/work/a.qgz",
-  "started_at": "2026-04-23T09:00:00Z"
+  "started_at": "2026-04-23T09:00:00.000000+00:00",
+  "features": ["cancel"]
 }
 ```
 
@@ -241,10 +242,17 @@ Hub は label の重複検証後、登録成立を返す：
 
 ```json
 {"type": "register_ack", "id": "uuid-1", "ok": true, "instance_id": "worker-a-1234",
- "protocol_version": 2, "package_version": "0.1.0", "hub_proof": "<hub_proof>"}
+ "protocol_version": 2, "package_version": "0.1.0", "hub_proof": "<hub_proof>",
+ "features": ["cancel"]}
 ```
 
-label が空の場合は `{project_basename}-{pid 下4桁}` を自動採番。
+`features` は送り主の使える機能の一覧（`register` と `register_ack`）。版を上げずに足した
+メッセージは、相手の一覧にあるときだけ送る。古い相手は一覧を送らず、受けても無視する。
+
+label が空の場合は `{project の名前}-{pid 下4桁}` を自動採番。データベースの中のプロジェクトは、
+接続先やパスワードを出さないように、URI の `project=` / `projectName=` の値だけを使う（無ければ
+`project`）。先頭の `@` や表示できない文字は除き、長ければ切って、必ず label の制約に合わせる。
+ほかの QGIS と重なったら `(2)` を付ける。
 
 ##### McpGateway / AutomationClient → Hub
 
@@ -307,6 +315,20 @@ label が空の場合は `{project_basename}-{pid 下4桁}` を自動採番。
 - Worker が読んだあと、`deadline` までに終わらなかった request は止めない。`instance_timeout` は「実行されたかもしれない」を意味する
 - クライアントは `timeout_ms` に 1 秒足した時間まで待つ（Hub の `instance_timeout` を受け取るため）。それでも返事が無ければ `asyncio.TimeoutError`
 
+##### 取り消し
+
+```json
+{"type": "cancel", "id": "uuid-3"}
+```
+
+- `id` は取り消す request のもの。応答は無い。`AutomationClient.call()` が、待っている間に取り消されたら送る（`Task.cancel()`、`asyncio.wait_for` の時間切れ）
+- Hub は、その request を送った接続から来たものだけを Worker に転送する。Worker は、まだ実行していなければ捨てて `request_cancelled` で答え、実行中なら止めない
+- **行き違い**：もう返事をした・届いていない request の取り消しは、Hub も Worker も何もせずに捨てる（覚えておかない）。取り消したあとに届いた返事は、クライアントが捨てる
+- **つなぎ直し**：request は接続ごとのものなので、送った接続が切れていれば取り消しは送らない。Worker も、切れた接続で届いてまだ実行していない request を捨てる（送り主には `instance_lost` が返っている）
+- **`wait=False` の操作**：QGIS のイベントループに積んだところで request は終わっている。積んだ処理は取り消せない
+- Worker は request を並べ、届いているメッセージを読み終えてから 1 件ずつ動かす。読んだその場で動かすと、GUI が塞がっている間に届いた request を、すぐ後ろの取り消しを読む前に実行してしまう。handler が開いたモーダルなダイアログの間に届いた request は、その場で動かす（取り消しが間に合わないことがある）。前から並んでいた request は、Hub に送った ping の pong を読んだら動かす。pong はソケットを読むイベントループの中でだけ届くので、ダイアログの中では動き（閉じる操作が、閉じるのを待つ操作を追い越せる）、撮影の待ちのようにソケットを止めた間には割り込まない
+- 取り消しを知らない Hub・Worker（`features` に無い）には送らない。request は期限まで残る
+
 ##### インスタンス一覧
 
 ```json
@@ -339,7 +361,11 @@ label が空の場合は `{project_basename}-{pid 下4桁}` を自動採番。
 - `instance_not_found`: 指定 instance が見つからない
 - `instance_ambiguous`: 複数マッチ（instance 未指定で 2 台以上）
 - `instance_timeout`: Worker が `timeout_ms` 以内に応答しなかった（Hub が返す。§3「時間切れ」）
+- `instance_lost`: Worker に転送したあと、応答の前にその Worker との接続が切れた（Hub が返す）。コマンドは実行されたかもしれない。`instance_not_found` は「送っていない」を意味する
+- `result_too_large`: 応答が WebSocket の 1 メッセージの上限（64 MiB）より大きいので、Worker が送らなかった。コマンドは実行済み（`details` に `command`・`size_bytes`・`limit_bytes`）
+- `evicted_by_takeover`: 別の QGIS が takeover で label を引き継いだので、登録を外した（ADR-0005 D4）
 - `request_expired`: Worker が読んだ時点で request の `deadline` が過ぎていたので実行しなかった（Worker が返す。送り主には通常届かない）
+- `request_cancelled`: 実行する前に取り消されたので実行しなかった（Worker が返す。送り主には通常届かない）
 - `protocol_version_mismatch`: プロトコルバージョン不整合（`details` に Hub と相手の版の範囲と `package_version`）
 - `unauthorized`: 挨拶が済んでいない（proof が無い・合わない、または register の前に別のメッセージを送った）
 - `invalid_command`: 未知のコマンド
@@ -634,7 +660,7 @@ ContextVar は asyncio の Task 単位で隔離されるため、並行ツール
 1. `@`+`label` 完全一致（例: `@A`）
 2. `label` 完全一致（非数字の label のみ。数字のみの label は `pid` と衝突するため無効）
 3. `instance_id` 完全一致（`worker-a-1234` など）
-4. `project` basename 一致（拡張子有無両方で照合）
+4. `project` basename 一致（拡張子有無両方で照合。今の規則は ADR-0005 D6）
 5. `pid` 文字列一致
 
 **label の制約**：
@@ -736,7 +762,7 @@ subprocess.Popen(
     stdin=subprocess.DEVNULL,
     stdout=open(hub_log_path, "a"),
     stderr=subprocess.STDOUT,
-    cwd=plugin_dir,
+    cwd=hub_file.parent,  # 開いたプロジェクトのフォルダを継がせない（中の python.bat が動きうる）
 )
 ```
 
@@ -840,7 +866,7 @@ def on_origin_auth(authenticator: QWebSocketCorsAuthenticator):
 Origin 検証はブラウザしか防がない。同じ機械のほかのプロセス（ほかの OS ユーザーのものを含む）は Hub のポートにつなげ、QGIS に何でも（`execute_python` も）頼めた。また、先にそのポートで待ち受けたプロセスは Hub になりすませた。そこで、Hub につなぐには Hub ファイルの token を知っていることを示す（§3「挨拶」）。
 
 - Hub は listen できたら（bind に負けた Hub は書かない）、アドレス・token（起きるたびに `secrets.token_urlsafe(32)` で作る）・pid・`package_version`・版の範囲・起動時刻を Hub ファイルに書く。一時ファイルに書いて fsync し、`os.replace` で一度に置き換える（Windows で読み手がいて `PermissionError` になれば少し待ってやり直す）。書けなければ listen をやめて終わる（誰もつなげないので）
-- 置き場所（`resolve_hub_file_path`）：明示（Hub の `--hub-file`、`AutomationClient(hub_file=...)`）→ 環境変数 `QPUPPETEER_HUB_FILE` → 既定。既定は Windows が `%LOCALAPPDATA%\qgis_puppeteer\hub.json`（既定の ACL で本人・SYSTEM・Administrators だけが読める）、POSIX が `$XDG_RUNTIME_DIR/qgis_puppeteer/hub.json`、無ければ `~/.local/state/qgis_puppeteer/hub.json`（フォルダ 0700・ファイル 0600）。Hub・Worker・クライアントの全員が同じ規則で決めるので、プラグインが起こした Hub とその QGIS の Worker は同じファイルを見る
+- 置き場所（`resolve_hub_file_path`）：明示（Hub の `--hub-file`、`AutomationClient(hub_file=...)`）→ 環境変数 `QPUPPETEER_HUB_FILE` → 既定。既定は Windows が `%LOCALAPPDATA%\qgis_puppeteer\hub.json`（既定の ACL で本人・SYSTEM・Administrators だけが読める）、POSIX が `$XDG_RUNTIME_DIR/qgis_puppeteer/hub.json`、変数が無ければ `/run/user/<uid>`（自分のフォルダのとき）の下、それも無ければ `~/.local/state/qgis_puppeteer/hub.json`（フォルダ 0700・ファイル 0600）。Hub・Worker・クライアントの全員が同じ規則で決めるので、プラグインが起こした Hub とその QGIS の Worker は同じファイルを見る
 - 止まるときは、中の token が自分のものなときだけ消す（あとから起きた別の Hub のファイルは残す）
 - token は通信に載せない（載せるのは nonce と HMAC だけ）。平文の WebSocket を覗かれても token は漏れない
 - 読めない（無い・壊れた・書式の版が違う・token が無い）ときは `HubFileError`（`OSError` の子）。MCP gateway は `hub_unreachable` として返す
@@ -1215,7 +1241,7 @@ E2E fixture は両方設定する。dev Claude Desktop ユーザーは両方未�
 3. **プロトコル拡張項目**：
    - サーバー発イベント（`instance_added` / `instance_removed`）
    - 長時間コマンド用の進捗メッセージ（`progress`）
-   - リクエストのキャンセル（`type=cancel` で `id` 指定の abort）
+   - ~~リクエストのキャンセル~~：実装済み。まだ実行していない request を捨てる（§3「取り消し」）
    - ~~request 側 `timeout_ms` フィールド~~：実装済み。Hub の時間切れ判定と Worker の `deadline`（§3「時間切れ」）
    - プロトコルバージョン交渉（SemVer + `supported_versions`）
    - 追加エラーコード（`hub_overloaded`, `protocol_error`, `worker_busy`）

@@ -340,7 +340,8 @@ class TestBadPeers:
             assert e.value.code == ws.CLOSE_PROTOCOL_ERROR
             await conn.close()
         assert sent[0][0] == 0x80 | ws.OP_CLOSE
-        code = bytes(a ^ b for a, b in zip(sent[0][6:8], sent[0][2:4], strict=True))
+        # strict= は Python 3.9 に無い（CI の 3.9 の job でも走る）
+        code = bytes(a ^ b for a, b in zip(sent[0][6:8], sent[0][2:4]))  # noqa: B905
         assert struct.unpack("!H", code) == (ws.CLOSE_PROTOCOL_ERROR,)
 
     async def test_a_silent_peer_is_dropped(self, monkeypatch: pytest.MonkeyPatch) -> None:

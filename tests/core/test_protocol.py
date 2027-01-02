@@ -20,6 +20,7 @@ from qgis_puppeteer.protocol import (
     Bye,
     Error,
     ErrorCode,
+    Evicted,
     Hello,
     InstanceInfo,
     ListInstancesRequest,
@@ -252,6 +253,14 @@ class TestRoundTrip:
         msg = AbandonLaunch(id="uuid-ab", launch_token="lt-late")
         assert decode_message(encode_message(msg)) == msg
 
+    def test_evicted_round_trip_has_no_id(self) -> None:
+        msg = Evicted(
+            instance_id="w-1", error=Error(code=ErrorCode.EVICTED_BY_TAKEOVER, message="m")
+        )
+        assert decode_message(encode_message(msg)) == msg
+        # 知らない古い Worker が答えようとしないように（答えは Hub に届かない）
+        assert "id" not in json.loads(encode_message(msg))
+
     def test_old_hub_response_has_no_rejected(self) -> None:
         raw = '{"type": "list_instances_response", "id": "uuid-13e", "instances": []}'
         msg = decode_message(raw)
@@ -379,6 +388,24 @@ class TestDecodeErrors:
     def test_invalid_json(self) -> None:
         with pytest.raises(ProtocolDecodeError, match="invalid JSON"):
             decode_message("{not valid json")
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "[" * 200_000,
+            '{"type":"bye","id":"1","instance_id":' + "[" * 200_000,
+            '{"a":' + "1" * 5_000 + "}",
+            '{"type":"register","id":"1","role":"worker","nonce":"\\ud800","proof":"x"}',
+            '{"type":"register","id":"1","role":"worker","nonce":"n","proof":"\\ud800"}',
+            '{"type":"register_ack","id":"1","ok":true,"hub_proof":"\\ud800"}',
+            '{"type":"hello","protocol":{"min":2,"max":2},"nonce":"\\ud800"}',
+        ],
+        ids=["deep", "deep-field", "long-int", "nonce", "proof", "hub-proof", "hello-nonce"],
+    )
+    def test_hostile_json_is_a_decode_error(self, text: str) -> None:
+        """認証の前に届く JSON なので、ほかの例外が外へ抜けると Hub が落ちうる。"""
+        with pytest.raises(ProtocolDecodeError):
+            decode_message(text)
 
     def test_missing_type_field(self) -> None:
         with pytest.raises(ProtocolDecodeError, match="missing 'type'"):

@@ -17,7 +17,7 @@ import json
 import sys
 from dataclasses import dataclass, field, fields, is_dataclass
 from enum import Enum
-from typing import Any
+from typing import Any, Union
 
 # プロトコルの版。挨拶（hello / register）で確かめ合い、範囲が重ならなければ
 # Hub が protocol_version_mismatch で断る（ADR-0001 §3）。
@@ -28,6 +28,14 @@ PROTOCOL_VERSION: int = 2
 DEFAULT_REQUEST_TIMEOUT_MS: int = 30_000
 # timeout_ms の上限。Hub は QTimer で待つので、その int の範囲に収める
 MAX_REQUEST_TIMEOUT_MS: int = 2**31 - 1
+
+# 挨拶で伝え合う「使える機能」（register と register_ack の ``features``）。版を上げずに
+# 足したメッセージは、相手の一覧にあるときだけ送る
+FEATURE_CANCEL: str = "cancel"
+SUPPORTED_FEATURES: tuple[str, ...] = (FEATURE_CANCEL,)
+
+# 読めなかったメッセージの説明に入れる、相手の書いた文字の長さ。ログと返事に全部は載せない
+_QUOTED_MAX_CHARS: int = 200
 
 
 @dataclass(frozen=True)
@@ -89,6 +97,12 @@ class MessageType(str, Enum):
     # Client → Hub: 起こした QGIS をもう待たない（#16）。応答は無い
     ABANDON_LAUNCH = "abandon_launch"
 
+    # Hub → Worker: label を別の QGIS に渡したので、この接続を閉じる。応答は無い
+    EVICTED = "evicted"
+
+    # Client → Hub → Worker: request をもう待たない。応答は無い
+    CANCEL = "cancel"
+
 
 class ErrorCode(str, Enum):
     """エラーコード（ADR-0001 §3 "エラーコード初期セット"）。"""
@@ -100,9 +114,17 @@ class ErrorCode(str, Enum):
     INSTANCE_AMBIGUOUS = "instance_ambiguous"
     # Worker が timeout_ms 以内に応答しなかった（Hub が返す）。details に timeout_ms と command
     INSTANCE_TIMEOUT = "instance_timeout"
+    # Worker に転送したあと、応答の前にその Worker との接続が切れた（Hub が返す）。
+    # 実行されたかもしれない（instance_not_found は「送っていない」）
+    INSTANCE_LOST = "instance_lost"
+    # 応答が WebSocket の 1 メッセージの上限より大きいので、Worker が送らなかった。
+    # コマンドは実行済み。details に command・size_bytes・limit_bytes
+    RESULT_TOO_LARGE = "result_too_large"
     # Worker が受け取った時点で request の期限（deadline）が過ぎていたので実行しなかった。
     # details に command と late_by_s
     REQUEST_EXPIRED = "request_expired"
+    # 実行する前に取り消された（cancel）ので実行しなかった。details に command
+    REQUEST_CANCELLED = "request_cancelled"
     PROTOCOL_VERSION_MISMATCH = "protocol_version_mismatch"
     INVALID_COMMAND = "invalid_command"
     WORKER_EXECUTION_ERROR = "worker_execution_error"
@@ -117,6 +139,9 @@ class ErrorCode(str, Enum):
     UNSUPPORTED_MESSAGE = "unsupported_message"
     # 起こした側がもう待っていない launch_token の Worker の登録を断った（#16）
     LAUNCH_ABANDONED = "launch_abandoned"
+    # 別の QGIS が takeover で label を引き継いだので、登録を外した（ADR-0005 D4）。
+    # 外された Worker のつなぎ直しも、これで断る
+    EVICTED_BY_TAKEOVER = "evicted_by_takeover"
     # 挨拶の proof が無い・合わない（Hub ファイルの token を知らない）。
     # 登録の前にほかのメッセージを送ったときも、これで断って切る
     UNAUTHORIZED = "unauthorized"
@@ -258,7 +283,9 @@ class RegisterRequest:
     pid: int | None = None
     label: str | None = None
     project: str | None = None
-    started_at: str | None = None  # ISO 8601 文字列
+    # この Worker が動き始めた時刻（ISO 8601、時差付き）。つなぎ直した QGIS どうしで
+    # label が重なったとき、Hub が後から起動した方を見分けるのに使う
+    started_at: str | None = None
     previous_instance_id: str | None = None
     # ADR-0005 D6: 公式 launch helper が発番・env 注入した相関トークン。
     # 半制御 launch での決定的 attribution / pid 非依存 resume キーに使う。
@@ -269,6 +296,8 @@ class RegisterRequest:
     # #17: Worker 側（QGIS のプラグイン）のライブラリの中身の指紋
     # （`qgis_puppeteer._fingerprint`）。旧プラグインは送らない
     source_fingerprint: str | None = None
+    # 送り主の使える機能（``SUPPORTED_FEATURES``）。古い相手は送らない
+    features: tuple[str, ...] = ()
 
     @property
     def type(self) -> MessageType:
@@ -297,6 +326,8 @@ class RegisterAck:
     # 挨拶：Hub も token を知っていることを示す HMAC。proof が通らなかった
     # （unauthorized）・版が合わなかった（protocol_version_mismatch）ときは無い
     hub_proof: str | None = None
+    # Hub の使える機能（``SUPPORTED_FEATURES``）。古い Hub は送らない
+    features: tuple[str, ...] = ()
 
     @property
     def type(self) -> MessageType:
@@ -313,8 +344,8 @@ class Request:
     id: str
     command: str
     params: dict[str, Any] = field(default_factory=dict)
-    # selector：label / instance_id / project basename / pid のいずれか
-    # （解決順は ADR-0001 §5）。None の場合は Hub が自動選択を試みる
+    # selector：launch_token / label / instance_id / project のいずれか
+    # （解決順は ADR-0005 D6）。None の場合は Hub が自動選択を試みる
     instance: str | None = None
     # リクエストごとのタイムアウト（未指定なら Hub は DEFAULT_REQUEST_TIMEOUT_MS を使う）。
     # Hub はこの時間が過ぎても Worker が応答しなければ送り主に instance_timeout を返す
@@ -434,19 +465,57 @@ class AbandonLaunch:
         return MessageType.ABANDON_LAUNCH
 
 
-# Union 型：プロトコルで流通する全メッセージ型
-Message = (
-    Hello
-    | RegisterRequest
-    | RegisterAck
-    | Request
-    | Response
-    | ListInstancesRequest
-    | ListInstancesResponse
-    | Bye
-    | UpdateInfo
-    | AbandonLaunch
-)
+@dataclass(frozen=True)
+class Evicted:
+    """Hub → Worker: 登録を外した。このあと Hub が接続を閉じる（ADR-0005 D4）。
+
+    受けた Worker はつなぎ直さない（takeover どうしで奪い合わないように）。
+    ``instance_id`` は外した登録のもので、受け手は自分のものかを確かめる。id は無い
+    ので、この type を知らない古い Worker はログに残すだけで答えない（つなぎ直して
+    きたら、Hub が登録を断る）。
+    """
+
+    instance_id: str
+    error: Error | None = None
+
+    @property
+    def type(self) -> MessageType:
+        return MessageType.EVICTED
+
+
+@dataclass(frozen=True)
+class Cancel:
+    """Client → Hub → Worker: ``id`` の request をもう待たない。応答は無い。
+
+    Worker がまだ実行していなければ捨て、その request に ``request_cancelled`` で答える。
+    実行中のもの・終わったものには何もしない。``id`` は取り消す request のもの。
+
+    相手が ``FEATURE_CANCEL`` を伝えてきたときだけ送る（知らない相手は、この id で
+    ``unsupported_message`` を返す）。
+    """
+
+    id: str
+
+    @property
+    def type(self) -> MessageType:
+        return MessageType.CANCEL
+
+
+# Union 型：プロトコルで流通する全メッセージ型。実行時に作るので ``|`` は使わない（Python 3.9）
+Message = Union[  # noqa: UP007
+    Hello,
+    RegisterRequest,
+    RegisterAck,
+    Request,
+    Response,
+    ListInstancesRequest,
+    ListInstancesResponse,
+    Bye,
+    UpdateInfo,
+    AbandonLaunch,
+    Evicted,
+    Cancel,
+]
 
 
 # ============================================================
@@ -566,8 +635,21 @@ def decode_message(text: str) -> Message:
         ProtocolDecodeError: JSON が壊れている、type が未知、必須フィールド欠落
     """
     try:
+        return _decode_message(text)
+    except RecursionError as e:
+        # 深い入れ子。json.loads のほか、中身を文言に載せるときにも起きる
+        raise ProtocolDecodeError("the message is nested too deeply") from e
+
+
+def clip(text: str, limit: int = _QUOTED_MAX_CHARS) -> str:
+    """相手の書いた文字を、ログや説明に載せる長さに切る。"""
+    return text if len(text) <= limit else f"{text[:limit]}... ({len(text)} characters)"
+
+
+def _decode_message(text: str) -> Message:
+    try:
         raw = json.loads(text)
-    except json.JSONDecodeError as e:
+    except ValueError as e:  # JSONDecodeError のほか、桁数の多すぎる整数も ValueError
         raise ProtocolDecodeError(f"invalid JSON: {e}") from e
 
     if not isinstance(raw, dict):
@@ -583,7 +665,7 @@ def decode_message(text: str) -> Message:
         msg_type = MessageType(type_str)
     except (ValueError, TypeError) as e:
         raise UnknownMessageTypeError(
-            f"unknown type: {type_str!r}", message_id=message_id, message_type=type_str
+            f"unknown type: {clip(repr(type_str))}", message_id=message_id, message_type=type_str
         ) from e
 
     # type は dataclass の property で自動付与されるため、payload からは除外。
@@ -595,7 +677,7 @@ def decode_message(text: str) -> Message:
         return _build_message(msg_type, payload)
     except (TypeError, KeyError, ValueError, AttributeError) as e:
         raise ProtocolDecodeError(
-            f"failed to build {msg_type.value} message: {e}",
+            f"failed to build {msg_type.value} message: {clip(str(e))}",
             message_id=message_id,
             message_type=type_str,
         ) from e
@@ -635,10 +717,10 @@ def reply_to_undecodable(error: ProtocolDecodeError, *, receiver: str) -> Respon
             error=Error(
                 code=ErrorCode.UNSUPPORTED_MESSAGE,
                 message=(
-                    f"{receiver} does not know the message type {error.message_type!r} "
+                    f"{receiver} does not know the message type {clip(repr(error.message_type))} "
                     "(is it from a newer version?)"
                 ),
-                details={"type": error.message_type},
+                details={"type": _clip_value(error.message_type)},
             ),
         )
     return Response(
@@ -662,7 +744,7 @@ def _build_message(msg_type: MessageType, payload: dict[str, Any]) -> Message:
         return Hello(
             hub_version=str(payload.get("hub_version", "")),
             protocol=protocol,
-            nonce=str(payload["nonce"]),
+            nonce=_encodable(str(payload["nonce"])),
         )
 
     if msg_type is MessageType.REGISTER:
@@ -672,8 +754,8 @@ def _build_message(msg_type: MessageType, payload: dict[str, Any]) -> Message:
             protocol_version=payload.get("protocol_version", PROTOCOL_VERSION),
             protocol=parse_protocol_range(payload.get("protocol")),
             package_version=payload.get("package_version"),
-            nonce=payload.get("nonce"),
-            proof=payload.get("proof"),
+            nonce=_encodable(payload.get("nonce")),
+            proof=_encodable(payload.get("proof")),
             pid=payload.get("pid"),
             label=payload.get("label"),
             project=payload.get("project"),
@@ -682,6 +764,7 @@ def _build_message(msg_type: MessageType, payload: dict[str, Any]) -> Message:
             launch_token=payload.get("launch_token"),
             conflict_policy=payload.get("conflict_policy"),
             source_fingerprint=payload.get("source_fingerprint"),
+            features=_parse_features(payload.get("features")),
         )
 
     if msg_type is MessageType.REGISTER_ACK:
@@ -694,7 +777,8 @@ def _build_message(msg_type: MessageType, payload: dict[str, Any]) -> Message:
             error=_build_error(payload.get("error")),
             protocol_version=payload.get("protocol_version"),
             package_version=payload.get("package_version"),
-            hub_proof=payload.get("hub_proof"),
+            hub_proof=_encodable(payload.get("hub_proof")),
+            features=_parse_features(payload.get("features")),
         )
 
     if msg_type is MessageType.REQUEST:
@@ -771,8 +855,42 @@ def _build_message(msg_type: MessageType, payload: dict[str, Any]) -> Message:
     if msg_type is MessageType.ABANDON_LAUNCH:
         return AbandonLaunch(id=payload["id"], launch_token=str(payload["launch_token"]))
 
+    if msg_type is MessageType.EVICTED:
+        return Evicted(
+            instance_id=str(payload["instance_id"]), error=_build_error(payload.get("error"))
+        )
+
+    if msg_type is MessageType.CANCEL:
+        return Cancel(id=str(payload["id"]))
+
     # MessageType 列挙を網羅的に扱っているが、将来の追加に備えて保険
     raise ProtocolDecodeError(f"unhandled message type: {msg_type}")
+
+
+def _encodable(value: Any) -> Any:
+    """挨拶の計算に使う文字列が UTF-8 にできることを確かめる（そのまま返す）。
+
+    JSON の ``"\\ud800"`` は、対になっていないサロゲートの文字になる。
+
+    Raises:
+        UnicodeEncodeError: UTF-8 にできない（``decode_message`` が ProtocolDecodeError にする）
+    """
+    if isinstance(value, str):
+        value.encode("utf-8")
+    return value
+
+
+def _parse_features(raw: object) -> tuple[str, ...]:
+    """``features`` の一覧。無い・形が違うなら空（その機能は使わない）。"""
+    if not isinstance(raw, list):
+        return ()
+    return tuple(name for name in raw if isinstance(name, str))
+
+
+def _clip_value(value: object) -> object:
+    """返事の details に載せる、相手の送った値。長ければ切った文字列にする。"""
+    text = value if isinstance(value, str) else repr(value)
+    return value if len(text) <= _QUOTED_MAX_CHARS else clip(text)
 
 
 def parse_protocol_range(raw: object) -> ProtocolRange | None:

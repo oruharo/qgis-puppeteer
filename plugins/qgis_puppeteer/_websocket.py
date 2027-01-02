@@ -298,13 +298,21 @@ class Connection:
         Raises:
             ConnectionClosed: 閉じた（閉じかけの）接続
         """
+        self.write(text)
+        with contextlib.suppress(OSError):
+            await self._writer.drain()
+
+    def write(self, text: str) -> None:
+        """``send`` の、相手が受け取るのを待たない形。
+
+        Raises:
+            ConnectionClosed: 閉じた（閉じかけの）接続
+        """
         if self._closed is not None:
             raise ConnectionClosed(self._closed.code, self._closed.reason)
         if self._close_sent or self._writer.is_closing():
             raise ConnectionClosed(CLOSE_ABNORMAL, "the connection is closing")
         self._writer.write(encode_frame(OP_TEXT, text.encode("utf-8")))
-        with contextlib.suppress(OSError):
-            await self._writer.drain()
 
     async def recv(self) -> str | bytes:
         """次のメッセージ。届いた分を渡し終えて、接続が閉じていれば ConnectionClosed。"""

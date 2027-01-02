@@ -36,7 +36,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from enum import Enum
@@ -265,13 +265,39 @@ def _close_inherited_log_handle(popen_kwargs: dict[str, Any]) -> None:
             logger.debug("Failed to close inherited log handle", exc_info=True)
 
 
-def _build_popen_kwargs(log_file: Path | None, env: dict[str, str] | None = None) -> dict[str, Any]:
+# これが環境にあると、cmd.exe は名前だけのコマンドを今のフォルダから探さない
+_ENV_NO_CURRENT_DIRECTORY = "NoDefaultCurrentDirectoryInExePath"
+
+
+def hub_child_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Hub のプロセスに渡す環境変数（``env`` か、今の環境に足したもの）。
+
+    QGIS に付いてくる ``python-qgis-ltr.bat`` は、最後に ``python %*`` と名前だけで
+    Python を起こす。cmd.exe は PATH より先に今のフォルダを探すので、そこに
+    ``python.bat`` や ``python.exe`` があるとそちらが動く。それを止める。
+    """
+    child = dict(os.environ if env is None else env)
+    child[_ENV_NO_CURRENT_DIRECTORY] = "1"
+    return child
+
+
+def _build_popen_kwargs(
+    log_file: Path | None, env: dict[str, str] | None = None, *, cwd: Path
+) -> dict[str, Any]:
     """プラットフォーム別の Popen kwargs を構築する。
 
     DETACHED で起動し、ログは指定ファイル（なければ DEVNULL）に流す。
-    `env` が指定されていれば Popen に渡す（`None` なら親環境を継承）。
+    `env` が `None` なら親環境を継承する。どちらにも `hub_child_env` の変数を足す。
+
+    `cwd` は必ず渡す。QGIS の今のフォルダは、開いたプロジェクトのフォルダのことがある。
+    継がせると、受け取ったフォルダの中の `python.bat` が動きうるうえ、Hub が生きて
+    いる間、Windows ではそのフォルダを消せず、名前も変えられない。
     """
-    kwargs: dict[str, Any] = {"stdin": subprocess.DEVNULL}
+    kwargs: dict[str, Any] = {
+        "stdin": subprocess.DEVNULL,
+        "cwd": str(cwd),
+        "env": hub_child_env(env),
+    }
     if log_file is not None:
         log_file.parent.mkdir(parents=True, exist_ok=True)
         f = log_file.open("ab")
@@ -280,9 +306,6 @@ def _build_popen_kwargs(log_file: Path | None, env: dict[str, str] | None = None
     else:
         kwargs["stdout"] = subprocess.DEVNULL
         kwargs["stderr"] = subprocess.DEVNULL
-
-    if env is not None:
-        kwargs["env"] = env
 
     if sys.platform == "win32":
         # CREATE_NO_WINDOW: 新しいコンソールウィンドウを開かない。
@@ -299,6 +322,13 @@ def _build_popen_kwargs(log_file: Path | None, env: dict[str, str] | None = None
         # 自分のプロセスグループで起こす（時間切れのとき、グループごと止める）
         kwargs["start_new_session"] = True
     return kwargs
+
+
+def _with_package_on_path(env: Mapping[str, str]) -> dict[str, str]:
+    """``PYTHONPATH`` の先頭に、この ``qgis_puppeteer`` があるフォルダを足した環境変数。"""
+    package_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    rest = [os.path.abspath(p) for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
+    return {**env, "PYTHONPATH": os.pathsep.join([package_parent, *rest])}
 
 
 def windows_tool_path(name: str) -> str:
@@ -365,8 +395,16 @@ def try_spawn_hub(
 
     `env` を指定すると subprocess に渡す（QGIS プラグインから sys.path 等を
     注入するために使う）。`None` なら親プロセスの環境を継承。
+
+    Hub は Hub ファイルのフォルダで動く（親の今のフォルダは継がない）。``command`` の
+    中のパスは絶対パスで書く。
     """
-    path = Path(hub_file)
+    # 子は別のフォルダで動くので、相対パスのまま渡すと別の場所を指す
+    path = Path(os.path.abspath(hub_file))
+    if command is None:
+        # ``-m`` は sys.path から探す。今のフォルダや相対の PYTHONPATH を頼りに import
+        # できていたときも、子から見つかるようにする
+        env = _with_package_on_path(os.environ if env is None else env)
     cmd = list(command) if command is not None else default_hub_command(hub_file=path)
     popen_fn = popen if popen is not None else cast("PopenFactory", subprocess.Popen)
     lock_path = hub_lock_path(path)
@@ -381,7 +419,7 @@ def try_spawn_hub(
             logger.info("Hub spawn: a live Hub appeared at %s after taking the lock", path)
             return SpawnOutcome.ALREADY_RUNNING, info
 
-        popen_kwargs = _build_popen_kwargs(log_file, env)
+        popen_kwargs = _build_popen_kwargs(log_file, env, cwd=path.parent)
         logger.info("Hub spawn: launching %s", " ".join(cmd))
         proc = popen_fn(cmd, **popen_kwargs)
         # 親側で OS fd を閉じる（子は独自に継承済み）。ResourceWarning 回避。

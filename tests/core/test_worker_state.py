@@ -469,7 +469,7 @@ class TestRegisterFailureReason:
         assert register_failure_reason(err) == (
             "protocol_version_mismatch: the Hub runs qgis-puppeteer 9.9.9 and this "
             f"plugin is {__version__}; install the same version, close every QGIS, "
-            "wait 1 minute, then start again"
+            "Claude session and script that uses the Hub, wait 1 minute, then start again"
         )
         # Hub の版が分からなくても言う
         bare = register_failure_reason(Error(ErrorCode.PROTOCOL_VERSION_MISMATCH, "x"))

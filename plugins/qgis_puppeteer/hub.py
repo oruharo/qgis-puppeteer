@@ -37,7 +37,8 @@ Worker プラグインから `subprocess.Popen` で DETACHED 起動される想�
 - 1：bind に失敗した（``--listen`` の TLS を使えないときも）
 - 2：Hub ファイル（または、ネットワーク用の token・鍵・証明書・接続情報ファイル）を
   書けなかった
-- 3：同じ Hub ファイルで生きた Hub がもういる（上書きせずに降りた）
+- 3：同じ Hub ファイルで生きた Hub がもういる（上書きせずに降りた。動いている間に
+  Hub ファイルが別の生きた Hub のものになったときも）
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import ipaddress
+import itertools
 import logging
 import logging.handlers
 import os
@@ -53,6 +55,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from types import TracebackType
 from typing import TYPE_CHECKING
 
 from qgis_puppeteer._qt import (
@@ -68,6 +71,7 @@ from qgis_puppeteer._qt import (
     QSslSocket,
     QTimer,
     QWebSocketCorsAuthenticator,
+    QWebSocketProtocol,
     QWebSocketServer,
 )
 from qgis_puppeteer._version import __version__
@@ -78,8 +82,10 @@ from qgis_puppeteer.handshake import (
     hub_proof,
 )
 from qgis_puppeteer.hub_file import (
+    HubFileError,
     HubFileInfo,
     now_iso,
+    read_hub_file,
     remove_hub_file,
     resolve_hub_file_path,
     write_hub_file,
@@ -102,14 +108,19 @@ from qgis_puppeteer.hub_state import (
     IDLE_SHUTDOWN_DELAY_SECONDS,
     LIVENESS_PROBE_SECONDS,
     HubState,
+    eviction_error,
     validate_origin,
 )
 from qgis_puppeteer.protocol import (
+    FEATURE_CANCEL,
+    SUPPORTED_FEATURES,
     SUPPORTED_PROTOCOL,
     AbandonLaunch,
     Bye,
+    Cancel,
     Error,
     ErrorCode,
+    Evicted,
     Hello,
     ListInstancesRequest,
     ListInstancesResponse,
@@ -121,6 +132,7 @@ from qgis_puppeteer.protocol import (
     Response,
     Role,
     UpdateInfo,
+    clip,
     decode_message,
     effective_timeout_ms,
     encode_message,
@@ -141,6 +153,12 @@ HUB_PORT: int = 0
 SWEEP_INTERVAL_MS: int = 5_000  # grace 期限切れ sweep の周期
 # 接続してから proof の通った register が来るまで待つ時間。過ぎたら切る
 REGISTER_TIMEOUT_MS: int = 10_000
+# register の前の相手（token を知らないかもしれない）に許す、メッセージの大きさと接続の数。
+# 数は手元の側とネットワークの側で別に数える。超えたら古いものから切る
+MAX_UNREGISTERED_MESSAGE_BYTES: int = 64 * 1024
+MAX_UNREGISTERED_CONNECTIONS: int = 32
+# 別の Hub に譲って止まるとき、接続を閉じてから終わるまでの時間（close を送り切るため）
+STEP_DOWN_EXIT_MS: int = 500
 
 logger = logging.getLogger("qgis_puppeteer.hub")
 
@@ -162,6 +180,12 @@ class _Session:
     hub_nonce: str
     client_nonce: str
     protocol_version: int
+    # 相手の使える機能（register の ``features``）
+    features: tuple[str, ...] = ()
+
+
+class HubAlreadyRunningError(Exception):
+    """Hub ファイルを書く直前に、そのファイルの生きた Hub が現れていた。"""
 
 
 class HubFileWriteError(Exception):
@@ -218,7 +242,12 @@ class Hub(QObject):
         self._token = token if token is not None else generate_token()
         self._register_timeout_ms = register_timeout_ms
         self._remote = remote
-        self._wrote_hub_file = False
+        # 書いた Hub ファイルの中身。None なら書いていない（止まるときに消した）
+        self._hub_file_info: HubFileInfo | None = None
+        # Hub ファイルを書き直せなかったことを、もうログに出したか
+        self._hub_file_trouble_logged = False
+        # 別の生きた Hub から Hub ファイルを取り返したか（--listen の Hub だけ、1 度だけ）
+        self._reclaimed_hub_file = False
         self._state = HubState()
         # ネットワーク側（TLS）から来た接続。token が違い、Worker は受けない
         self._remote_conns: set[str] = set()
@@ -227,11 +256,14 @@ class Hub(QObject):
 
         # 挨拶：hello を送ったが、まだ proof の通った register が来ていない接続 → hub の nonce
         self._hello_nonces: dict[str, str] = {}
+        # register の前に断った接続。閉じ終わるまでに届いたものは読まない
+        self._refused: set[str] = set()
         # 挨拶の通った接続
         self._sessions: dict[str, _Session] = {}
 
         # 接続ごとの管理情報
-        # conn_id（id(ws) の文字列化）→ (QWebSocket, kind)
+        # conn_id（通し番号の文字列。切れた接続の番号は使い回さない）→ (QWebSocket, kind)
+        self._conn_numbers = itertools.count(1)
         self._sockets: dict[str, QWebSocket] = {}
         self._kinds: dict[str, str] = {}
         # Client 接続の role（MCP_GATEWAY or AUTOMATION_CLIENT）。
@@ -307,10 +339,15 @@ class Hub(QObject):
             return self._remote.identity.token
         return self._token
 
-    def start(self) -> None:
+    def start(self, *, stale_token: str | None = None) -> None:
         """listen を始め、Hub ファイルを書く。
 
+        Args:
+            stale_token: 呼び出し側が、もう生きていないと確かめた Hub ファイルの token。
+                同じものなら、書く前に確かめ直さない（落ちた Hub につなぐと時間がかかる）
+
         Raises:
+            HubAlreadyRunningError: そのファイルの生きた Hub がいた（listen はやめている）
             OSError: bind に失敗した（敗者 Hub は呼び出し側で exit）
             HubFileWriteError: Hub ファイルを書けなかった（listen はやめている）
         """
@@ -332,26 +369,29 @@ class Hub(QObject):
         # 上書きしない）。書いてからイベントループに戻るので、ファイルを読んだ相手が
         # つないでくるのは書いた後
         if self._hub_file is not None:
-            try:
-                write_hub_file(
-                    self._hub_file,
-                    HubFileInfo(
-                        addresses=(f"127.0.0.1:{port}",),
-                        token=self._token,
-                        pid=os.getpid(),
-                        package_version=__version__,
-                        protocol=SUPPORTED_PROTOCOL,
-                        started_at=now_iso(),
-                    ),
+            live = self._other_live_hub(self._hub_file, stale_token)
+            if live is not None:
+                self._close_servers()
+                raise HubAlreadyRunningError(
+                    f"A live Hub already uses {self._hub_file} "
+                    f"(pid {live.pid}, {', '.join(live.addresses)})"
                 )
+            info = HubFileInfo(
+                addresses=(f"127.0.0.1:{port}",),
+                token=self._token,
+                pid=os.getpid(),
+                package_version=__version__,
+                protocol=SUPPORTED_PROTOCOL,
+                started_at=now_iso(),
+            )
+            try:
+                write_hub_file(self._hub_file, info)
             except OSError as e:
-                self._server.close()
-                if self._remote_server is not None:
-                    self._remote_server.close()
+                self._close_servers()
                 raise HubFileWriteError(
                     f"Hub could not write its Hub file {self._hub_file}: {e}"
                 ) from e
-            self._wrote_hub_file = True
+            self._hub_file_info = info
             logger.info("Hub file: %s", self._hub_file)
         if self._remote is not None and self._remote.hub_file is not None:
             self._write_remote_hub_file(self._remote, self._remote.hub_file)
@@ -363,19 +403,99 @@ class Hub(QObject):
         """listen 停止、Hub ファイル削除、idle 自動終了タイマー停止。"""
         self._sweep_timer.stop()
         self._idle_shutdown_timer.stop()
-        self._server.close()
         # ネットワーク用の接続情報ファイルは残す（写した先と同じ中身で、Hub を
         # 起こし直しても変わらない）
-        if self._remote_server is not None:
-            self._remote_server.close()
-        if self._wrote_hub_file and self._hub_file is not None:
+        self._close_servers()
+        if self._hub_file_info is not None and self._hub_file is not None:
             # 自分の token のときだけ消す（あとから起きた別の Hub のファイルは残す）
             try:
                 remove_hub_file(self._hub_file, token=self._token)
             except OSError as e:
                 logger.warning("Failed to remove the Hub file: %s", e)
-            self._wrote_hub_file = False
+            self._hub_file_info = None
         logger.info("Hub stopped")
+
+    def _close_servers(self) -> None:
+        self._server.close()
+        if self._remote_server is not None:
+            self._remote_server.close()
+
+    # ------------------------------------------------------------
+    # Hub ファイルの見張り
+    # ------------------------------------------------------------
+
+    def _other_live_hub(self, hub_file: Path, stale_token: str | None = None) -> HubFileInfo | None:
+        """Hub ファイルが、自分でない生きた Hub のものなら、その中身。"""
+        try:
+            token = read_hub_file(hub_file).token
+        except (HubFileError, ValueError):
+            return None
+        if token in (self._token, stale_token):
+            return None
+        return find_live_hub(hub_file)
+
+    def _check_hub_file(self) -> None:
+        """自分の Hub ファイルがまだあるかを見て、無ければ書き直す。
+
+        無いままだと、あとから起きた QGIS は Hub がいないと思って 2 つ目を起こし、
+        先の QGIS は誰からも見えなくなる。別の生きた Hub のものになっていたら、こちらが
+        譲って止まる：つなぎ直す相手は全員このファイルを読むので、QGIS もクライアントも
+        ファイルの Hub にそろう。``--listen`` の Hub は人が常駐させていて、止まると別の
+        機械からつなげなくなるので、ファイルを取り返して相手に譲らせる（``--listen`` の
+        Hub どうしで取り合いを続けないよう、1 度だけ）。
+        """
+        info, hub_file = self._hub_file_info, self._hub_file
+        if info is None or hub_file is None:
+            return
+        try:
+            token = read_hub_file(hub_file).token
+        except HubFileError as e:
+            if not isinstance(e.__cause__, FileNotFoundError):
+                return  # 読めないだけ（書き換えの途中、知らない書式など）なら触らない
+        except ValueError:
+            return
+        else:
+            if token == self._token:
+                return
+            live = self._other_live_hub(hub_file)
+            if live is not None and (self._remote is None or self._reclaimed_hub_file):
+                self._step_down(live)
+                return
+            if live is not None:
+                self._reclaimed_hub_file = True
+        try:
+            write_hub_file(hub_file, info)
+        except OSError as e:
+            if not self._hub_file_trouble_logged:
+                self._hub_file_trouble_logged = True
+                logger.warning(
+                    "The Hub file %s is gone and could not be rewritten: %s", hub_file, e
+                )
+            return
+        self._hub_file_trouble_logged = False
+        logger.warning("The Hub file %s was gone or not ours; wrote it again", hub_file)
+
+    def _step_down(self, live: HubFileInfo) -> None:
+        """Hub ファイルの Hub に譲る：接続を閉じてつなぎ直させ、止まる。"""
+        if self._inflight:
+            return  # 実行中の操作の結果を捨てない。次の確認でまた見る
+        logger.warning(
+            "Another live Hub (pid %s, %s) now uses %s; closing %d connection(s) so that "
+            "they reconnect to it, and exiting",
+            live.pid,
+            ", ".join(live.addresses),
+            self._hub_file,
+            len(self._sockets),
+        )
+        self.stop()
+        for ws in list(self._sockets.values()):
+            ws.close(
+                QWebSocketProtocol.CloseCode.CloseCodeGoingAway,
+                "another Hub uses the Hub file now; connect again",
+            )
+        QTimer.singleShot(
+            STEP_DOWN_EXIT_MS, lambda: QCoreApplication.exit(HUB_EXIT_ALREADY_RUNNING)
+        )
 
     def _listen_remote(self, server: QWebSocketServer, remote: RemoteListen) -> None:
         """ネットワーク側の TLS の待ち受けを始める。
@@ -455,7 +575,7 @@ class Hub(QObject):
         allowed = validate_origin(origin)
         authenticator.setAllowed(allowed)
         if not allowed:
-            logger.warning("Rejected connection from origin %r", origin)
+            logger.warning("Rejected connection from origin %s", clip(repr(origin)))
 
     # ------------------------------------------------------------
     # 新規接続
@@ -476,20 +596,18 @@ class Hub(QObject):
             # その接続の disconnected の中だと落ちる。Hub の子にして C++ 側に
             # 持たせ、消すのは `_on_disconnected` の deleteLater に任せる
             ws.setParent(self)
-            conn_id = str(id(ws))
+            conn_id = str(next(self._conn_numbers))
+            self._make_room(remote)
             self._sockets[conn_id] = ws
-            # conn_id は使い回されうるので、毎回入れ直す
-            self._gone_workers.discard(conn_id)
             if remote:
                 self._remote_conns.add(conn_id)
-            else:
-                self._remote_conns.discard(conn_id)
+            _limit_incoming(ws, MAX_UNREGISTERED_MESSAGE_BYTES)
             # kind は register メッセージ受信時に確定するため、ここでは未定
             ws.textMessageReceived.connect(
                 lambda text, cid=conn_id: self._on_text_message(cid, text)
             )
-            # ADR-0005 D5: pong 受信を liveness 更新に使う。
-            ws.pong.connect(lambda _e=0, _p=b"", cid=conn_id: self._on_pong(cid))
+            # ADR-0005 D5: pong 受信を liveness 更新に使う（メッセージの受信も同じ）。
+            ws.pong.connect(lambda _e=0, _p=b"", cid=conn_id: self._mark_seen(cid))
             ws.disconnected.connect(lambda cid=conn_id: self._on_disconnected(cid))
             logger.info(
                 "New connection: %s%s",
@@ -505,6 +623,21 @@ class Hub(QObject):
     # メッセージ受信
     # ------------------------------------------------------------
 
+    def _make_room(self, remote: bool) -> None:
+        """register の前の接続が上限まであれば、古いものから切る。
+
+        新しい方を断ると、つないだまま何もしない相手が枠を埋めている間、本物の相手が
+        つながらない。本物はすぐに register するので、古いものほど本物ではない。
+        """
+        waiting = [
+            conn_id
+            for conn_id in self._sockets
+            if conn_id not in self._sessions and (conn_id in self._remote_conns) == remote
+        ]
+        for conn_id in waiting[: max(0, len(waiting) - MAX_UNREGISTERED_CONNECTIONS + 1)]:
+            logger.warning("Too many connections without a register; closing %s", conn_id)
+            self._sockets[conn_id].abort()
+
     def _greet(self, conn_id: str) -> None:
         """挨拶の 1 通目（hello）を送り、register を待つ時間を計り始める。"""
         nonce = generate_nonce()
@@ -512,7 +645,6 @@ class Hub(QObject):
         self._send(
             conn_id, Hello(hub_version=__version__, protocol=SUPPORTED_PROTOCOL, nonce=nonce)
         )
-        # conn_id は id(ws) なので、切れた接続の id が使い回されうる。nonce で照合する
         QTimer.singleShot(
             self._register_timeout_ms,
             lambda cid=conn_id, n=nonce: self._on_register_timeout(cid, n),
@@ -530,6 +662,13 @@ class Hub(QObject):
 
     def _on_unauthenticated_message(self, conn_id: str, text: str) -> None:
         """挨拶の済んでいない接続から来たメッセージ。register だけを受け付ける。"""
+        if conn_id in self._refused:
+            return
+        if len(text) > MAX_UNREGISTERED_MESSAGE_BYTES:
+            # Qt 5.15 より前は、大きさの上限を接続に付けられない
+            logger.warning("Message from %s before register is too large; closing", conn_id)
+            self._refuse_before_register(conn_id, None)
+            return
         hub_nonce = self._hello_nonces.get(conn_id)
         try:
             msg = decode_message(text)
@@ -557,6 +696,7 @@ class Hub(QObject):
                 conn_id,
                 RegisterAck(id=msg.id, ok=False, error=error, package_version=__version__),
             )
+            self._refused.add(conn_id)
             self._close(conn_id)
             return
 
@@ -566,15 +706,17 @@ class Hub(QObject):
 
         del self._hello_nonces[conn_id]
         self._sessions[conn_id] = _Session(
-            hub_nonce=hub_nonce, client_nonce=msg.nonce, protocol_version=msg.protocol_version
+            hub_nonce=hub_nonce,
+            client_nonce=msg.nonce,
+            protocol_version=msg.protocol_version,
+            features=msg.features,
         )
-        try:
-            self._handle_register(conn_id, msg)
-        except Exception:
-            logger.exception("Register error for conn=%s", conn_id)
+        _limit_incoming(self._sockets[conn_id], None)
+        self._handle_register(conn_id, msg)
 
     def _refuse_before_register(self, conn_id: str, message_id: object) -> None:
         """register の前に来たほかのメッセージを断って切る（id が分かれば答えてから）。"""
+        self._refused.add(conn_id)
         if isinstance(message_id, str):
             self._send_error_response(
                 conn_id,
@@ -602,6 +744,7 @@ class Hub(QObject):
                 if session is None
                 else hub_proof(self._token_for(conn_id), session.client_nonce, session.hub_nonce)
             ),
+            features=SUPPORTED_FEATURES,
         )
 
     def _on_text_message(self, conn_id: str, text: str) -> None:
@@ -609,8 +752,17 @@ class Hub(QObject):
             self._on_message_after_disconnect(conn_id, text)
             return
         if conn_id not in self._sessions:
-            self._on_unauthenticated_message(conn_id, text)
+            # token を知らない相手の言うことなので、何が来ても例外を外へ出さない
+            # （PyQt はスロットから抜けた例外でプロセスを落としうる）
+            try:
+                self._on_unauthenticated_message(conn_id, text)
+            except Exception:
+                logger.exception("Register error for conn=%s; closing", conn_id)
+                self._refused.add(conn_id)
+                self._close(conn_id)
             return
+        # 塞がっていた QGIS の返事は、pong より先に届く
+        self._mark_seen(conn_id)
         try:
             msg = decode_message(text)
         except ProtocolDecodeError as e:
@@ -652,9 +804,11 @@ class Hub(QObject):
         # の引数型（RegisterRequest / Request / ...）と一致させる。これで
         # `type: ignore[arg-type]` を使わずに型チェッカを通せる。
         if isinstance(msg, RegisterRequest):
-            self._handle_register(conn_id, msg)
+            self._refuse_second_register(conn_id, msg)
         elif isinstance(msg, Request):
             self._handle_request(conn_id, msg)
+        elif isinstance(msg, Cancel):
+            self._handle_cancel(conn_id, msg)
         elif isinstance(msg, Response):
             self._handle_response(conn_id, msg)
         elif isinstance(msg, ListInstancesRequest):
@@ -666,7 +820,7 @@ class Hub(QObject):
         elif isinstance(msg, AbandonLaunch):
             self._handle_abandon_launch(conn_id, msg)
         else:
-            # RegisterAck / ListInstancesResponse は Hub からの送信専用なので
+            # RegisterAck / ListInstancesResponse / Evicted は Hub からの送信専用なので
             # inbound で来たら仕様違反。落とさず warning に留めて握り潰す。
             logger.warning("Unexpected inbound type %s from %s", msg.type, conn_id)
 
@@ -674,13 +828,35 @@ class Hub(QObject):
     # register
     # ------------------------------------------------------------
 
+    def _refuse_second_register(self, conn_id: str, req: RegisterRequest) -> None:
+        """挨拶の済んだ接続からの register は、役割を問わず断る。
+
+        proof と「ネットワークからは Worker を受けない」は 1 通目でしか確かめない。
+        2 通目を受けると、ネットワークのクライアントが QGIS になりすませる。
+        """
+        logger.warning("Second register (%s) from %s refused", req.role.value, conn_id)
+        self._send(
+            conn_id,
+            self._ack(
+                conn_id,
+                req.id,
+                ok=False,
+                error=Error(
+                    code=ErrorCode.INVALID_COMMAND,
+                    message=(
+                        "This connection is already registered; open a new one to register again"
+                    ),
+                ),
+            ),
+        )
+
     def _handle_register(self, conn_id: str, req: RegisterRequest) -> None:
         if req.role is Role.WORKER:
             outcome = self._state.register_worker(conn_id, req)
             if outcome.pending:
-                # ADR-0005 C1=(b): incumbent の生死を ping 確認する間 ack を
-                # 保留。pong は QWebSocket.pong → _state.mark_seen で記録され、
-                # LIVENESS_PROBE_SECONDS 後に finalize で勝敗を判定する。
+                # ADR-0005 C1=(b): incumbent の接続が切れるかを見る間 ack を保留し、
+                # LIVENESS_PROBE_SECONDS 後に finalize で勝敗を判定する。ping は、
+                # 相手のいない接続に何か書いて、切断に気づかせるため。
                 for inc_conn in outcome.liveness_probe_conn_ids:
                     ws = self._sockets.get(inc_conn)
                     if ws is not None:
@@ -715,11 +891,13 @@ class Hub(QObject):
         # outcome は hub_state.RegisterOutcome（循環 import 回避で object 注釈）。
         if outcome.ok:  # type: ignore[attr-defined]
             self._kinds[conn_id] = _ConnectionKind.WORKER
-            if outcome.evicted_instance_ids:  # type: ignore[attr-defined]
-                logger.info(
-                    "Evicted instances on label takeover/supersede: %s",
-                    list(outcome.evicted_instance_ids),  # type: ignore[attr-defined]
-                )
+            for old_conn, old_instance in outcome.evicted:  # type: ignore[attr-defined]
+                self._evict(old_conn, old_instance, outcome.assigned_label)  # type: ignore[attr-defined]
+            for stale_conn in outcome.stale_conn_ids:  # type: ignore[attr-defined]
+                # 同じ QGIS の前の接続。相手はもう読んでいないので、挨拶はせずに閉じる
+                stale = self._sockets.get(stale_conn)
+                if stale is not None:
+                    stale.abort()
             ack = self._ack(
                 conn_id,
                 req_id,
@@ -736,6 +914,15 @@ class Hub(QObject):
                 error=outcome.error,  # type: ignore[attr-defined]
             )
         self._send(conn_id, ack)
+
+    def _evict(self, conn_id: str, instance_id: str, label: str) -> None:
+        """takeover で外した Worker に理由を送り、接続を閉じる（ADR-0005 D4）。
+
+        閉じないと、その QGIS はつながっているつもりのまま、誰からも見えなくなる。
+        """
+        logger.info("Worker %s lost the label %r to a takeover; closing it", instance_id, label)
+        self._send(conn_id, Evicted(instance_id=instance_id, error=eviction_error(label)))
+        self._close(conn_id)
 
     def _finalize_pending(self, conn_id: str, req_id: str) -> None:
         """C1=(b): probe 窓経過後に保留登録を確定して ack を送る。"""
@@ -810,6 +997,22 @@ class Hub(QObject):
                 rid, e, cmd, ms
             ),
         )
+
+    def _handle_cancel(self, conn_id: str, msg: Cancel) -> None:
+        """Client がもう待たない request を、Worker に取り消させる。
+
+        受け付けるのは、その request を送った接続からだけ。終わっていた・届いて
+        いなかったなら何もしない。転送の記録は消さない：まだ動かしていなければ Worker が
+        ``request_cancelled`` を、動かしていれば結果を返すので、いつもどおり片づく。
+        """
+        entry = self._inflight.get(msg.id)
+        if entry is None or entry[0] != conn_id:
+            logger.debug("Nothing to cancel for id=%s from %s", clip(msg.id), conn_id)
+            return
+        session = self._sessions.get(entry[1])
+        if session is None or FEATURE_CANCEL not in session.features:
+            return  # 古い Worker。request は期限まで残る
+        self._send(entry[1], msg)
 
     def _expire_request(
         self, request_id: str, entry: tuple[str, str], command: str, timeout_ms: int
@@ -917,6 +1120,8 @@ class Hub(QObject):
 
     def _on_disconnected(self, conn_id: str) -> None:
         kind = self._kinds.pop(conn_id, None)
+        # 登録を保留している間は kind がまだ無い。消さないと、窓のあとで登録されてしまう
+        self._state.cancel_pending_registration(conn_id)
         if kind == _ConnectionKind.WORKER:
             self._state.disconnect_worker(conn_id)
             self._gone_workers.add(conn_id)
@@ -940,8 +1145,11 @@ class Hub(QObject):
                         id=rid,
                         ok=False,
                         error=Error(
-                            code=ErrorCode.INSTANCE_NOT_FOUND,
-                            message="Target worker disconnected before response",
+                            code=ErrorCode.INSTANCE_LOST,
+                            message=(
+                                "QGIS disconnected before it replied. The command may "
+                                "have run. Check the state before sending it again."
+                            ),
                         ),
                     ),
                 )
@@ -958,6 +1166,7 @@ class Hub(QObject):
             ws.deleteLater()
         self._hello_nonces.pop(conn_id, None)
         self._sessions.pop(conn_id, None)
+        self._refused.discard(conn_id)
         self._remote_conns.discard(conn_id)
         logger.info("Disconnected: %s (kind=%s)", conn_id, kind)
         self._reassess_idle_shutdown()
@@ -966,14 +1175,15 @@ class Hub(QObject):
     # 定期 sweep
     # ------------------------------------------------------------
 
-    def _on_pong(self, conn_id: str) -> None:
+    def _mark_seen(self, conn_id: str) -> None:
+        """接続から何か（pong かメッセージ）届いた。Worker なら応答していると記録する。"""
         if self._state.mark_seen(conn_id):
-            logger.info("Worker %s is responding again (heartbeat resumed)", conn_id)
+            logger.info("Worker %s is responding again", conn_id)
 
     def _on_sweep(self) -> None:
         # ADR-0005 D5: まず生存確認 ping を撒く。pong が途絶えた active は
         # unresponsive の印を付けるだけで、entry もルーティングも残す — QGIS の
-        # GUI スレッドが塞がっているだけなら pong が戻り次第 active に復帰する。
+        # GUI スレッドが塞がっているだけなら、何か届き次第 active に復帰する。
         for ws in self._sockets.values():
             try:
                 ws.ping()
@@ -985,7 +1195,7 @@ class Hub(QObject):
             # ここは異常ではない。warning にすると毎回鳴って無視される。
             logger.info(
                 "%d worker(s) stopped answering heartbeat (socket still open; "
-                "marked unresponsive, will recover on next pong — normal while "
+                "marked unresponsive, will recover when it answers — normal while "
                 "QGIS loads a project): %s",
                 len(flagged),
                 flagged,
@@ -1014,6 +1224,7 @@ class Hub(QObject):
             self._reassess_idle_shutdown()
         # bye は切断の直後に渡ってくる。ここまで来なければ、もう来ない
         self._gone_workers.clear()
+        self._check_hub_file()
 
     # ------------------------------------------------------------
     # idle 自動終了判定
@@ -1078,6 +1289,18 @@ class Hub(QObject):
 # ============================================================
 # ネットワークのアドレス
 # ============================================================
+
+
+def _limit_incoming(ws: QWebSocket, limit: int | None) -> None:
+    """受け取るメッセージの大きさの上限。超えたら Qt が切る。None なら Qt の既定に戻す。
+
+    Qt は frame の長さを読んだところで確かめるので、超える分を溜めることは無い
+    （``QWebSocketFrame::readFramePayload``）。Qt 5.15 より前には無い。
+    """
+    if not hasattr(ws, "setMaxAllowedIncomingMessageSize"):
+        return
+    ws.setMaxAllowedIncomingFrameSize(ws.maxIncomingFrameSize() if limit is None else limit)
+    ws.setMaxAllowedIncomingMessageSize(ws.maxIncomingMessageSize() if limit is None else limit)
 
 
 def _is_any_address(host: str) -> bool:
@@ -1170,6 +1393,17 @@ def _setup_logging(hub_file: Path) -> None:
     )
 
 
+def _log_uncaught(
+    exc_type: type[BaseException], exc: BaseException, tb: TracebackType | None
+) -> None:
+    """``sys.excepthook``：スロットから抜けた例外をログに残すだけにする。
+
+    PyQt は、既定の ``sys.excepthook`` のままだと、スロットから例外が抜けたところで
+    プロセスを落とす。接続 1 つの問題で、全員の Hub を止めない。
+    """
+    logger.critical("Uncaught exception in the Hub", exc_info=(exc_type, exc, tb))
+
+
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     """CLI 引数をパースする。"""
     parser = argparse.ArgumentParser(
@@ -1238,8 +1472,12 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(sys.argv[1:] if argv is None else argv)
     hub_file = resolve_hub_file_path(args.hub_file)
     _setup_logging(hub_file)
+    sys.excepthook = _log_uncaught
 
     # 同じ Hub ファイルの生きた Hub を上書きしない（つないでいる相手の token が変わる）
+    stale_token: str | None = None
+    with contextlib.suppress(HubFileError, ValueError):
+        stale_token = read_hub_file(hub_file).token
     live = find_live_hub(hub_file)
     if live is not None:
         logger.info(
@@ -1272,7 +1510,10 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     try:
-        hub.start()
+        hub.start(stale_token=stale_token)
+    except HubAlreadyRunningError as e:
+        logger.info("%s; exiting", e)
+        return HUB_EXIT_ALREADY_RUNNING
     except HubFileWriteError as e:
         logger.error("%s", e)
         return HUB_EXIT_HUB_FILE_FAILED

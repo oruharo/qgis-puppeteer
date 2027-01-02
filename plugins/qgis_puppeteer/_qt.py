@@ -5,6 +5,7 @@ QGIS 3 は Qt 5（PyQt5）、QGIS 4 は Qt 6（PyQt6）で動く。どちらか�
 PyQt5 と PyQt6 の両方があるので、入っているかどうかでは決められない。
 
 ``QtWebSockets`` は ``qgis.PyQt`` に無い版がある（3.34 など）ので、PyQt から直接読み込む。
+入っていなければ、入れるパッケージの名前を書いた ``ModuleNotFoundError``。
 
 QGIS の無い環境（CI など）では、入っている方を使う。どちらも無ければ
 ``ModuleNotFoundError``。
@@ -35,6 +36,21 @@ def _find_binding() -> str:
     raise ModuleNotFoundError("Neither PyQt5 nor PyQt6 is installed", name="PyQt5")
 
 
+def _without_websockets(error: ImportError) -> ImportError:
+    """``QtWebSockets`` を読み込めないときの、次にすることを書いた例外。
+
+    Debian / Ubuntu では PyQt の本体と別のパッケージで、QGIS を入れただけでは入らない。
+    QGIS は、プラグインを読み込めなかったときにこの文を見せる。
+    """
+    module = f"{QT_BINDING}.QtWebSockets"
+    return ModuleNotFoundError(
+        f"QGIS Puppeteer needs {module}, which could not be imported ({error}). "
+        f"On Debian and Ubuntu, run: sudo apt install python3-{QT_BINDING.lower()}.qtwebsockets "
+        "- then restart QGIS.",
+        name=module,
+    )
+
+
 QT_BINDING: str = _find_binding()
 
 if TYPE_CHECKING or QT_BINDING == "PyQt5":
@@ -50,12 +66,16 @@ if TYPE_CHECKING or QT_BINDING == "PyQt5":
         QSslKey,
         QSslSocket,
     )
-    from PyQt5.QtWebSockets import (
-        QWebSocket,
-        QWebSocketCorsAuthenticator,
-        QWebSocketProtocol,
-        QWebSocketServer,
-    )
+
+    try:
+        from PyQt5.QtWebSockets import (
+            QWebSocket,
+            QWebSocketCorsAuthenticator,
+            QWebSocketProtocol,
+            QWebSocketServer,
+        )
+    except ImportError as e:
+        raise _without_websockets(e) from e
 else:
     from PyQt6.QtCore import QCoreApplication, QEventLoop, QObject, QTimer, QUrl, pyqtSignal
     from PyQt6.QtNetwork import (
@@ -69,12 +89,16 @@ else:
         QSslKey,
         QSslSocket,
     )
-    from PyQt6.QtWebSockets import (
-        QWebSocket,
-        QWebSocketCorsAuthenticator,
-        QWebSocketProtocol,
-        QWebSocketServer,
-    )
+
+    try:
+        from PyQt6.QtWebSockets import (
+            QWebSocket,
+            QWebSocketCorsAuthenticator,
+            QWebSocketProtocol,
+            QWebSocketServer,
+        )
+    except ImportError as e:
+        raise _without_websockets(e) from e
 
 __all__ = [
     "QT_BINDING",

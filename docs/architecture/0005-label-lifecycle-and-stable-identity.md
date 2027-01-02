@@ -189,8 +189,8 @@ takeover（D4）で機能的には解決するが、`reject` 既定運用でも�
 >
 > 現在は pong 途絶を **`unresponsive`（active の一種）** として扱う。entry も
 > ルーティングも残し、`list_instances` に `state` / `last_seen_ago` 付きで出す。
-> pong が戻れば active に復帰。`UNRESPONSIVE_CLOSE_SECONDS`（300s）続いたら
-> half-open とみなして **Hub 側からソケットを閉じ**、通常の切断 → grace に
+> pong か、ほかのメッセージ（塞いでいた操作の返事など）が届けば active に復帰。
+> `UNRESPONSIVE_CLOSE_SECONDS`（300s）続いたら half-open とみなして **Hub 側からソケットを閉じ**、通常の切断 → grace に
 > 落とす（閉じることで、生きていた Worker の自動再接続も引き金になる）。
 > D5 の目的である「kill -9 後の同 label 継承」は、切断扱いを待たずとも
 > C1=(b) の liveness probe（pong 無し → SUPERSEDE）で成立するので損なわれない。
@@ -242,7 +242,11 @@ ADR-0001 §5 の解決順を以下で置換:
 2. `@`+`label` 完全一致
 3. `label` 完全一致（active のみ。D2/D3）
 4. `instance_id` 完全一致（セッション handle・再起動で失効）
-5. `project` basename 一致（best-effort・U8 当て推量の一手段）
+5. `project` 一致（best-effort・U8 当て推量の一手段）
+   - 区切り（`/` `\`）か `file:` があればパスとみなし、フォルダまで全部が同じものだけ。Windows の
+     パスは大文字小文字と区切りの違いを問わない。別のフォルダの同名のプロジェクトには当てない
+   - 無ければファイルの名前。省けるのは `.qgz` / `.qgs` だけ（`roads.v2` は `roads.qgz` ではない）
+   - データベースの中のプロジェクトは、その名前か、URI の全体
 6. ~~`pid` 一致~~ → **廃止**（D1）
 
 #### RESUME キーの強化（D2 と統合）
@@ -272,10 +276,13 @@ token も label 規約も無い場合に限り、Hub は `registered_seq`（単�
 >   - 当初は古いプラグインが読めるよう `label_conflict` と `details.reason = "launch_abandoned"`
 >     にしていた。知らないコードも読めるようになった（ADR-0001 §3、2026-10-30）ので、
 >     専用のコードにした
-> - QGIS Puppeteer プラグインは、token 付きで起こされ、まだ一度も登録できていない
+> - QGIS Puppeteer プラグインは、pytest が起こし（環境変数
+>   `QPUPPETEER_CLOSE_IF_UNREGISTERED=1`）、まだ一度も登録できていない
 >   ときに登録を断られたら、理由を問わず自分で閉じる（閉じきれなければ約 12 秒後に
 >   強制終了し、理由を QgsMessageLog と stderr に残す）。一度でも登録できた QGIS は、
->   つなぎ直しを断られても閉じない。token の無い（人が起こした）QGIS は対象外
+>   つなぎ直しを断られても閉じない。人が起こした QGIS は対象外
+>   - 当初は token の有無で見分けていた。人が `qgis_puppeteer.launcher` で起こした QGIS にも
+>     token が付き、label の重複だけで閉じていたので、専用の印に変えた（2027-01-02）
 
 ## Review-driven amendments（Accepted・実装済み）
 
@@ -299,6 +306,65 @@ multi-perspective レビュー（architect + code-reviewer）の指摘を受け�
   newcomer が probe 中に切断したら `cancel_pending_registration()`。
 - 却下した (a)「label 明示時 takeover 既定」: 多数派の明示 label 構成で
   takeover が既定 ON になり U3 fail-safe と共有 Hub 安全性を失うため。
+
+> **注記（2027-01-02 変更）**: 生死を pong ではなく**接続が切れたか**で決めるように改めた。
+> pong は QGIS の GUI スレッドが返すので、重い処理で忙しいだけの QGIS も「死亡」と
+> みなされ、2 台目に label を奪われていた（つながったまま一覧から消える）。Worker と
+> Hub はいつも同じ機械にいるので、kill -9 された QGIS の接続は OS がすぐ閉じ、窓の
+> 2 秒のうちに切断として届く。だから支配的ループは今までどおり env なしで救われる。
+>
+> - 窓のあとで、同じ label の active な entry が**今**あれば reject、無ければ
+>   SUPERSEDE（または RESUME）。窓の間に登録した 3 台目や、つなぎ直した incumbent も見る
+> - 固まって戻らない QGIS は、利用者が終わらせるまで label を持ち続ける。待たずに
+>   引き継ぐには takeover を使う
+
+### D4 補足：takeover で外した QGIS への通知（2027-01-02 実装）
+
+- Hub は外す Worker に `evicted`（`instance_id` と、コード `evicted_by_takeover` の
+  `error`）を送り、接続を閉じる。受けた Worker は**つなぎ直さず**、登録を断られたときと
+  同じようにメッセージバーで知らせる。つなぎ直すと、takeover どうしで奪い合うため
+- Hub は外した `instance_id` を最近の 64 件だけ覚え、それを `previous_instance_id` に
+  持つ登録を `evicted_by_takeover` で断る。`evicted` を知らない古い Worker は
+  つなぎ直してくるが、これで止まる
+
+### D4 補足：label の持ち主（2027-01-02 変更）
+
+takeover で外した QGIS だけを断っていると、外される前に切れていた QGIS（長く塞がって Hub に
+切られた、など）は、目を覚ますと takeover で label を奪い返せた。Hub が入れ替わると、外した
+ことも忘れられる。そこで、持ち主を次のように決める。
+
+- 持ち主は、その label で登録していて、つながっているか grace 中の QGIS。忙しくて応答しない
+  だけ（`unresponsive`）でも、つながっている
+- **初めて登録する** QGIS は、切れている持ち主に代わる（SUPERSEDE）。つながっている持ち主には
+  takeover のときだけ代わる
+- **つなぎ直した** QGIS（`previous_instance_id` あり）が代われるのは、**自分より先に起動した**
+  持ち主だけ。起動の順は、Worker が `register` の `started_at` で伝える。覚えておく必要が無い
+  ので、Hub が入れ替わっても、どの順でつなぎ直しても、後から起動した QGIS が持つ
+
+つなぎ直した QGIS の結果（「先」「後」は、持ち主より先・後に起動した）：
+
+| 持ち主 | 先・takeover | 先・既定 | 後・takeover | 後・既定 |
+|---|---|---|---|---|
+| つながっている（忙しいだけも） | `evicted_by_takeover` | `label_conflict` | 持ち主を外して登録 | `label_conflict` |
+| grace 中 | `evicted_by_takeover` | `evicted_by_takeover` | 登録（SUPERSEDE） | 登録（SUPERSEDE） |
+| 居ない（閉じた・grace 切れ） | 登録 | 登録 | 登録 | 登録 |
+
+- `suffix` は断られず、代われないときに番号が付く
+- `started_at` の無い古いプラグインどうしは順が分からない。つながっている持ち主を守り、grace 中の
+  持ち主には代わる
+- 同じ QGIS の前の接続が残っていても、自分とは取り合わない。切断を 2 秒待ち、届かなければ登録を
+  新しい接続に移して、古い接続を Hub が閉じる。instance_id は変わらない
+- takeover で外した QGIS は、label が空いていても戻れない（上の D4 補足のとおり）
+- 自動の label は、どのモードでも断らず、奪わず、番号を足す
+
+### D2 補足：RESUME の条件（2027-01-02 変更）
+
+`previous_instance_id` は推測できない乱数で、登録した本人だけが持つので、一致すれば
+同じ QGIS とみなす。label は、**明示されていて、登録したときと違うとき**だけ別物とする。
+label がそろうことを求めると、次の QGIS がつなぎ直すたびに別の instance_id になっていた:
+
+- label の無い QGIS（自動の label は、開いたプロジェクトの名前で変わる）
+- `suffix` で `A (2)` になった QGIS（申告する label は `A` のまま）
 
 ### H3: タイマ不変条件（idle-shutdown を grace 中は抑止）
 

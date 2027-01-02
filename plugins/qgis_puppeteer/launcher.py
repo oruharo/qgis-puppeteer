@@ -36,6 +36,9 @@ ENV_LAUNCH_HANDLE = "QPUPPETEER_LAUNCH_TOKEN"
 # 旧名。版の違う pytest-qgis-puppeteer がこの名前で import するので残す。
 ENV_LAUNCH_TOKEN = ENV_LAUNCH_HANDLE
 ENV_WORKER_LABEL = "QPUPPETEER_WORKER_LABEL"
+# ``1`` なら、Hub に登録できなかった QGIS は自分で閉じる。起こした側が後片付けをする
+# 起動（pytest-qgis-puppeteer）だけが付ける
+ENV_CLOSE_IF_UNREGISTERED = "QPUPPETEER_CLOSE_IF_UNREGISTERED"
 
 _LAUNCH_PREFIX = "lt-"
 
@@ -94,6 +97,26 @@ def _parse_args(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
     return ns, rest
 
 
+def _find_on_path(name: str, env: Mapping[str, str]) -> str | None:
+    """Windows で、名前だけのコマンドを PATH から探す。今のフォルダは探さない。
+
+    名前だけで起こすと、Windows は PATH より先に今のフォルダを探す。受け取った
+    プロジェクトのフォルダで使うと、そこに置かれた同名のファイルが動きうる。
+    """
+    extensions = [e for e in env.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e]
+    if os.path.splitext(name)[1].lower() in (e.lower() for e in extensions):
+        extensions = [""]
+    for folder in env.get("PATH", "").split(os.pathsep):
+        folder = folder.strip('"')
+        if not os.path.isabs(folder):
+            continue
+        for extension in extensions:
+            candidate = os.path.join(folder, name + extension)
+            if os.path.isfile(candidate):
+                return candidate
+    return None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI エントリポイント（``python -m qgis_puppeteer.launcher``）。"""
     ns, cmd = _parse_args(sys.argv[1:] if argv is None else argv)
@@ -112,7 +135,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 2
 
+    if sys.platform == "win32" and not os.path.dirname(cmd[0]):
+        found = _find_on_path(cmd[0], os.environ)
+        if found is None:
+            print(
+                f"error: {cmd[0]!r} was not found on PATH. Give the full path to QGIS "
+                f"(or .\\{cmd[0]} for a file in this folder).",
+                file=sys.stderr,
+            )
+            return 2
+        cmd = [found, *cmd[1:]]
+
     child_env = inject_launch_token(os.environ, token, label=ns.label)
+    # 人が起こす QGIS は、登録できなくても閉じない
+    child_env.pop(ENV_CLOSE_IF_UNREGISTERED, None)
     # QGIS は長命プロセス。helper はトークンを出したら役目を終えるので、
     # 子の stdio を継承したまま起動して、その終了コードを返す。
     # 使う人がコマンドラインに書いたコマンドを、シェルを通さずに起こす

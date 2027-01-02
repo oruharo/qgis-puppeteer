@@ -35,6 +35,15 @@ logger = logging.getLogger(__name__)
 
 MCP_SERVER_NAME = "qgis-puppeteer"
 _MARK = "qgis-puppeteer-launcher:"
+# 別の Python のための設定。残すと、gateway が別の標準ライブラリやパッケージを読む。
+# PYTHONINSPECT は、gateway が終わっても Python が残る
+_PYTHON_ENV = (
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "PYTHONPLATLIBDIR",
+    "PYTHONEXECUTABLE",
+    "PYTHONINSPECT",
+)
 
 
 @dataclass(frozen=True)
@@ -95,8 +104,13 @@ def render_launcher(target: LauncherTarget, platform: str = sys.platform) -> byt
     # ASCII だけの JSON にする。% は、cmd が注釈の中でも変数として読むので避ける
     info = json.dumps(asdict(target)).replace("%", "\\u0025")
     if platform != "win32":
-        command = f"exec {shlex.quote(target.python)} -I {shlex.quote(target.script)}"
-        return f'#!/bin/sh\n# {_MARK} {info}\n{command} "$@"\n'.encode()
+        # -I は使わない。macOS の QGIS の python3 は、PYTHONHOME を入れて本体を起こす包みで、
+        # -I だとそれが無視され、標準ライブラリが見つからない。代わりに -I の守りを分けて持つ：
+        # 利用者の PYTHON* は包みが動く前に消し、ユーザーの site-packages は -s で外し、
+        # スクリプトのフォルダは _mcp_bootstrap.py が sys.path から外す
+        command = f"exec {shlex.quote(target.python)} -s {shlex.quote(target.script)}"
+        clean = f"unset {' '.join(_PYTHON_ENV)}"
+        return f'#!/bin/sh\n# {_MARK} {info}\n{clean}\n{command} "$@"\n'.encode()
     python, script = (p.replace("%", "%%") for p in (target.python, target.script))
     # 実行中にこのファイルが書き換わっても、cmd が続きの行を読みに来ないように、
     # exit まで 1 行に書く（call は、終了コードを実行が終わってから読むため）
@@ -129,13 +143,14 @@ def _version_key(version: str) -> tuple[int, ...]:
     return tuple(int(n) for n in re.findall(r"\d+", version.split("+")[0])[:3])
 
 
-def update_launcher(path: Path, mine: LauncherTarget) -> bool:
+def update_launcher(path: Path, mine: LauncherTarget, *, take_over: bool = True) -> bool:
     """必要なら、起動ファイルを ``mine`` に向けて書く。書いたら True。
 
     ほかのプラグインを指しているときは、次のどちらかでなければ触らない：
 
     - 指している Python か gateway がもう無い
-    - 自分の版のほうが新しい（プロファイルごとに版が違うとき、古いほうへ戻さない）
+    - 自分の版のほうが新しい（プロファイルごとに版が違うとき、古いほうへ戻さない）。
+      ``take_over=False`` なら、新しくても触らない
 
     Raises:
         OSError: 書けない
@@ -147,7 +162,9 @@ def update_launcher(path: Path, mine: LauncherTarget) -> bool:
             with contextlib.suppress(OSError):
                 if path.read_bytes() == data:
                     return False
-        elif current.exists() and _version_key(current.version) >= _version_key(mine.version):
+        elif current.exists() and not (
+            take_over and _version_key(mine.version) > _version_key(current.version)
+        ):
             return False
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
@@ -163,8 +180,13 @@ def update_launcher(path: Path, mine: LauncherTarget) -> bool:
     return True
 
 
-def refresh_launcher() -> Path | None:
-    """この QGIS の起動時に呼ぶ：起動ファイルを確かめ、使えるなら場所を返す。
+def refresh_launcher(*, take_over: bool = True) -> Path | None:
+    """起動ファイルを確かめ、使えるなら場所を返す。
+
+    QGIS の起動時は ``take_over=False`` で、無い・壊れている・指す先が消えたときだけ
+    自分に向ける。Hub につながったら ``take_over=True`` で、自分の版が新しければ向け直す。
+    Hub に断られる版へ向けると、次に始めた Claude のセッションが、動いている QGIS にも
+    つながらなくなる。
 
     失敗しても QGIS の操作には関わらないので、ログに残すだけにする。
     """
@@ -174,7 +196,7 @@ def refresh_launcher() -> Path | None:
         logger.warning("No Python found to run the MCP gateway; %s was not updated", path)
     else:
         try:
-            if update_launcher(path, mine):
+            if update_launcher(path, mine, take_over=take_over):
                 logger.info("MCP launcher %s now runs %s", path, mine.script)
         except OSError:
             logger.warning("Could not write the MCP launcher %s", path, exc_info=True)

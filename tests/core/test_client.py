@@ -719,6 +719,12 @@ class TestConnectionLoss:
                             await client.call("cmd", timeout_ms=5_000)
                         assert not isinstance(exc_info.value, RequestNotSentError)
                         assert len(hub.received_requests) == 1
+                        # なぜ切れたかを追えるよう、閉じた番号と理由が分かる
+                        assert exc_info.value.close_code == 1000
+                        assert "code 1000" in str(exc_info.value)
+                        with pytest.raises(RequestNotSentError) as not_sent:
+                            await client.call("next", timeout_ms=5_000)
+                        assert not_sent.value.close_code == 1000
                 finally:
                     await worker.stop()
 

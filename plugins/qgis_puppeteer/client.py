@@ -55,8 +55,10 @@ from qgis_puppeteer.hub_remote import (
     pinned_fingerprint,
 )
 from qgis_puppeteer.protocol import (
+    FEATURE_CANCEL,
     SUPPORTED_PROTOCOL,
     AbandonLaunch,
+    Cancel,
     Error,
     ErrorCode,
     Hello,
@@ -107,7 +109,15 @@ class NotConnectedError(AutomationClientError):
     この型そのものは「送ったあとで切れた」ときに出る。要求は QGIS 側で実行
     されたかもしれないので、黙って送り直してはいけない。送る前に分かったときは
     子の :class:`RequestNotSentError` になる。
+
+    Hub との接続が閉じたときは、``close_code`` と ``close_reason`` に WebSocket の
+    番号（RFC 6455）と理由が入る。閉じたことが原因でなければ None と空。
     """
+
+    def __init__(self, message: str, *, closed: ConnectionClosed | None = None) -> None:
+        super().__init__(message if closed is None else f"{message}: {closed}")
+        self.close_code: int | None = None if closed is None else closed.code
+        self.close_reason: str = "" if closed is None else closed.reason
 
 
 class RequestNotSentError(NotConnectedError):
@@ -312,8 +322,9 @@ class AutomationClient:
         self._connect_timeout = connect_timeout
         self._token = token
         self._hub_file = hub_file
-        # register_ack で分かる Hub の版
+        # register_ack で分かる Hub の版と、使える機能
         self._hub_package_version: str | None = None
+        self._hub_features: tuple[str, ...] = ()
 
         self._ws: Connection | None = None
         self._reader_task: asyncio.Task[None] | None = None
@@ -324,6 +335,8 @@ class AutomationClient:
         # reader が終わった（Hub 側から切れた）。以後の送信は届かないので、
         # 送る前に RequestNotSentError にする
         self._lost: bool = False
+        # 切れたときの番号と理由（エラーに載せる）
+        self._closed_by: ConnectionClosed | None = None
 
     # ------------------------------------------------------------
     # ライフサイクル
@@ -370,7 +383,9 @@ class AutomationClient:
             # 切れた接続を抱えたまま。捨てて張り直す
             await self._hard_close()
         self._lost = False
+        self._closed_by = None
         self._closing = False
+        self._hub_features = ()
 
         addresses, token, fingerprint, path = self._resolve_target()
         ws = await self._open(addresses, fingerprint, path)
@@ -539,6 +554,7 @@ class AutomationClient:
         if not msg.ok:
             raise RegisterError(msg.error)
         self._hub_package_version = msg.package_version
+        self._hub_features = msg.features
 
     # ------------------------------------------------------------
     # 外部 API
@@ -557,7 +573,7 @@ class AutomationClient:
         Args:
             command: Worker 側で解釈するコマンド名
             params: コマンド引数
-            instance: selector（label / instance_id / project basename / pid）
+            instance: selector（launch_token / label / instance_id / project）
             timeout_ms: 待つ時間（ミリ秒）。省略すると ``request_timeout``。Hub に
                 渡し、Hub はこの時間が過ぎても QGIS が応答しなければ
                 ``instance_timeout`` を返す。QGIS がまだ読んでいなかった要求は
@@ -576,23 +592,35 @@ class AutomationClient:
                 実行されたかもしれない）
             asyncio.TimeoutError: Hub が時間内に返事をしなかった。要求は実行
                 されたかもしれない
+
+        待っている間に取り消される（``asyncio.wait_for`` の時間切れや
+        ``Task.cancel()``）と、QGIS がまだ実行していない要求は実行されずに捨てられる。
+        実行中の操作は止まらない。QGIS の側に積んだ処理（``wait=False`` の操作）は、
+        積んだところで要求が終わっているので、止まらない。
         """
         self._require_connected()
 
         if timeout_ms is None:
             timeout_ms = max(1, int(self._request_timeout * 1000))
+        ws = self._ws
         req_id = self._new_id()
         fut = self._make_future(req_id)
-        await self._send(
-            Request(
-                id=req_id,
-                command=command,
-                params=params or {},
-                instance=instance,
-                timeout_ms=timeout_ms,
+        try:
+            await self._send(
+                Request(
+                    id=req_id,
+                    command=command,
+                    params=params or {},
+                    instance=instance,
+                    timeout_ms=timeout_ms,
+                )
             )
-        )
-        msg = await self._await_reply(req_id, fut, timeout_ms / 1000.0 + _HUB_REPLY_GRACE_SECONDS)
+            msg = await self._await_reply(
+                req_id, fut, timeout_ms / 1000.0 + _HUB_REPLY_GRACE_SECONDS
+            )
+        except asyncio.CancelledError:
+            self._send_cancel(ws, req_id)
+            raise
 
         if not isinstance(msg, Response):
             raise RequestError(
@@ -785,6 +813,7 @@ class AutomationClient:
                     if e.code not in (
                         ErrorCode.INSTANCE_NOT_FOUND,
                         ErrorCode.INSTANCE_DISCONNECTED,
+                        ErrorCode.INSTANCE_LOST,
                         ErrorCode.INSTANCE_TIMEOUT,
                     ):
                         return candidate
@@ -846,7 +875,7 @@ class AutomationClient:
         if self._ws is None:
             raise RequestNotSentError("connect() has not completed")
         if self._lost:
-            raise RequestNotSentError("connection to the Hub was lost")
+            raise RequestNotSentError("connection to the Hub was lost", closed=self._closed_by)
 
     def _new_id(self) -> str:
         return uuid.uuid4().hex
@@ -865,10 +894,23 @@ class AutomationClient:
     ) -> Message:
         try:
             return await asyncio.wait_for(fut, timeout=timeout_s)
-        except asyncio.TimeoutError:
-            # ペンディングから除去（遅延応答は読み捨てになる）
+        finally:
+            # 時間切れ・取り消しでも外す（遅れて届いた応答は読み捨てになる）
             self._pending.pop(req_id, None)
-            raise
+
+    def _send_cancel(self, ws: Connection | None, req_id: str) -> None:
+        """取り消された要求を、もう待たないと Hub に知らせる。
+
+        待たずに書くだけにする（取り消しの途中なので、ここで待つと取り消しが遅れる）。
+        要求を送った接続がもう無ければ送らない。Hub は、その接続の要求しか取り消さず、
+        切れた接続の要求を覚えていない。届かなくても、要求は期限で捨てられる。
+        """
+        if ws is None or ws is not self._ws or FEATURE_CANCEL not in self._hub_features:
+            return
+        try:
+            ws.write(encode_message(Cancel(id=req_id)))
+        except OSError as e:  # ConnectionClosed も OSError
+            logger.debug("Could not send the cancel for %s: %s", req_id, e)
 
     async def _send(self, msg: Message) -> None:
         """送る。送れなかったら待っている Future を外して RequestNotSentError。
@@ -885,6 +927,9 @@ class AutomationClient:
             if msg_id is not None:
                 self._pending.pop(msg_id, None)
             raise RequestNotSentError(f"could not send to the Hub: {e}") from e
+        except asyncio.CancelledError:
+            self._pending.pop(getattr(msg, "id", ""), None)
+            raise
 
     # ------------------------------------------------------------
     # reader：受信ループ
@@ -892,7 +937,8 @@ class AutomationClient:
 
     async def _reader_loop(self, ws: Connection) -> None:
         try:
-            async for raw in ws:
+            while True:
+                raw = await ws.recv()
                 if isinstance(raw, bytes):
                     # バイナリは非対応（プロトコルは text のみ）
                     logger.warning("Ignoring binary frame from hub")
@@ -903,16 +949,21 @@ class AutomationClient:
                     logger.warning("Decode error: %s", e)
                     continue
                 self._dispatch(msg)
-        except ConnectionClosed:
+        except ConnectionClosed as e:
+            self._closed_by = e
             if not self._closing:
-                logger.info("Hub connection closed unexpectedly")
+                logger.info("Hub connection closed unexpectedly: %s", e)
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.exception("Reader loop crashed")
         finally:
             self._lost = True
-            self._fail_pending(NotConnectedError("connection closed"))
+            self._fail_pending(
+                NotConnectedError(
+                    "the connection to the Hub closed before the reply", closed=self._closed_by
+                )
+            )
 
     def _dispatch(self, msg: Message) -> None:
         """受信メッセージを id から pending Future に紐づける。"""

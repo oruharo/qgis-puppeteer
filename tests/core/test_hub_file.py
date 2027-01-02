@@ -8,6 +8,7 @@ import stat
 from pathlib import Path
 
 import pytest
+from qgis_puppeteer import hub_file
 from qgis_puppeteer.hub_file import (
     ENV_HUB_FILE,
     FORMAT,
@@ -185,9 +186,27 @@ class TestWhereTheFileIs:
         monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
         assert default_hub_file_path() == tmp_path / "qgis_puppeteer" / "hub.json"
         monkeypatch.delenv("XDG_RUNTIME_DIR")
+        # 変数が無くても、同じ場所（/run/user/<uid>）が自分のものならそこを使う
+        run_user = tmp_path / "run"
+        own = run_user / str(os.getuid())  # type: ignore[attr-defined]
+        own.mkdir(parents=True)
+        monkeypatch.setattr(hub_file, "_RUN_USER_DIR", run_user)
+        assert default_hub_file_path() == own / "qgis_puppeteer" / "hub.json"
+        own.rmdir()
         assert default_hub_file_path() == (
             Path.home() / ".local" / "state" / "qgis_puppeteer" / "hub.json"
         )
+
+    def test_the_run_folder_must_be_a_folder_of_the_user(self, tmp_path: Path) -> None:
+        uid = tmp_path.stat().st_uid
+        assert hub_file._own_run_dir(tmp_path, uid) is None, "missing"
+        (tmp_path / str(uid + 1)).mkdir()
+        assert hub_file._own_run_dir(tmp_path, uid + 1) is None, "another user's folder"
+        (tmp_path / str(uid)).write_text("", encoding="utf-8")
+        assert hub_file._own_run_dir(tmp_path, uid) is None, "not a folder"
+        (tmp_path / str(uid)).unlink()
+        (tmp_path / str(uid)).mkdir()
+        assert hub_file._own_run_dir(tmp_path, uid) == tmp_path / str(uid)
 
 
 def test_started_at_is_utc_to_the_second() -> None:

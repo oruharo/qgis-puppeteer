@@ -23,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import stat
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -37,6 +38,7 @@ ENV_HUB_FILE = "QPUPPETEER_HUB_FILE"
 FORMAT = 1
 _DIR_NAME = "qgis_puppeteer"
 _FILE_NAME = "hub.json"
+_RUN_USER_DIR = Path("/run/user")
 
 # Windows では、読んでいる人がいると os.replace が PermissionError になる。
 # 読むのは一瞬なので、少し待ってやり直す
@@ -79,16 +81,34 @@ def default_hub_file_path() -> Path:
 
     - Windows：``%LOCALAPPDATA%\\qgis_puppeteer\\hub.json``
       （既定の ACL で、本人・SYSTEM・Administrators だけが読める）
-    - POSIX：``$XDG_RUNTIME_DIR/qgis_puppeteer/hub.json``。無ければ
-      ``~/.local/state/qgis_puppeteer/hub.json``
+    - POSIX：``$XDG_RUNTIME_DIR/qgis_puppeteer/hub.json``。変数が無ければ、
+      ``/run/user/<uid>`` が自分のものならその下、それも無ければ
+      ``~/.local/state/qgis_puppeteer/hub.json``。デスクトップから起こした QGIS には
+      変数があり、Claude や ssh・cron から起こしたプロセスには無いことがある。どちらも
+      同じ場所を見るように、変数の既定の値を自分で確かめる
     """
     if os.name == "nt":
         local = os.environ.get("LOCALAPPDATA")
         base = Path(local) if local else Path.home() / "AppData" / "Local"
     else:
         runtime = os.environ.get("XDG_RUNTIME_DIR")
-        base = Path(runtime) if runtime else Path.home() / ".local" / "state"
+        uid = os.getuid()  # type: ignore[attr-defined]
+        base = (
+            Path(runtime)
+            if runtime
+            else _own_run_dir(_RUN_USER_DIR, uid) or Path.home() / ".local" / "state"
+        )
     return base / _DIR_NAME / _FILE_NAME
+
+
+def _own_run_dir(root: Path, uid: int) -> Path | None:
+    """``<root>/<uid>`` が自分のフォルダならそのパス（systemd の ``XDG_RUNTIME_DIR``）。"""
+    path = root / str(uid)
+    try:
+        found = path.stat()
+    except OSError:
+        return None
+    return path if stat.S_ISDIR(found.st_mode) and found.st_uid == uid else None
 
 
 def resolve_hub_file_path(explicit: str | os.PathLike[str] | None = None) -> Path:

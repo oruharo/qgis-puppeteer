@@ -81,16 +81,18 @@ def _register_resolving(
 ) -> RegisterOutcome:
     """ADR-0005 C1=(b): register → (pending なら) probe をシミュレートして finalize。
 
-    ``incumbent_responds=True`` は pong 受信を模擬（probe 中に各 incumbent の
-    last_seen_at を前進させる）。即時 outcome（pending でない）はそのまま返す。
+    ``incumbent_responds=True`` は pong 受信を、``False`` は probe の間に接続が
+    切れたこと（落ちた QGIS）を模擬する。即時 outcome（pending でない）はそのまま返す。
     """
     outcome = state.register_worker(conn_id, req)
     if not outcome.pending:
         return outcome
     clock.advance(0.5)
-    if incumbent_responds:
-        for inc in outcome.liveness_probe_conn_ids:
+    for inc in outcome.liveness_probe_conn_ids:
+        if incumbent_responds:
             state.mark_seen(inc)
+        else:
+            state.disconnect_worker(inc)
     finalized = state.finalize_pending_registration(conn_id)
     assert finalized is not None
     return finalized
@@ -545,12 +547,12 @@ class TestSamelabelRestartSupersede:
         assert r2.error.details["suggested_label"] != "A"
 
     def test_dead_active_same_label_supersedes_via_probe(self) -> None:
-        """ADR-0005 C1=(b) / U7: kill -9 で旧 entry が active のまま残っても、
-        ping 無応答なら probe 後に SUPERSEDE で素直に継承（env 不要）。"""
+        """ADR-0005 C1=(b) / U7: kill -9 の直後で旧 entry が active のまま残っていても、
+        probe の間に切断が届けば SUPERSEDE で素直に継承（env 不要）。"""
         clock = FakeClock()
         state = HubState(clock=clock)
         r1 = state.register_worker("conn-1", _worker_req(label="A", pid=1111))
-        # disconnect せず（half-open 模擬）。incumbent は pong を返さない。
+        # まだ disconnect が届いていない
         r2 = _register_resolving(
             state,
             clock,
@@ -561,7 +563,6 @@ class TestSamelabelRestartSupersede:
         assert r2.ok is True
         assert r2.superseded is True
         assert r2.instance_id != r1.instance_id
-        assert r1.instance_id in r2.evicted_instance_ids
         assert state.active_worker_count() == 1
         assert state.resolve_instance("A").instance_id == r2.instance_id
 
@@ -798,12 +799,11 @@ class TestLivenessSweep:
         assert state.sweep_expired() != []
         assert clock() - grace_started >= GRACE_SECONDS
 
-    def test_unresponsive_then_same_label_supersedes_via_probe(self) -> None:
-        """kill -9 half-open → unresponsive → 同 label 再起動は probe 経由で SUPERSEDE。
+    def test_unresponsive_then_killed_same_label_supersedes_via_probe(self) -> None:
+        """unresponsive の QGIS を強制終了 → 同 label 再起動は probe 経由で SUPERSEDE。
 
-        unresponsive は active 扱いなので衝突判定に入るが、C1=(b) の liveness
-        probe で pong が無ければ死亡とみなして継承する。切断扱いにしなくても
-        再起動の継承は成立する（半 open 検出を待つ必要はない）。
+        unresponsive は active 扱いなので衝突判定に入るが、落ちた QGIS の接続は
+        probe の間に切れるので、そのまま継承する。
         """
         clock = FakeClock()
         state = HubState(clock=clock)
@@ -815,7 +815,8 @@ class TestLivenessSweep:
         assert r2.ok is False
         assert r2.pending is True
         assert r2.liveness_probe_conn_ids == ("c1",)
-        # probe 窓内に pong 無し → 継承
+        # probe の間に切断が届く → 継承
+        state.disconnect_worker("c1")
         clock.advance(LIVENESS_PROBE_SECONDS + 0.1)
         final = state.finalize_pending_registration("c2")
         assert final is not None
@@ -823,8 +824,8 @@ class TestLivenessSweep:
         assert final.superseded is True
         assert state.active_worker_count() == 1
 
-    def test_unresponsive_but_alive_incumbent_wins_probe(self) -> None:
-        """unresponsive 中でも probe に pong を返せば生きている → 新参は reject。"""
+    def test_a_busy_incumbent_that_stays_connected_wins_probe(self) -> None:
+        """忙しくて pong を返せなくても、つながっていれば生きている → 新参は reject。"""
         clock = FakeClock()
         state = HubState(clock=clock)
         state.register_worker("c1", _worker_req(label="A", pid=1))
@@ -833,13 +834,13 @@ class TestLivenessSweep:
 
         r2 = state.register_worker("c2", _worker_req(label="A", pid=2))
         assert r2.pending is True
-        clock.advance(0.5)
-        state.mark_seen("c1")  # GUI が空いて pong が返った
+        clock.advance(LIVENESS_PROBE_SECONDS + 0.1)
         final = state.finalize_pending_registration("c2")
         assert final is not None
         assert final.ok is False
         assert final.error is not None
         assert final.error.code is ErrorCode.LABEL_CONFLICT
+        assert [(i.pid, i.state) for i in state.list_instances()] == [(1, "unresponsive")]
 
     def test_timer_invariants(self) -> None:
         assert LIVENESS_PROBE_SECONDS < HEARTBEAT_TIMEOUT_SECONDS < UNRESPONSIVE_CLOSE_SECONDS

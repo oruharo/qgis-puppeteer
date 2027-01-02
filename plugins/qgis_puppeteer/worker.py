@@ -19,6 +19,17 @@ ADR-0001 §4 "Worker 側" に基づき、`QWebSocket` で Hub に逆向き接続
 QGIS プラグインから呼ばれる想定で、単一 Qt メインスレッド上で動作。
 handler は同期関数で、呼び出し中は Qt イベントループがブロックされる点に注意
 （長時間処理は Worker 側で QThread 等を使うべき）。
+
+## request の順番
+
+届いた request はいったん並べ、届いているメッセージを読み終えてから、届いた順に動かす。
+読んだその場で動かすと、すぐ後ろに届いている取り消し（cancel）を読む前に走ってしまう。
+
+handler の中でイベントループが回っている間（handler が開いたモーダルなダイアログなど）も、
+次の request を動かす。ダイアログを閉じる操作が、閉じるのを待っている操作を追い越せる。
+その間に届いた request は、その場で動かす。前から並んでいた request は、Hub に ping を
+送り、pong が読めたら動かす。pong は、ソケットを読むループの中でだけ届く。タイマーだけで
+動かすと、ソケットを止めてイベントを進めている間（撮影の待ちなど）にも割り込んでしまう。
 """
 
 from __future__ import annotations
@@ -38,6 +49,7 @@ from qgis_puppeteer._qt import (
     QWebSocketProtocol,
     pyqtSignal,
 )
+from qgis_puppeteer._websocket import DEFAULT_MAX_MESSAGE_BYTES
 from qgis_puppeteer.handshake import (
     ack_is_trusted,
     choose_protocol_version,
@@ -52,8 +64,10 @@ from qgis_puppeteer.hub_file import (
 )
 from qgis_puppeteer.hub_spawn import HubStartupError, ensure_hub
 from qgis_puppeteer.protocol import (
+    Cancel,
     Error,
     ErrorCode,
+    Evicted,
     Hello,
     ProtocolDecodeError,
     RegisterAck,
@@ -76,6 +90,8 @@ logger = logging.getLogger("qgis_puppeteer.worker")
 
 DEFAULT_ORIGIN: str = "http://localhost"
 DEFAULT_RECONNECT_DELAY_MS: int = 1_000
+# 応答の大きさの上限。クライアントはこれより大きいメッセージを受けると接続ごと切る
+MAX_RESPONSE_BYTES: int = DEFAULT_MAX_MESSAGE_BYTES
 
 
 # ============================================================
@@ -89,7 +105,8 @@ class Worker(QObject):
     Signals:
         registered(str): register_ack 成功時に instance_id を載せて発火
         unregistered(): 切断時（grace 期間への移行）
-        register_failed(str): register_ack が ok=False の場合（非復帰）
+        register_failed(str): 登録を断られた、または takeover で外された場合
+            （非復帰。理由を載せる）
         hub_startup_failed(str): auto-spawn 有効時に、初回の接続で Hub を起こせなかった場合
     """
 
@@ -168,6 +185,17 @@ class Worker(QObject):
         # 連続失敗回数（バックオフ用）。register できたら 0 に戻る。
         self._reconnect_failures: int = 0
 
+        # 届いて、まだ動かしていない request
+        self._waiting: list[Request] = []
+        # 動かしている最中の request の数（handler の中のイベントループで重なる）
+        self._running: int = 0
+        self._request_timer = QTimer(self)
+        self._request_timer.setSingleShot(True)
+        self._request_timer.timeout.connect(self._run_next)
+        # 最後に送った ping の番号。その pong だけを、次の request を動かす合図にする
+        self._ping_number: int = 0
+        self._ws.pong.connect(self._on_pong)
+
         # 明示的 disconnect 中なら auto-reconnect を抑止
         self._closing: bool = False
 
@@ -221,18 +249,27 @@ class Worker(QObject):
 
         register は plugin ロード時の 1 回きりで、ランチャー起動では QGIS が
         プロジェクトを開く前なので永久に None のままだった。登録済みなら
-        update_info を送り、未登録なら次の register に載せる。
+        update_info を送り、未登録なら次の register に載せる。register を送って
+        返事を待っている間に変わったら、登録できたあとで送る。
         """
-        if not self._state.set_project(project):
+        self._state.set_project(project)
+        self._report_project()
+
+    def _report_project(self) -> None:
+        """Hub に最後に伝えた project と違えば、update_info を送る。"""
+        project = self._state.config.project
+        if project == self._state.reported_project:
             return
         msg = self._state.build_update_info(self._new_msg_id())
         if msg is None:
             return
         try:
             self._ws.sendTextMessage(encode_message(msg))
-            logger.info("Worker project -> %r", project)
         except Exception:  # pragma: no cover - 送信失敗は次の register で追いつく
             logger.debug("Failed to send update_info", exc_info=True)
+            return
+        self._state.reported_project = project
+        logger.info("Worker project -> %r", project)
 
     @property
     def hub_file(self) -> Path:
@@ -307,6 +344,7 @@ class Worker(QObject):
         """
         self._closing = True
         self._reconnect_timer.stop()
+        self._forget_waiting()
 
         if send_bye and self._state.is_registered:
             bye = self._state.build_bye(self._new_msg_id())
@@ -371,10 +409,14 @@ class Worker(QObject):
     def _on_connected(self) -> None:
         """ハンドシェイク成功。register は Hub の hello を受けてから送る。"""
         self._handshake = None
+        self._forget_waiting()
+        # 前の接続で登録していても、この接続の相手はまだ確かめていない
+        self._state.on_disconnect()
 
     def _on_disconnected(self) -> None:
         """切断：状態を更新し、必要なら再接続を予約。"""
         self._handshake = None
+        self._forget_waiting()
         was_registered = self._state.is_registered
         self._state.on_disconnect()
         if was_registered:
@@ -405,7 +447,21 @@ class Worker(QObject):
         elif isinstance(msg, RegisterAck):
             self._handle_register_ack(msg)
         elif isinstance(msg, Request):
-            self._handle_request(msg)
+            if not self._state.is_registered:
+                # 相手が本物の Hub かをまだ確かめていない（hub_proof は register_ack に
+                # 載る）か、もう切れている。どちらも実行しない
+                logger.warning("Ignoring a request before registration; closing the connection")
+                self._ws.close()
+                return
+            self._waiting.append(msg)
+            if self._running:
+                self._run_next()
+            elif not self._request_timer.isActive():
+                self._request_timer.start(0)
+        elif isinstance(msg, Cancel):
+            self._handle_cancel(msg)
+        elif isinstance(msg, Evicted):
+            self._handle_evicted(msg)
         else:
             logger.warning("Worker received unexpected message type %s", msg.type.value)
 
@@ -443,13 +499,8 @@ class Worker(QObject):
         try:
             self._state.on_register_ack(ack)
         except WorkerRegisterError as e:
-            reason = register_failure_reason(e.error)
             logger.warning("Register failed: %s", e)
-            # 復帰不可能なエラー（label 衝突など）は close して再接続を抑止
-            self._closing = True
-            self._reconnect_timer.stop()
-            self.register_failed.emit(reason)
-            self._ws.close()
+            self._give_up(register_failure_reason(e.error))
             return
         instance_id = self._state.instance_id
         if instance_id is None:
@@ -458,7 +509,105 @@ class Worker(QObject):
             return
         self._reconnect_failures = 0
         logger.info("Worker registered as %s", instance_id)
+        self._report_project()
         self.registered.emit(instance_id)
+
+    def _handle_evicted(self, msg: Evicted) -> None:
+        """別の QGIS が label を引き継いだ。つなぎ直さず、利用者に知らせる。
+
+        つなぎ直すと、takeover どうしで label を奪い合う。この通知は切断より後に
+        渡ってくることもあるので、切れる前の instance_id とも照合する。
+        """
+        if msg.instance_id not in (self._state.instance_id, self._state.previous_instance_id):
+            logger.warning("Ignoring an eviction notice for another instance")
+            return
+        logger.warning("The Hub removed this QGIS: %s", msg.error)
+        self._give_up(register_failure_reason(msg.error))
+
+    def _give_up(self, reason: str) -> None:
+        """復帰不可能な失敗（label 衝突など）：知らせて閉じ、つなぎ直さない。"""
+        self._closing = True
+        self._reconnect_timer.stop()
+        self._forget_waiting()
+        self.register_failed.emit(reason)
+        self._ws.close()
+
+    # ------------------------------------------------------------
+    # 内部：request を動かす
+    # ------------------------------------------------------------
+
+    def _run_next(self) -> None:
+        """並んでいる request のいちばん前を動かす。残りは、イベントループに戻ってから。"""
+        if not self._waiting:
+            return
+        req = self._waiting.pop(0)
+        if self._waiting or self._running:
+            # handler がイベントループを回すなら、その中で残りを動かす。受信の途中で
+            # ここへ来た（_running）なら、Qt がまだ渡していない後ろの分も、pong が読ませる
+            self._ask_for_next()
+        self._running += 1
+        try:
+            self._handle_request(req)
+        finally:
+            self._running -= 1
+        if self._waiting:
+            # 動かす前に頼んだ分の pong は、いま届いている取り消しより前にあるかもしれない
+            self._ask_for_next()
+
+    def _ask_for_next(self) -> None:
+        """Hub に ping を送る。pong を読んだら、次の request を動かす（:meth:`_on_pong`）。
+
+        pong は届いた順に読まれるので、先に届いている取り消しを読んだあとになる。
+        """
+        self._request_timer.stop()  # 前の合図で動かさない
+        self._ping_number += 1
+        try:
+            self._ws.ping(str(self._ping_number).encode("ascii"))
+        except Exception:  # 接続がもう無い。並んでいる request は切断で捨てる
+            logger.debug("Failed to ping the Hub", exc_info=True)
+
+    def _on_pong(self, _elapsed_ms: int = 0, payload: bytes = b"") -> None:
+        """次の request を動かす合図。古い ping への返事は使わない。
+
+        この場では動かさない。Qt は pong を知らせている間、その frame をまだ片づけて
+        いないので、handler の中でイベントループが回ると同じ pong をもう一度読む。
+        """
+        if self._waiting and bytes(payload) == str(self._ping_number).encode("ascii"):
+            self._request_timer.start(0)
+
+    def _forget_waiting(self) -> None:
+        """並んでいる request を捨てる。
+
+        接続ごとのもので、切れたら Hub は送り主に ``instance_lost`` を返している。
+        つなぎ直したあとで動かすと、誰も待っていない操作が QGIS で走る。
+        """
+        if self._waiting:
+            logger.info("Dropped %d request(s) of a closed connection", len(self._waiting))
+        self._waiting.clear()
+        self._request_timer.stop()
+
+    def _handle_cancel(self, msg: Cancel) -> None:
+        """まだ動かしていない request を捨てる。動かしている・終わったものには何もしない。"""
+        for req in self._waiting:
+            if req.id == msg.id:
+                self._waiting.remove(req)
+                break
+        else:
+            return
+        logger.info("Dropped cancelled request %s (%s)", req.id, req.command)
+        cancelled = Response(
+            id=req.id,
+            ok=False,
+            error=Error(
+                code=ErrorCode.REQUEST_CANCELLED,
+                message=f"request {req.command!r} was cancelled before QGIS ran it",
+                details={"command": req.command},
+            ),
+        )
+        try:
+            self._ws.sendTextMessage(encode_message(cancelled))
+        except Exception:
+            logger.exception("Failed to answer a cancelled request")
 
     def _handle_request(self, req: Request) -> None:
         """Request を dispatch → Response を JSON 化して送信する。
@@ -493,6 +642,10 @@ class Worker(QObject):
                     req.command,
                 )
                 return
+        size = _utf8_size(text)
+        if size > MAX_RESPONSE_BYTES:
+            logger.warning("The response to %s is too large: %d bytes", req.command, size)
+            text = encode_message(_too_large_response(req, size))
         try:
             self._ws.sendTextMessage(text)
         except Exception:
@@ -508,3 +661,35 @@ class Worker(QObject):
 
     def _new_msg_id(self) -> str:
         return uuid.uuid4().hex
+
+
+def _utf8_size(text: str) -> int:
+    """``text`` を送るときのバイト数。上限に届かない短さなら、変換せずに文字数で済ませる。"""
+    if len(text) * 4 <= MAX_RESPONSE_BYTES:
+        return len(text)
+    return len(text.encode("utf-8", "surrogatepass"))
+
+
+def _too_large_response(req: Request, size: int) -> Response:
+    """大きすぎる応答の代わりに返すエラー。
+
+    そのまま送ると、クライアントは接続ごと切り、待っているほかの呼び出しも失敗する。
+    """
+    return Response(
+        id=req.id,
+        ok=False,
+        error=Error(
+            code=ErrorCode.RESULT_TOO_LARGE,
+            message=(
+                f"The result of {req.command!r} is {size / 1024 / 1024:.1f} MiB, over the "
+                f"limit of {MAX_RESPONSE_BYTES / 1024 / 1024:.0f} MiB. The command ran, but "
+                "its result was not sent. Ask for less, or write it to a file and return "
+                "the path."
+            ),
+            details={
+                "command": req.command,
+                "size_bytes": size,
+                "limit_bytes": MAX_RESPONSE_BYTES,
+            },
+        ),
+    )

@@ -24,6 +24,7 @@ from typing import Any
 
 from qgis_puppeteer.hub_file import ENV_HUB_FILE
 from qgis_puppeteer.hub_spawn import hub_spawn_log_path
+from qgis_puppeteer.launcher import ENV_CLOSE_IF_UNREGISTERED
 from qgis_puppeteer.qgis_env import find_qgis_python_launcher
 
 logger = logging.getLogger(__name__)
@@ -128,6 +129,8 @@ def _resolve_hub_python() -> Path | None:
            のフォールバックなので OSS 側には置かない）
         3. `sys.executable` の親ディレクトリの `python.exe` / `python3.exe` 等
            — OSGeo4W の qgis-ltr-bin.exe と同じディレクトリに Python があるレイアウト
+        4. その下の `bin` — macOS の QGIS.app（`Contents/MacOS/QGIS` に対して
+           `Contents/MacOS/bin/python3`）
 
     見つからない場合は `None` を返す（auto-spawn は無効化する）。
     """
@@ -147,7 +150,8 @@ def _resolve_hub_python() -> Path | None:
     if sibling is not None:
         return sibling
 
-    return None
+    # 4. macOS の QGIS.app
+    return _find_python_in_dir(exe.parent / "bin")
 
 
 # ==============================================================
@@ -169,8 +173,15 @@ def _build_hub_spawn_command(python: Path, hub_file: Path) -> list[str]:
     `-m` 方式では `ModuleNotFoundError: No module named 'qgis_puppeteer'` で
     即死する。bootstrap が自分自身の位置から sys.path を組み立て直し、
     さらに `QPUPPETEER_HUB_EXTRA_SYSPATH` env から追加パスを引き継ぐ。
+
+    Hub は QGIS とは別のフォルダで動くので、どのパスも絶対にする。
     """
-    return [str(python), str(_HUB_BOOTSTRAP), "--hub-file", str(hub_file)]
+    return [
+        os.path.abspath(python),
+        str(_HUB_BOOTSTRAP),
+        "--hub-file",
+        os.path.abspath(hub_file),
+    ]
 
 
 def _build_hub_spawn_env() -> dict[str, str]:
@@ -193,10 +204,13 @@ def _build_hub_spawn_env() -> dict[str, str]:
         反映済み。ホストアプリ固有の path 名を qgis_puppeteer 側で知らずに
         転写できる。
 
+    相対のパスは渡さない。QGIS の今のフォルダ（開いたプロジェクトのフォルダのことが
+    ある）を指していて、Hub がそこにあるモジュールを読んでしまう。
+
     親の環境変数はそのまま継承する。
     """
     env = os.environ.copy()
-    extra_paths = [p for p in sys.path if p]
+    extra_paths = [p for p in sys.path if os.path.isabs(p)]
     env[ENV_HUB_EXTRA_SYSPATH] = os.pathsep.join(extra_paths)
     return env
 
@@ -371,13 +385,14 @@ def wants_qt_dialogs(env: Mapping[str, str]) -> bool:
 def should_close_after_register_failure(instance_id: str | None, env: Mapping[str, str]) -> bool:
     """登録を断られたこの QGIS を、自分で閉じるべきか（#16）。
 
-    pytest-qgis-puppeteer が起こした QGIS（``QPUPPETEER_LAUNCH_TOKEN`` が付く）は、
+    pytest-qgis-puppeteer が起こした QGIS（``QPUPPETEER_CLOSE_IF_UNREGISTERED=1`` が付く）は、
     登録されなければ誰にも使われない。起こした側はもう待っていない
     （``launch_abandoned``）か、断られたことを知って pid で止めに来る。どちらでも
     残しておく理由が無いので、理由を問わず閉じる。
 
     ただし、一度でも登録できた QGIS は閉じない。つなぎ直しを断られた
     （Hub が起動し直した後など）だけで、テストの途中の QGIS を閉じないため。
-    人が普通に起こした QGIS は token を持たないので、閉じない。
+    人が起こした QGIS は閉じない。launch_token では見分けられない（人が launcher で
+    起こした QGIS にも付く）ので、専用の印だけを見る。
     """
-    return instance_id is None and bool(env.get("QPUPPETEER_LAUNCH_TOKEN"))
+    return instance_id is None and env.get(ENV_CLOSE_IF_UNREGISTERED) == "1"

@@ -72,14 +72,22 @@ Hub は待ち受けを始めたら、本人だけが読めるファイルに、�
   ものなときだけ消す。一時ファイルに書いて `os.replace` で一度に置き換える。
 - 置き場所は、明示（Hub の `--hub-file`、`AutomationClient(hub_file=)`）→ 環境変数
   `QPUPPETEER_HUB_FILE` → 既定（Windows は `%LOCALAPPDATA%\qgis_puppeteer\hub.json`、
-  POSIX は `$XDG_RUNTIME_DIR` か `~/.local/state` の `qgis_puppeteer/hub.json`。
-  フォルダ 0700・ファイル 0600）。全員が同じ規則で決める。
+  POSIX は `$XDG_RUNTIME_DIR`、変数が無ければ自分の `/run/user/<uid>`、それも無ければ
+  `~/.local/state` の `qgis_puppeteer/hub.json`。フォルダ 0700・ファイル 0600）。全員が同じ
+  規則で決める。デスクトップから起こした QGIS には変数があり、ほかのプロセスには無いことが
+  あるので、変数の既定の値（systemd の `/run/user/<uid>`）を自分で確かめる。
 - **ポートは OS に選ばせる（port 0）**。ユーザーごと・pytest の session ごとに別の Hub・
   別のポートになり、空きポートの取り合いが無くなる。
 - 「生きた Hub」は、Hub ファイルがある・ファイルのアドレスで挨拶（D3）が通る、の 2 つで
   決める。TCP が通るだけでは Hub とみなさない。ファイルの pid は確かめない（読む側から
   Hub のプロセスが見えるとは限らない。D6）。古いファイルは挨拶で見分けられる（Hub が
   落ちていればつながらず、同じポートに別の Hub が起きていれば token が合わない）。
+- Hub は 5 秒ごとに自分のファイルを見る。無ければ（生きていない Hub のものでも）書き直す。
+  無いままだと、あとから起きた QGIS が 2 つ目の Hub を起こし、先の QGIS が見えなくなる。
+  **別の生きた Hub のものになっていたら、ファイルを持つ方に譲る**：実行中の要求が終わるのを
+  待って接続を全部閉じ、終了コード 3 で止まる。つなぐ側は全員ファイルを読んでつなぎ直すので、
+  1 つの Hub にそろう。`--listen` の Hub だけは、止まると別の機械からつなげなくなるので、
+  1 度だけファイルを取り返し、相手に譲らせる。
 - lock は Hub ファイルの隣に置き（Hub ファイルごと・ユーザーごとに分かれる）、pid ファイルと
   ログの共有をやめる（ログも Hub ファイルの隣）。
 - 環境変数は `QPUPPETEER_HUB_FILE` 1 つにする。`QPUPPETEER_HUB_URL` / `HOST` / `PORT` /
@@ -109,6 +117,9 @@ Hub:          register_ack {…, protocol_version, package_version, hub_proof}
   混ぜるので録って流しても通らず、向きで文字列を変えるので相手の proof を返しても通らない。
 - Hub は register が通るまでほかのメッセージを受け付けない（`unauthorized` で断って切る。
   `list_instances` の穴もふさがる）。10 秒以内に register が来なければ切る。
+  token を知らない相手に使わせる量も、手元の側・ネットワークの側のどちらでも限る
+  （2027-01-02）：メッセージは 64 KiB まで、register の前の接続は側ごとに 32 本まで（超えたら
+  古いものから切る）、相手の書いた文字はログに 200 文字まで。
 - **版を proof より先に見る**。重ならなければ `protocol_version_mismatch` を返し、details に
   双方の版の範囲と `package_version` を載せる。版 1 の相手は proof を持たないので、proof を
   先に見ると「版を合わせて」が伝わらない。QGIS のプラグインはメッセージバーに「同じ版を入れて」と出す。
@@ -218,7 +229,8 @@ Hub:          register_ack {…, protocol_version, package_version, hub_proof}
   スクリプトなど）もそこで決める。
 - ファイル（スクリーンショットの保存先など）を通信で運ぶこと。いまパスは QGIS の機械のパスで、
   QGIS は自分の機械に書く。
-- `qgis_execute_with_permission` の `always` と whitelist の置き場所。
+- `qgis_execute_with_permission` の `always` と whitelist の置き場所。（2027-01-02 追記：置き場所は
+  利用者のフォルダに移した。QGIS を起こしたフォルダの一覧は読まない）
 - Worker の capabilities（Worker が何をできるかを Hub やクライアントに伝えること）。
 - Origin の許可リストの設定化（ADR-0001 `## Roadmap`）。
 

@@ -313,6 +313,32 @@ class TestWorkerIntegration:
                 worker.disconnect_from_hub()
                 _spin_until(app, lambda: not worker.is_registered, timeout=3.0)
 
+    def test_a_takeover_stops_the_old_worker_from_coming_back(self) -> None:
+        """takeover どうしで label を奪い合わない：外された方は知らせて、つなぎ直さない。"""
+        port = _get_free_port()
+        failed: list[str] = []
+        with _hub_subprocess(port):
+            app = _qapp()
+            old, new = (
+                Worker(pid=pid, label="e2e-takeover", conflict_policy="takeover")
+                for pid in (9011, 9012)
+            )
+            old.register_failed.connect(failed.append)
+            try:
+                old.connect_to_hub()
+                assert _spin_until(app, lambda: old.is_registered, timeout=5.0)
+                new.connect_to_hub()
+                assert _spin_until(app, lambda: bool(failed), timeout=5.0)
+                assert failed[0].startswith("evicted_by_takeover")
+                _spin_until(app, lambda: old.is_registered, timeout=2.5)
+                assert not old.is_registered
+                assert new.is_registered
+                assert len(failed) == 1
+            finally:
+                new.disconnect_from_hub()
+                old.disconnect_from_hub()
+                _spin_until(app, lambda: not new.is_registered, timeout=3.0)
+
     def test_worker_unknown_command_returns_invalid_command(self) -> None:
         port = _get_free_port()
         with _hub_subprocess(port):

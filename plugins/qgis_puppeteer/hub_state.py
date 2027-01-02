@@ -14,13 +14,18 @@ asyncio 単一タスク）が順序を保証する前提。ADR-0001 §4 参照�
 
 from __future__ import annotations
 
+import itertools
+import ntpath
+import posixpath
+import re
 import secrets
 import time
 from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass
-from pathlib import PurePosixPath, PureWindowsPath
-from urllib.parse import urlparse
+from dataclasses import dataclass, replace
+from datetime import datetime
+from pathlib import PureWindowsPath
+from urllib.parse import unquote, urlparse
 
 from qgis_puppeteer.protocol import (
     Error,
@@ -28,8 +33,10 @@ from qgis_puppeteer.protocol import (
     InstanceInfo,
     RegisterRequest,
     RejectedRegistration,
+    clip,
     error_code_value,
 )
+from qgis_puppeteer.qgis_tools.source_secrets import mask_secrets
 
 # ============================================================
 # 定数
@@ -57,8 +64,9 @@ HEARTBEAT_TIMEOUT_SECONDS: float = 20.0
 # 自動再接続するので、閉じることが復帰の引き金にもなる。
 UNRESPONSIVE_CLOSE_SECONDS: float = 300.0
 
-# ADR-0005 C1=(b): active 同 label 衝突時、incumbent へ ping して生死を確認
-# する待ち時間。生きていれば pong がこの窓内に返る（通常ミリ秒）。
+# ADR-0005 C1=(b): active 同 label 衝突時、incumbent の切断が届くのを待つ時間。
+# QGIS と Hub は同じ機械にいるので、落ちた QGIS の接続は OS がすぐ閉じる。この間に
+# 切れなければ生きているとみなす（pong が無いだけなら、重い処理で忙しい QGIS）。
 LIVENESS_PROBE_SECONDS: float = 2.0
 
 # ADR-0005 H3: タイマ不変条件。
@@ -80,6 +88,9 @@ REJECTED_REGISTRATIONS_MAX: int = 64
 # #16: 起こした側がもう待っていない launch_token を覚えておく件数と時間
 ABANDONED_LAUNCHES_MAX: int = 64
 ABANDONED_LAUNCH_SECONDS: float = 1800.0
+
+# takeover で外した instance_id を覚えておく件数（古いものから捨てる）
+EVICTED_INSTANCES_MAX: int = 64
 
 # Origin 検証の許可ホスト（ADR-0001 §9.2）
 _ALLOWED_ORIGIN_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1"})
@@ -106,6 +117,8 @@ class WorkerEntry:
     disconnected_at: float | None = None
     # ADR-0005: label が明示指定か（auto 採番でないか）。sticky 安定キー判定用。
     label_explicit: bool = False
+    # Worker が申告した label（省略なら None）。suffix で付けた label とは違う
+    requested_label: str | None = None
     # ADR-0005 D6: 公式 launch helper 由来の相関トークン（無ければ None）。
     launch_token: str | None = None
     # ADR-0005 D6: best-effort attribution 用。登録（or supersede/resume）時に採番。
@@ -120,6 +133,8 @@ class WorkerEntry:
     source_fingerprint: str | None = None
     # Worker が登録時に申告したライブラリの版
     package_version: str | None = None
+    # Worker が動き始めた時刻（Unix 時刻・秒。旧プラグインは None）
+    started_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -133,28 +148,21 @@ class RegisterOutcome:
     # ADR-0005 D2: grace 中 entry を継承して新規登録した（U1）。
     superseded: bool = False
     # ADR-0005 D4: takeover で active entry を強制 evict した場合、その
-    # instance_id 群（Qt 配線層が旧 worker へ通知/切断するために使う）。
-    evicted_instance_ids: tuple[str, ...] = ()
+    # (conn_id, instance_id)。Qt 配線層が旧 worker へ通知して接続を閉じる。
+    evicted: tuple[tuple[str, str], ...] = ()
     # ADR-0005 C1=(b): active 同 label 衝突を即決せず incumbent の生死を
-    # ping 確認するために保留中。Qt 配線層は register_ack を送らず、
+    # 確かめるために保留中。Qt 配線層は register_ack を送らず、
     # liveness_probe_conn_ids へ ping を撃ち LIVENESS_PROBE_SECONDS 後に
     # finalize_pending_registration() を呼ぶ。
     pending: bool = False
     liveness_probe_conn_ids: tuple[str, ...] = ()
+    # 同じ QGIS の、切れたことに気づけなかった前の接続。Qt 配線層が閉じる
+    stale_conn_ids: tuple[str, ...] = ()
     error: Error | None = None
 
-
-@dataclass
-class _PendingRegistration:
-    """C1=(b) liveness probe 待ちの保留登録。
-
-    ``incumbent_last_seen`` は probe 開始時点の各 incumbent の last_seen_at。
-    finalize 時にこれより前進していれば pong を返した=生存とみなす。
-    """
-
-    req: RegisterRequest
-    label: str
-    incumbent_last_seen: dict[str, float]
+    @property
+    def evicted_instance_ids(self) -> tuple[str, ...]:
+        return tuple(instance_id for _conn_id, instance_id in self.evicted)
 
 
 @dataclass(frozen=True)
@@ -208,32 +216,153 @@ def validate_label(label: str) -> LabelValidation:
     return LabelValidation(ok=True)
 
 
-def _project_basename(project: str | None) -> str | None:
-    """project パスから basename（拡張子なし）を抽出。
+# ``postgresql:`` や ``geopackage:``。1 文字は Windows のドライブなので除く
+_URI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]+:")
+_WINDOWS_DRIVE = re.compile(r"[A-Za-z]:")
+_PROJECT_EXTENSIONS = (".qgz", ".qgs")
+# 自動の label に使う project の名前の長さ。pid と番号を足しても label の上限に収まる
+_AUTO_LABEL_NAME_LENGTH: int = LABEL_MAX_LENGTH - 20
 
-    Windows / POSIX 両方のパス区切りに対応。
+
+def _is_project_uri(project: str) -> bool:
+    """ファイルではない project（データベースの中のもの）か。"""
+    return "://" in project or _URI_SCHEME.match(project) is not None
+
+
+def _project_uri_name(uri: str) -> str | None:
+    """データベースの中の project の名前。
+
+    QGIS は ``postgresql://...?...&project=名前`` や ``geopackage:パス?projectName=名前``
+    の形で持つ。ほかの部分には接続先やパスワードが入るので、名前だけを取り出す。
     """
-    if not project:
-        return None
-    # Windows パスと POSIX パスどちらでも最後のセグメントを取る
-    # PureWindowsPath は POSIX 区切りも扱えるので安全
-    name = PureWindowsPath(project).name or PurePosixPath(project).name
-    if not name:
-        return None
-    # 拡張子を除く（.qgz / .qgs など）
-    return PureWindowsPath(name).stem
+    for item in uri.rpartition("?")[2].split("&"):
+        key, _, value = item.partition("=")
+        if key in ("project", "projectName") and value:
+            return unquote(value)
+    return None
+
+
+def _file_url_to_path(text: str) -> str:
+    """``file:`` の URL ならパスにする。ほかはそのまま。"""
+    if text[:5].lower() != "file:":
+        return text
+    path = unquote(text[5:])
+    if _WINDOWS_DRIVE.match(path.lstrip("/")):
+        return path.lstrip("/")
+    if path.startswith("//"):
+        host, slash, rest = path[2:].partition("/")
+        local = host.lower() in ("", "localhost")
+        path = slash + rest if local else path
+    return path
+
+
+def _is_windows_path(path: str) -> bool:
+    return bool(_WINDOWS_DRIVE.match(path)) or path.startswith(("\\", "//"))
+
+
+def _normalized_path(path: str) -> str:
+    """同じファイルなら同じ文字になるようにしたパス。
+
+    Windows のパスは、大文字小文字と区切りの違いをならす。POSIX では別のファイルを指す。
+    """
+    if _is_windows_path(path):
+        return ntpath.normpath(path).lower()
+    return posixpath.normpath(path)
+
+
+def _project_file_name(path: str) -> str:
+    return re.split(r"[\\/]" if _is_windows_path(path) else "/", path)[-1]
+
+
+def _without_project_extension(name: str) -> str:
+    stem, extension = name[:-4], name[-4:].lower()
+    return stem if stem and extension in _PROJECT_EXTENSIONS else name
+
+
+def project_matches(selector: str, project: str) -> bool:
+    """``selector`` が ``project`` を指すか（ADR-0005 D6）。
+
+    - 区切り（``/`` ``\\``）か ``file:`` があればパス。フォルダまで全部が同じものだけ
+    - 無ければファイルの名前。``.qgz`` / ``.qgs`` は省ける（ほかの ``.`` は名前の一部）
+    - データベースの中の project は、その名前か、場所の全体
+    """
+    if _is_project_uri(project) and project[:5].lower() != "file:":
+        # Worker はパスワードを伏せて申告することがある。伏せずに書かれても当てる
+        return selector == _project_uri_name(project) or (
+            mask_secrets(selector) == mask_secrets(project)
+        )
+    path = _file_url_to_path(project)
+    wanted = _file_url_to_path(selector)
+    if wanted != selector or "/" in wanted or "\\" in wanted:
+        return _normalized_path(wanted) == _normalized_path(path)
+    name = _project_file_name(path)
+    if _is_windows_path(path):
+        name, wanted = name.lower(), wanted.lower()
+    return wanted in (name, _without_project_extension(name))
 
 
 def generate_auto_label(project: str | None, pid: int) -> str:
     """label 省略時の自動採番（ADR-0001 §3）。
 
-    `{project_basename}-{pid 下4桁}` 形式。project 不明時は `worker-{pid}`。
+    `{project の名前}-{pid 下4桁}` 形式。project 不明時は `worker-{pid}`。
+    データベースの project は、接続先やパスワードを出さずに、その名前だけを使う。
+
+    必ず ``validate_label`` を通る形にする。人が付けた名前ではないので、断っても
+    直しようが無い。
     """
-    basename = _project_basename(project)
-    pid_suffix = str(pid)[-4:].zfill(4)
-    if basename:
-        return f"{basename}-{pid_suffix}"
+    if not project:
+        name = ""
+    elif _is_project_uri(project) and project[:5].lower() != "file:":
+        name = _project_uri_name(project) or "project"
+    else:
+        # どちらの OS の書き方か分からないので、どちらの区切りでも分ける
+        name = re.split(r"[\\/]", _file_url_to_path(project))[-1]
+        name = PureWindowsPath(name).stem
+    name = "".join(c for c in name if c.isprintable()).strip().lstrip("@").strip()
+    name = name[:_AUTO_LABEL_NAME_LENGTH].rstrip()
+    if name:
+        return f"{name}-{str(pid)[-4:].zfill(4)}"
     return f"worker-{pid}"
+
+
+def _parse_started_at(raw: object) -> float | None:
+    """register の ``started_at`` を Unix 時刻にする。無い・読めない・時差が無いなら None。"""
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw)
+        return None if parsed.tzinfo is None else parsed.timestamp()
+    except (ValueError, OverflowError):
+        return None
+
+
+def _is_same_worker(req: RegisterRequest, entry: WorkerEntry) -> bool:
+    """``req`` を送ってきたのが、``entry`` を登録したのと同じ Worker か。"""
+    if req.label and req.label not in (entry.label, entry.requested_label):
+        return False
+    if req.previous_instance_id and req.previous_instance_id == entry.instance_id:
+        return True
+    started_at = _parse_started_at(req.started_at)
+    return (
+        started_at is not None
+        and started_at == entry.started_at
+        and bool(req.pid)
+        and req.pid == entry.pid
+    )
+
+
+def _must_yield(req: RegisterRequest, holder: WorkerEntry) -> bool:
+    """つなぎ直した QGIS が、同じ label を持つ ``holder`` に譲るか。
+
+    後から起動した方が持つ。どちらが後か分からない（旧プラグイン）ときは、つながって
+    いる方を守る。
+    """
+    if not req.previous_instance_id:
+        return False
+    started_at = _parse_started_at(req.started_at)
+    if started_at is None or holder.started_at is None:
+        return holder.disconnected_at is None
+    return started_at <= holder.started_at
 
 
 # ADR-0005 M: launch_token の検証パラメータ（巨大/不正トークンで list_instances
@@ -252,7 +381,7 @@ def select_by_selector(selector: str, items: list) -> list:
     ``instance_id`` / ``project`` 属性を持つ前提。
 
     解決順: ``launch_token`` → ``@label`` → ``label`` → ``instance_id`` →
-    ``project`` basename（``pid`` 一致は ADR-0005 D1 で廃止）。
+    ``project``（``project_matches``）。``pid`` 一致は ADR-0005 D1 で廃止。
     """
     if not selector:
         return []
@@ -273,16 +402,8 @@ def select_by_selector(selector: str, items: list) -> list:
     if iid:
         return iid
 
-    sel_stem = PureWindowsPath(selector).stem
     return [
-        i
-        for i in items
-        if getattr(i, "project", None)
-        and (
-            _project_basename(i.project) == selector
-            or _project_basename(i.project) == sel_stem
-            or PureWindowsPath(i.project).name == selector
-        )
+        i for i in items if getattr(i, "project", None) and project_matches(selector, i.project)
     ]
 
 
@@ -311,6 +432,23 @@ def validate_launch_token(token: str | None) -> LabelValidation:
     return LabelValidation(ok=True)
 
 
+def eviction_error(label: str) -> Error:
+    """takeover で label を渡した Worker に、外した理由を伝える Error（ADR-0005 D4）。
+
+    ``reason`` は QGIS のメッセージバーに出る（``register_failure_reason``）。
+    """
+    return Error(
+        code=ErrorCode.EVICTED_BY_TAKEOVER,
+        message=f"Another QGIS took over the label '{label}'",
+        details={
+            "reason": (
+                f"another QGIS took over the label '{label}'; to use this QGIS again, "
+                "restart it with another QPUPPETEER_WORKER_LABEL"
+            )
+        },
+    )
+
+
 # ============================================================
 # HubState 本体
 # ============================================================
@@ -337,18 +475,36 @@ class HubState:
         self._clients: set[str] = set()
         # ADR-0005 D6: 規約なし attribution 用の単調増加登録連番。
         self._seq_counter: int = 0
-        # ADR-0005 C1=(b): liveness probe 待ちの保留登録（conn_id → 保留情報）。
-        self._pending: dict[str, _PendingRegistration] = {}
+        # ADR-0005 C1=(b): liveness probe 待ちの保留登録（conn_id → その register）。
+        self._pending: dict[str, RegisterRequest] = {}
         # #13: 断った登録（launch_token → (記録, 断った時刻)）。起動した側が
         # 待たずに失敗し、起こした QGIS を片付けられるように
         self._rejected: OrderedDict[str, tuple[RejectedRegistration, float]] = OrderedDict()
         # #16: 起こした側がもう待っていない launch_token（token → 知らされた時刻）
         self._abandoned: OrderedDict[str, float] = OrderedDict()
+        # takeover で外した instance_id → 引き継がれた label。外された Worker が
+        # つなぎ直してきても登録しない（takeover どうしで奪い合わないように）
+        self._evicted: OrderedDict[str, str] = OrderedDict()
 
     # ----- 登録 -----
 
     def register_worker(self, conn_id: str, req: RegisterRequest) -> RegisterOutcome:
         """Worker 登録。新規 / 再接続（resume）/ label 衝突を判定。"""
+        return self._register(conn_id, req, probed=False)
+
+    def _register(self, conn_id: str, req: RegisterRequest, *, probed: bool) -> RegisterOutcome:
+        """登録の判定。``probed`` は C1=(b) の確かめの窓を過ぎた後の、2 度目の判定。
+
+        label の持ち主（ADR-0005 D4）：
+
+        - 持ち主は、その label で登録していて、つながっているか grace 中の QGIS
+        - 初めて登録する QGIS は、切れている持ち主に代わる。つながっている持ち主には、
+          ``conflict_policy`` が takeover のときだけ代わる
+        - つなぎ直した QGIS（``previous_instance_id`` あり）が代われるのは、自分より先に
+          起動した持ち主だけ。label を引き継がれていた古い QGIS は、目を覚ましても
+          奪い返せない。Hub が入れ替わってつなぎ直す順が変わっても、後から起動した
+          QGIS が持つ
+        """
         # 1. label を確定（自動採番）
         label = req.label or generate_auto_label(req.project, req.pid or 0)
 
@@ -359,7 +515,7 @@ class HubState:
                 req,
                 Error(
                     code=ErrorCode.LABEL_CONFLICT,
-                    message=f"Invalid label '{label}': {lv.reason}",
+                    message=f"Invalid label '{clip(label)}': {lv.reason}",
                     details={"reason": lv.reason},
                 ),
             )
@@ -389,59 +545,90 @@ class HubState:
                 ),
             )
 
-        # 3. RESUME 判定（ADR-0005 D2/D6）：
-        #    launch_token 一致 もしくは (previous_instance_id + label) 一致の
-        #    grace 中 entry があれば同一 instance_id を引き継ぐ。pid は一致条件
-        #    から除外（pid 再利用での誤 resume を防ぐ）。
-        resumed = self._try_resume(
-            conn_id=conn_id,
-            previous_instance_id=req.previous_instance_id,
-            launch_token=req.launch_token,
-            label=label,
+        # 2d. takeover で外した Worker のつなぎ直し（ADR-0005 D4）
+        taken_label = self._evicted.get(req.previous_instance_id or "")
+        if taken_label is not None:
+            return self._reject(req, eviction_error(taken_label))
+
+        # 2e. 同じ QGIS の前の接続が、まだつながって見える。切断が届くのを待ち、届かなく
+        #     ても（half-open）登録は同じ QGIS のものなので、新しい接続に移す
+        own = next(
+            (
+                e
+                for e in self._workers_by_conn.values()
+                if e.disconnected_at is None and _is_same_worker(req, e)
+            ),
+            None,
         )
+        if own is not None:
+            if not probed:
+                self._pending[conn_id] = req
+                return RegisterOutcome(
+                    ok=False, pending=True, liveness_probe_conn_ids=(own.conn_id,)
+                )
+            stale_conn = own.conn_id
+            return replace(self._resume(conn_id, req, own), stale_conn_ids=(stale_conn,))
+
+        # 3. RESUME 判定（ADR-0005 D2/D6）：
+        #    launch_token か previous_instance_id の一致する grace 中 entry が
+        #    あれば同一 instance_id を引き継ぐ。pid は一致条件から除外（pid
+        #    再利用での誤 resume を防ぐ）。
+        resumed = self._try_resume(conn_id, req)
         if resumed is not None:
             return resumed
 
-        # 4. label の現在の占有状況を確認（ADR-0005 D2 / C1=(b)）。
-        active_same_label = [
-            e
-            for e in self._workers_by_conn.values()
-            if e.label == label and e.disconnected_at is None
-        ]
+        # 4. 自動の label は、頼んで付けた名前ではない。重なったら番号を足すだけで、
+        #    断りも奪いもしない
+        if not req.label:
+            return self._register_fresh(conn_id, req, self._free_auto_label(label, req))
 
-        evicted_ids: list[str] = []
-        if active_same_label:
-            policy = (req.conflict_policy or "").lower()
+        # 5. label の現在の占有状況を確認（ADR-0005 D2 / C1=(b)）。
+        same_label = [e for e in self._workers_by_conn.values() if e.label == label]
+        active_same_label = [e for e in same_label if e.disconnected_at is None]
+        must_yield = any(_must_yield(req, e) for e in same_label)
+        policy = (req.conflict_policy or "").lower()
 
+        evicted: list[tuple[str, str]] = []
+        if must_yield and (policy == "takeover" or (policy != "suffix" and not active_same_label)):
+            return self._reject(req, eviction_error(label))
+        if active_same_label or must_yield:
             if policy == "takeover":
                 # 明示 opt-in：生死を問わず即 evict（ADR-0005 D4）。
                 for victim in active_same_label:
                     self._workers_by_conn.pop(victim.conn_id, None)
                     self._conn_by_instance.pop(victim.instance_id, None)
-                    evicted_ids.append(victim.instance_id)
+                    evicted.append((victim.conn_id, victim.instance_id))
+                    self._evicted[victim.instance_id] = label
+                while len(self._evicted) > EVICTED_INSTANCES_MAX:
+                    self._evicted.popitem(last=False)
             elif policy == "suffix":
                 # 明示 opt-in：衝突しない代替 label へ自動 rename。
                 label = self._suggest_alternate_label(label)
-            else:
+            elif not probed:
                 # 既定（ADR-0005 C1=(b)）：即 reject せず incumbent の生死を
-                # ping で確認する。Qt 配線層が liveness_probe_conn_ids へ ping
-                # を撃ち、LIVENESS_PROBE_SECONDS 後に
-                # finalize_pending_registration() を呼ぶ。生きていれば reject、
-                # 死んでいれば SUPERSEDE で継承（U1/U7 を env 無しで救う）。
-                self._pending[conn_id] = _PendingRegistration(
-                    req=req,
-                    label=label,
-                    incumbent_last_seen={
-                        e.conn_id: (e.last_seen_at or 0.0) for e in active_same_label
-                    },
-                )
+                # 確かめる。Qt 配線層が liveness_probe_conn_ids へ ping を撃ち、
+                # LIVENESS_PROBE_SECONDS 後に finalize_pending_registration() を
+                # 呼ぶ。つながったままなら reject、切れていれば SUPERSEDE で継承
+                # （U1/U7 を env 無しで救う）。
+                self._pending[conn_id] = req
                 return RegisterOutcome(
                     ok=False,
                     pending=True,
                     liveness_probe_conn_ids=tuple(e.conn_id for e in active_same_label),
                 )
+            else:
+                # 真に同時 active な同 label（U3 の事故）→ fail-safe で reject。
+                suggested = self._suggest_alternate_label(label)
+                return self._reject(
+                    req,
+                    Error(
+                        code=ErrorCode.LABEL_CONFLICT,
+                        message=f"Label '{label}' is already in use by a live instance",
+                        details={"suggested_label": suggested, "policy": "reject"},
+                    ),
+                )
 
-        return self._register_fresh(conn_id, req, label, evicted_ids=tuple(evicted_ids))
+        return self._register_fresh(conn_id, req, label, evicted=tuple(evicted))
 
     def _register_fresh(
         self,
@@ -449,20 +636,20 @@ class HubState:
         req: RegisterRequest,
         label: str,
         *,
-        evicted_ids: tuple[str, ...] = (),
+        evicted: tuple[tuple[str, str], ...] = (),
     ) -> RegisterOutcome:
-        # label_explicit: worker が明示指定した label がそのまま採用された時のみ
-        # True（auto 採番 / suffix rename は再起動で変わるので False）。
-        label_explicit = bool(req.label) and label == req.label
-        # 一度断った token でも、後で登録できたら記録は要らない（#13）
-        if req.launch_token:
-            self._rejected.pop(req.launch_token, None)
         """grace 残骸を掃除して新しい不透明 instance_id で登録する共通経路。
 
         通常の FRESH / SUPERSEDE / takeover / suffix / liveness 確認後の
         いずれからも呼ばれる。grace 残骸（同 label・disconnected）があれば
         evict して ``superseded=True`` を返す（U1）。
         """
+        # label_explicit: worker が明示指定した label がそのまま採用された時のみ
+        # True（auto 採番 / suffix rename は再起動で変わるので False）。
+        label_explicit = bool(req.label) and label == req.label
+        # 一度断った token でも、後で登録できたら記録は要らない（#13）
+        if req.launch_token:
+            self._rejected.pop(req.launch_token, None)
         grace_for_label = [
             e
             for e in self._workers_by_conn.values()
@@ -489,8 +676,10 @@ class HubState:
             registered_at=now,
             last_seen_at=now,
             label_explicit=label_explicit,
+            requested_label=req.label,
             source_fingerprint=req.source_fingerprint,
             package_version=req.package_version,
+            started_at=_parse_started_at(req.started_at),
         )
         self._workers_by_conn[conn_id] = entry
         self._conn_by_instance[instance_id] = conn_id
@@ -500,56 +689,30 @@ class HubState:
             instance_id=instance_id,
             assigned_label=label,
             resumed=False,
-            superseded=superseded or bool(evicted_ids),
-            evicted_instance_ids=evicted_ids,
+            superseded=superseded or bool(evicted),
+            evicted=evicted,
         )
 
     def finalize_pending_registration(self, conn_id: str) -> RegisterOutcome | None:
         """ADR-0005 C1=(b)：liveness probe 後の保留登録を確定する。
 
         Qt 配線層が incumbent へ ping を撃ち、LIVENESS_PROBE_SECONDS 経過後に
-        呼ぶ。incumbent が ping に応答（pong → mark_seen で last_seen_at 前進）
-        していれば**真の衝突**として reject。誰も応答していなければ全員死亡と
-        みなして evict し、保留 worker を SUPERSEDE 登録する。
+        呼ぶ。その時点で同じ label の active な entry があれば**真の衝突**として
+        reject、無ければ（incumbent の接続が切れた）SUPERSEDE 登録する。
+
+        見るのは pong ではなく、つながっているかどうか。pong は QGIS の GUI
+        スレッドが返すので、重い処理で忙しいだけの QGIS からも返らない。落ちた
+        QGIS の接続は OS が閉じるので、ここまでに切断として届いている。
+        待っている間に登録した・つなぎ直した entry も見るよう、判定は最初から
+        やり直す。
 
         Returns:
             確定 outcome。保留が見つからない（newcomer 切断等）場合は None。
         """
-        pending = self._pending.pop(conn_id, None)
-        if pending is None:
+        req = self._pending.pop(conn_id, None)
+        if req is None:
             return None
-
-        label = pending.label
-        alive_responders = []
-        for inc_conn, base_seen in pending.incumbent_last_seen.items():
-            entry = self._workers_by_conn.get(inc_conn)
-            if entry is None or entry.disconnected_at is not None:
-                continue  # 切断/grace 落ち = 死亡扱い
-            if entry.label != label:
-                continue  # 衝突対象でなくなった
-            if (entry.last_seen_at or 0.0) > base_seen:
-                alive_responders.append(entry)  # pong を返した = 生存
-
-        if alive_responders:
-            # 真に同時 active な同 label（U3 の事故）→ fail-safe で reject。
-            suggested = self._suggest_alternate_label(label)
-            return self._reject(
-                pending.req,
-                Error(
-                    code=ErrorCode.LABEL_CONFLICT,
-                    message=f"Label '{label}' is already in use by a live instance",
-                    details={"suggested_label": suggested, "policy": "reject"},
-                ),
-            )
-
-        # 全員 ping 無応答 = 死亡。evict して SUPERSEDE 登録（U1/U7）。
-        evicted: list[str] = []
-        for inc_conn in list(pending.incumbent_last_seen):
-            entry = self._workers_by_conn.pop(inc_conn, None)
-            if entry is not None:
-                self._conn_by_instance.pop(entry.instance_id, None)
-                evicted.append(entry.instance_id)
-        return self._register_fresh(conn_id, pending.req, label, evicted_ids=tuple(evicted))
+        return self._register(conn_id, req, probed=True)
 
     def _reject(self, req: RegisterRequest, error: Error) -> RegisterOutcome:
         """登録を断る。launch_token 付きなら、断ったことを覚えておく（#13）。
@@ -614,22 +777,21 @@ class HubState:
         """保留中の登録を破棄する（newcomer が probe 中に切断した場合等）。"""
         self._pending.pop(conn_id, None)
 
-    def _try_resume(
-        self,
-        *,
-        conn_id: str,
-        previous_instance_id: str | None,
-        launch_token: str | None,
-        label: str,
-    ) -> RegisterOutcome | None:
+    def _try_resume(self, conn_id: str, req: RegisterRequest) -> RegisterOutcome | None:
         """grace 中の entry と一致すれば resume。なければ None（ADR-0005 D2/D6）。
 
         一致条件（pid は使わない）:
             1. ``launch_token`` 一致（同一 launch helper 起動プロセスの再接続。
                token は 1 プロセス内で不変かつ一意なので理想的な resume キー）。
-            2. ``previous_instance_id`` + ``label`` 一致（token 無し worker の
-               後方互換経路。Hub 瞬断→同一プロセス再接続のケース）。
+            2. ``previous_instance_id`` 一致（token 無し worker。瞬断→同一
+               プロセスの再接続）。推測できない乱数で、登録した本人だけが持つ。
+               label は、明示されていて登録時と違うときだけ別物とみなす
+               （自動の label は開いたプロジェクトで変わり、suffix で付いた
+               label は申告した label と違うので、そろうことを求めない）。
+               前の登録の返事を受け取れずに切れた Worker は id を知らないので、
+               pid と動き始めた時刻の一致でも見分ける。
         """
+        launch_token = req.launch_token
         prev_entry: WorkerEntry | None = None
 
         # 1. launch_token 一致（grace 中のみ）
@@ -643,21 +805,21 @@ class HubState:
                     prev_entry = e
                     break
 
-        # 2. previous_instance_id + label 一致（grace 中のみ）
-        if prev_entry is None and previous_instance_id:
-            prev_conn = self._conn_by_instance.get(previous_instance_id)
-            if prev_conn is not None:
-                candidate = self._workers_by_conn.get(prev_conn)
-                if (
-                    candidate is not None
-                    and candidate.disconnected_at is not None
-                    and candidate.label == label
-                ):
-                    prev_entry = candidate
+        # 2. 同じ Worker の登録（grace 中のみ）
+        if prev_entry is None:
+            for e in self._workers_by_conn.values():
+                if e.disconnected_at is not None and _is_same_worker(req, e):
+                    prev_entry = e
+                    break
 
         if prev_entry is None:
             return None
+        return self._resume(conn_id, req, prev_entry)
 
+    def _resume(
+        self, conn_id: str, req: RegisterRequest, prev_entry: WorkerEntry
+    ) -> RegisterOutcome:
+        """``prev_entry`` を、つなぎ直した接続 ``conn_id`` に移す。"""
         # conn_id を更新し active に復帰。ADR-0005 H-2: 2 つの index
         # (_workers_by_conn / _conn_by_instance) を不整合窓なしで張り替える。
         # 旧 conn を pop → entry を変異 → 新 conn で両 index を同時に張り直す。
@@ -666,6 +828,10 @@ class HubState:
         prev_entry.conn_id = conn_id
         prev_entry.disconnected_at = None
         prev_entry.last_seen_at = self._clock()
+        # 残すと、つなぎ直した直後の sweep が「長く応答が無い」とみなしてまた閉じる
+        prev_entry.unresponsive_since = None
+        # 切れている間に開いたプロジェクト
+        prev_entry.project = req.project
         self._workers_by_conn[conn_id] = prev_entry
         self._conn_by_instance[prev_entry.instance_id] = conn_id
 
@@ -677,13 +843,28 @@ class HubState:
         )
 
     def _suggest_alternate_label(self, label: str) -> str:
-        """衝突時の代替 label を提案。`{label} (2)`, `(3)`, ... の順で空きを探す。"""
+        """衝突時の代替 label を提案。`{label} (2)`, `(3)`, ... の順で空きを探す。
+
+        長い label は、番号を足しても上限を超えないように後ろを切る。
+        """
         used = {e.label for e in self._workers_by_conn.values()}
-        for n in range(2, 100):
-            candidate = f"{label} ({n})"
+        for n in itertools.count(2):
+            number = f" ({n})"
+            candidate = label[: LABEL_MAX_LENGTH - len(number)].rstrip() + number
             if candidate not in used:
                 return candidate
-        return f"{label}-alt"
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def _free_auto_label(self, label: str, req: RegisterRequest) -> str:
+        """自動の label。ほかの QGIS が使っていれば番号を足す。
+
+        同じ pid の切れた登録は、落ちて起こし直した同じ QGIS のものとみなして譲り受ける。
+        """
+        taken = any(
+            e.label == label and (e.disconnected_at is None or e.pid != (req.pid or 0))
+            for e in self._workers_by_conn.values()
+        )
+        return self._suggest_alternate_label(label) if taken else label
 
     def register_client(self, conn_id: str) -> None:
         self._clients.add(conn_id)
@@ -733,13 +914,13 @@ class HubState:
 
         切断扱いにはしない。entry は active のまま list_instances に
         ``state="unresponsive"`` で出続け、selector 解決もルーティングも
-        受け付ける。GUI スレッドが塞がっているだけなら、ループが空いて pong が
-        戻った時点で `mark_seen` が印を外す。
+        受け付ける。GUI スレッドが塞がっているだけなら、ループが空いて pong か
+        返事が届いた時点で `mark_seen` が印を外す。
 
         kill -9 等の half-open は `sweep_unresponsive_expired` が
         UNRESPONSIVE_CLOSE_SECONDS 後に拾う。同 label 再起動はそれを待たずに
-        済む — active 衝突は C1=(b) の liveness probe に乗り、pong が無ければ
-        SUPERSEDE で継承される。
+        済む — 落ちた QGIS の接続は OS が閉じるので、C1=(b) の liveness probe の
+        間に切断として届き、SUPERSEDE で継承される。
 
         Returns:
             今回新たに unresponsive にした instance_id 一覧。
@@ -890,7 +1071,7 @@ class HubState:
         """selector 文字列から instance_id を解決（ADR-0005 D6 最終形）。
 
         解決順：`launch_token` → `@label` → label → instance_id →
-        project basename。`pid` 一致は廃止（pid を identity から外したため）。
+        project（`project_matches`）。`pid` 一致は廃止（pid を identity から外したため）。
         selector=None は active が 1 台のみなら自動選択、複数なら ambiguous。
         """
         actives = [e for e in self._workers_by_conn.values() if e.disconnected_at is None]

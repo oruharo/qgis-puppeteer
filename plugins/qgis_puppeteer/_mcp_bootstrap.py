@@ -2,7 +2,12 @@
 
 プラグインが書く固定の起動ファイルが、QGIS 付属の Python でこのファイルを直接実行する：
 
-    python -I <プラグイン>/qgis_puppeteer/_mcp_bootstrap.py
+    python -I <プラグイン>/qgis_puppeteer/_mcp_bootstrap.py      （Windows）
+    python -s <プラグイン>/qgis_puppeteer/_mcp_bootstrap.py      （macOS・Linux）
+
+macOS の QGIS の Python は -I では動かない（`mcp_launcher.render_launcher`）。-I が無いと、
+Python はこのファイルのフォルダを `sys.path` の先頭に足す。中のモジュールの名前が標準
+ライブラリを隠しうるので、ほかを読み込む前に外す。
 
 `qgis_puppeteer` は、このファイルのあるフォルダから読む。プラグインの置き場を
 `sys.path` に足すと、隣のプラグインのフォルダ名が標準ライブラリや別のパッケージを
@@ -12,12 +17,18 @@
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import sys
 
 
+def _drop_own_folder() -> None:
+    folder = os.path.realpath(os.path.dirname(__file__))
+    sys.path[:] = [p for p in sys.path if os.path.realpath(p) != folder]
+
+
 def _load_package() -> None:
+    import importlib.util
+
     folder = os.path.dirname(os.path.abspath(__file__))
     spec = importlib.util.spec_from_file_location(
         "qgis_puppeteer",
@@ -32,6 +43,7 @@ def _load_package() -> None:
 
 
 if __name__ == "__main__":
+    _drop_own_folder()
     _load_package()
     from qgis_puppeteer.gateways.mcp import main
 

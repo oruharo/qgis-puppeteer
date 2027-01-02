@@ -31,11 +31,13 @@ import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 from qgis_puppeteer._version import __version__
 from qgis_puppeteer.protocol import (
     PROTOCOL_VERSION,
+    SUPPORTED_FEATURES,
     SUPPORTED_PROTOCOL,
     Bye,
     Error,
@@ -48,6 +50,7 @@ from qgis_puppeteer.protocol import (
     UpdateInfo,
     error_code_value,
 )
+from qgis_puppeteer.qgis_tools.source_secrets import mask_secrets
 
 logger = logging.getLogger("qgis_puppeteer.worker_state")
 
@@ -179,6 +182,12 @@ class WorkerState:
     instance_id: str | None = None
     # 切断後、次回接続で resume を試みるために保持する
     previous_instance_id: str | None = None
+    # 動き始めた時刻。つなぎ直しても変わらない（Hub が、後から起動した方を見分ける）
+    started_at: str = field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    )
+    # 最後に Hub へ伝えた project。返事を待つ間に開いたプロジェクトを伝え忘れないため
+    reported_project: str | None = None
     # request の deadline と比べる時計（Unix 時刻・秒）。テストで差し替える
     clock: Callable[[], float] = field(default=time.time, repr=False)
 
@@ -267,6 +276,7 @@ class WorkerState:
         `previous_instance_id` がセットされていれば resume 要求として送られる。
         ``nonce`` / ``proof`` / ``protocol_version`` は挨拶（hello への答え）で決まる。
         """
+        self.reported_project = self.config.project
         return RegisterRequest(
             id=msg_id,
             role=Role.WORKER,
@@ -278,10 +288,12 @@ class WorkerState:
             pid=self.config.pid,
             label=self.config.label,
             project=self.config.project,
+            started_at=self.started_at,
             previous_instance_id=self.previous_instance_id,
             launch_token=self.config.launch_token,
             conflict_policy=self.config.conflict_policy,
             source_fingerprint=_own_fingerprint(),
+            features=SUPPORTED_FEATURES,
         )
 
     def on_register_ack(self, ack: RegisterAck) -> None:
@@ -366,13 +378,15 @@ class WorkerState:
 
         try:
             result = handler(req.params)
-        except Exception as e:
+        except BaseException as e:
+            # ハンドラは QGIS の GUI スレッドで動く。SystemExit や KeyboardInterrupt が
+            # 抜けると、QGIS が終わるか、応答が返らない
             return Response(
                 id=req.id,
                 ok=False,
                 error=Error(
                     code=ErrorCode.WORKER_EXECUTION_ERROR,
-                    message=str(e),
+                    message=mask_secrets(str(e)) or type(e).__name__,
                     details={"type": type(e).__name__},
                 ),
             )
@@ -432,9 +446,10 @@ def register_failure_reason(error: Error | None) -> str:
     """``register_failed`` に載せる理由。``details["reason"]`` があれば添える。
 
     例: ``label_conflict`` / ``label_conflict: too_long`` / ``launch_abandoned``（#16）。
-    版が合わなければ、Hub の版を添えて「版を合わせて」と言う。古い Hub は、QGIS を
-    全部閉じてから 30 秒残る（落ちた QGIS があれば 90 秒）ので、すぐに起動し直すと
-    また断られる。それも伝える。
+    版が合わなければ、Hub の版を添えて「版を合わせて」と言う。古い Hub は、つないで
+    いる QGIS・Claude（MCP gateway）・スクリプトが全部いなくなってから 30 秒残る（落ちた
+    QGIS があれば 90 秒）ので、QGIS だけ閉じても、すぐに起動し直しても、また断られる。
+    それも伝える。
     """
     if error is None:
         return "unknown"
@@ -445,7 +460,7 @@ def register_failure_reason(error: Error | None) -> str:
         return (
             f"{code}: the Hub runs qgis-puppeteer {hub_version or '(unknown)'} and this "
             f"plugin is {__version__}; install the same version, close every QGIS, "
-            "wait 1 minute, then start again"
+            "Claude session and script that uses the Hub, wait 1 minute, then start again"
         )
     detail = error.details.get("reason") if isinstance(error.details, dict) else None
     return f"{code}: {detail}" if detail else code

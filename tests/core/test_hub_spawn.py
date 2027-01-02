@@ -289,14 +289,14 @@ class TestTrySpawnHub:
         assert killed == [fake]
 
     def test_passes_env_to_popen(self, tmp_path: Path) -> None:
-        """`env=` が subprocess.Popen の kwargs に正しく渡ること（プラグインの PYTHONPATH）。"""
+        """`env=` が subprocess.Popen の kwargs に正しく渡ること。"""
         captured: dict[str, Any] = {}
 
         def fake_popen(*_args: Any, **kwargs: Any) -> _FakePopen:
             captured.update(kwargs)
             return _FakePopen(exit_code=0)
 
-        custom_env = {"FOO": "bar", "PYTHONPATH": "/custom/path"}
+        custom_env = {"FOO": "bar"}
         with pytest.raises(HubStartupError):
             try_spawn_hub(
                 hub_file=tmp_path / "hub.json",
@@ -304,10 +304,13 @@ class TestTrySpawnHub:
                 find_hub=_FakeFinder(),
                 env=custom_env,
             )
-        assert captured.get("env") == custom_env
+        assert custom_env.items() <= captured["env"].items()
 
-    def test_omits_env_when_none(self, tmp_path: Path) -> None:
-        """`env=None` のとき Popen の kwargs に env キーが含まれない（親環境を継承）。"""
+    def test_inherits_the_environment_when_none(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """`env=None` のときは親の環境を継ぐ。"""
+        monkeypatch.setenv("MY_CUSTOM_VAR", "keep-me")
         captured: dict[str, Any] = {}
 
         def fake_popen(*_args: Any, **kwargs: Any) -> _FakePopen:
@@ -316,7 +319,7 @@ class TestTrySpawnHub:
 
         with pytest.raises(HubStartupError):
             try_spawn_hub(hub_file=tmp_path / "hub.json", popen=fake_popen, find_hub=_FakeFinder())
-        assert "env" not in captured
+        assert captured["env"]["MY_CUSTOM_VAR"] == "keep-me"
 
     def test_closes_log_file_on_parent_side(self, tmp_path: Path) -> None:
         """`log_file` を渡した場合、親側のハンドルは Popen 直後に閉じられる。"""

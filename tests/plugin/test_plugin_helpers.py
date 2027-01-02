@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 import pytest
+from qgis_puppeteer.launcher import ENV_CLOSE_IF_UNREGISTERED
 from qgis_puppeteer.qgis_plugin import plugin_helpers as ph
 
 # ==============================================================
@@ -185,6 +186,18 @@ class TestResolveHubPython:
 
         assert ph._resolve_hub_python() == sibling
 
+    def test_5_python_inside_the_macos_app(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        macos = tmp_path / "QGIS.app" / "Contents" / "MacOS"
+        python = macos / "bin" / "python3"
+        python.parent.mkdir(parents=True)
+        python.write_text("")
+        (macos / "QGIS").write_text("")
+        monkeypatch.setattr("sys.executable", str(macos / "QGIS"))
+
+        assert ph._resolve_hub_python() == python
+
     def test_returns_none_when_nothing_found(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -221,11 +234,11 @@ class TestPackageRoot:
 
 
 class TestBuildHubSpawnCommand:
-    def test_uses_bootstrap_script(self) -> None:
+    def test_uses_bootstrap_script(self, tmp_path: Path) -> None:
         # `-m qgis_puppeteer.hub` ではなく bootstrap の絶対パスを渡す。
         # python-qgis-ltr.bat 経由だと PYTHONPATH が wipe されるため。
-        python = Path("/usr/bin/python3")
-        hub_file = Path("/run/hub.json")
+        python = tmp_path / "python3"
+        hub_file = tmp_path / "hub.json"
         cmd = ph._build_hub_spawn_command(python, hub_file)
         assert cmd[0] == str(python)
         assert cmd[1] == str(ph._HUB_BOOTSTRAP)
@@ -255,7 +268,7 @@ class TestBuildHubSpawnEnv:
         # 親プロセスの sys.path をそのまま env に詰めるのが新仕様。
         # PYTHONPATH は QGIS の python-qgis-ltr.bat が消去するため、
         # 独自 env QPUPPETEER_HUB_EXTRA_SYSPATH 経由で伝達する。
-        sentinel = "/__sentinel_path__/qgis_puppeteer_test"
+        sentinel = os.path.abspath("/__sentinel_path__/qgis_puppeteer_test")
         monkeypatch.syspath_prepend(sentinel)
         env = ph._build_hub_spawn_env()
 
@@ -513,19 +526,21 @@ class TestShouldCloseAfterRegisterFailure:
     def test_started_for_a_test_and_never_registered(self) -> None:
         from qgis_puppeteer.qgis_plugin.plugin_helpers import should_close_after_register_failure
 
-        assert should_close_after_register_failure(None, {"QPUPPETEER_LAUNCH_TOKEN": "lt-1"})
+        assert should_close_after_register_failure(None, {ENV_CLOSE_IF_UNREGISTERED: "1"})
 
     def test_a_refused_reconnect_does_not_close_a_qgis_in_use(self) -> None:
         """Hub が起動し直した後のつなぎ直しを断られても、テストの途中の QGIS は閉じない。"""
         from qgis_puppeteer.qgis_plugin.plugin_helpers import should_close_after_register_failure
 
-        assert not should_close_after_register_failure("w-1", {"QPUPPETEER_LAUNCH_TOKEN": "lt-1"})
+        assert not should_close_after_register_failure("w-1", {ENV_CLOSE_IF_UNREGISTERED: "1"})
 
     def test_a_qgis_started_by_a_person_never_closes(self) -> None:
         from qgis_puppeteer.qgis_plugin.plugin_helpers import should_close_after_register_failure
 
         assert not should_close_after_register_failure(None, {})
-        assert not should_close_after_register_failure(None, {"QPUPPETEER_LAUNCH_TOKEN": ""})
+        assert not should_close_after_register_failure(None, {ENV_CLOSE_IF_UNREGISTERED: "0"})
+        # launcher で起こした QGIS にも token は付く
+        assert not should_close_after_register_failure(None, {"QPUPPETEER_LAUNCH_TOKEN": "lt-1"})
 
 
 class TestWantsQtDialogs:

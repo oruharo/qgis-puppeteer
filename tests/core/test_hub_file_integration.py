@@ -97,6 +97,18 @@ class TestHubFileLifecycle:
         hub.stop()
         assert read_hub_file(hub_file).token == "someone-else"
 
+    def test_a_deleted_hub_file_is_written_again(self, tmp_path: Path) -> None:
+        hub_file = tmp_path / "hub.json"
+        hub = Hub(port=_get_free_port(), hub_file=hub_file)
+        hub.start()
+        try:
+            before = read_hub_file(hub_file)
+            hub_file.unlink()
+            hub._on_sweep()
+            assert read_hub_file(hub_file) == before
+        finally:
+            hub.stop()
+
     def test_an_unwritable_hub_file_stops_listening(self, tmp_path: Path) -> None:
         """Hub ファイルを書けなければ、誰もつなげないので listen をやめて知らせる。"""
         blocker = tmp_path / "a-file"

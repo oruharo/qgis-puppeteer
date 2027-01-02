@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -42,7 +44,7 @@ class TestRunning:
         code, (script, args, isolated) = _run(path, "--x", "a b")
         assert Path(str(script)) == Path(mine.script)
         assert args == ["--x", "a b"]
-        assert isolated == 1
+        assert isolated == (1 if sys.platform == "win32" else 0)
         assert code == 7  # gateway の終了コードがそのまま返る
 
     @pytest.mark.parametrize("name", ODD_FOLDERS)
@@ -51,6 +53,92 @@ class TestRunning:
         path = tmp_path / "mcp.cmd"
         mcp_launcher.update_launcher(path, mine)
         assert mcp_launcher.read_target(path) == mine
+
+
+class TestPosix:
+    """macOS と Linux の起動ファイル。sh があれば、Windows でも動かして確かめる。"""
+
+    @pytest.mark.parametrize("platform", ["darwin", "linux"])
+    def test_does_not_isolate_python(self, platform: str) -> None:
+        """macOS の QGIS の python3 は PYTHONHOME を入れて本体を起こすので、-I では動かない。"""
+        target = LauncherTarget("/Applications/QGIS.app/bin/python3", "/p q/boot.py", "1.0")
+        text = mcp_launcher.render_launcher(target, platform).decode()
+        assert text.startswith("#!/bin/sh\n")
+        assert text.endswith("exec /Applications/QGIS.app/bin/python3 -s '/p q/boot.py' \"$@\"\n")
+        assert "unset PYTHONHOME PYTHONPATH " in text
+
+    def test_windows_still_isolates_python(self) -> None:
+        target = LauncherTarget("C:\\python.exe", "C:\\boot.py", "1.0")
+        assert b'" -I "' in mcp_launcher.render_launcher(target, "win32")
+
+    @pytest.mark.skipif(shutil.which("sh") is None, reason="needs sh")
+    def test_a_python_that_sets_its_own_home_works(self, tmp_path: Path) -> None:
+        """利用者の PYTHON* は消え、包みの入れた PYTHONHOME は届き、フォルダの中は隠さない。"""
+        plugin = _fake_plugin(tmp_path / "plugin")
+        planted = tmp_path / "planted"
+        planted.mkdir()
+        (planted / "json.py").write_text("raise RuntimeError('planted')")
+        python = tmp_path / "python3"
+        home = Path(sys.base_prefix).as_posix()
+        python.write_text(
+            f"#!/bin/sh\nexport PYTHONHOME={shlex.quote(home)}\n"
+            f'exec {shlex.quote(Path(sys.executable).as_posix())} "$@"\n',
+            newline="\n",
+        )
+        python.chmod(0o700)
+        target = LauncherTarget(python.as_posix(), (plugin / "_mcp_bootstrap.py").as_posix(), "1")
+        launcher = tmp_path / "mcp"
+        launcher.write_bytes(mcp_launcher.render_launcher(target, "linux"))
+        env = {**os.environ, "PYTHONHOME": str(planted), "PYTHONPATH": str(planted)}
+        r = subprocess.run(
+            [str(shutil.which("sh")), launcher.as_posix(), "--x", "a b"],
+            env=env,
+            capture_output=True,
+            timeout=60,
+        )
+        assert r.returncode == 7, r.stderr
+        seen = json.loads(r.stdout)
+        assert seen["args"] == ["--x", "a b"]
+        assert Path(seen["home"]) == Path(home)
+        assert str(planted) not in seen["path"]
+
+
+def _fake_plugin(folder: Path) -> Path:
+    """本物の bootstrap と、見えたものを書き出す偽の gateway を置く。
+
+    標準ライブラリと同じ名前のモジュールも置く。これが読まれたら落ちる。
+    """
+    real = Path(mcp_launcher.__file__).resolve().parent.parent / "_mcp_bootstrap.py"
+    (folder / "gateways").mkdir(parents=True)
+    shutil.copy(real, folder)
+    (folder / "__init__.py").write_text("")
+    (folder / "gateways" / "__init__.py").write_text("")
+    for name in ("json", "importlib", "asyncio"):
+        (folder / f"{name}.py").write_text(f"raise RuntimeError('{name} of the plugin folder')")
+    (folder / "gateways" / "mcp.py").write_text(
+        "import asyncio, json, os, sys\n"
+        "def main():\n"
+        "    home = os.environ.get('PYTHONHOME')\n"
+        "    seen = {'args': sys.argv[1:], 'path': sys.path, 'home': home}\n"
+        "    print(json.dumps(seen))\n"
+        "    return 7\n"
+    )
+    return folder
+
+
+@pytest.mark.parametrize("flag", ["-I", "-s"])
+def test_the_bootstrap_hides_its_own_folder(tmp_path: Path, flag: str) -> None:
+    """-I を付けられない Python でも、プラグインのフォルダは標準ライブラリを隠さない。"""
+    plugin = _fake_plugin(tmp_path / "plugin")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+    r = subprocess.run(
+        [sys.executable, flag, str(plugin / "_mcp_bootstrap.py")],
+        env=env,
+        capture_output=True,
+        timeout=60,
+    )
+    assert r.returncode == 7, r.stderr
+    assert str(plugin) not in json.loads(r.stdout)["path"]
 
 
 class TestUpdating:

@@ -53,7 +53,7 @@ See [ADR-0001](architecture/0001-qgis-puppeteer-architecture.md) for full design
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `QPUPPETEER_HUB_FILE` | `%LOCALAPPDATA%\qgis_puppeteer\hub.json` (Windows), `$XDG_RUNTIME_DIR/qgis_puppeteer/hub.json` or `~/.local/state/qgis_puppeteer/hub.json` (POSIX) | The Hub file: where the Hub writes its address and token, and where QGIS and clients read them. When set, the QGIS plugin does not start a Hub itself — it waits for the Hub that writes this file |
+| `QPUPPETEER_HUB_FILE` | `%LOCALAPPDATA%\qgis_puppeteer\hub.json` (Windows), `$XDG_RUNTIME_DIR/qgis_puppeteer/hub.json` (POSIX; without that variable, `/run/user/<uid>` if it is yours, else `~/.local/state`) | The Hub file: where the Hub writes its address and token, and where QGIS and clients read them. When set, the QGIS plugin does not start a Hub itself — it waits for the Hub that writes this file |
 | `QPUPPETEER_HUB_LOG_FILE` | `hub.spawn.log` next to the Hub file | Where the output of a Hub the QGIS plugin starts goes |
 | `QPUPPETEER_WORKER_LABEL` | — | Self-reported label (auto-assigned if empty) |
 | `QPUPPETEER_TRUSTED_MODE` | unset | If `1`, bypass `execute_python` confirm step (CI / E2E) |

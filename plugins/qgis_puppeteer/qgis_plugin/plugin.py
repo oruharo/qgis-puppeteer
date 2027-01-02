@@ -41,6 +41,7 @@ from qgis.PyQt.QtCore import (
 from qgis.PyQt.QtWidgets import QAction, QApplication
 
 from qgis_puppeteer.hub_file import resolve_hub_file_path
+from qgis_puppeteer.qgis_tools.source_secrets import mask_secrets
 from qgis_puppeteer.worker import Worker
 
 from . import mcp_launcher
@@ -110,6 +111,7 @@ class QgisPuppeteerPlugin:
         self.iface = iface
         self._worker: Worker | None = None
         self._instance_id: str | None = None
+        self._keeps_launcher: bool = False
         self._about_to_quit_hooked: bool = False
         self._project_signal_hooked: bool = False
         self._menu_actions: list[Any] = []
@@ -205,9 +207,11 @@ class QgisPuppeteerPlugin:
         self._start_dialog_handler_polling()
 
         # Claude の設定に書く固定の起動ファイル（ADR-0008 D4）。持ち主が別にいる QGIS
-        # （pytest が起こしたものなど）は、ふだん使う Claude のつなぎ先を変えない
-        if not external_owner:
-            mcp_launcher.refresh_launcher()
+        # （pytest が起こしたものなど）は、ふだん使う Claude のつなぎ先を変えない。
+        # ここでは使えないときに直すだけで、新しい版へ向け直すのは登録できてから
+        self._keeps_launcher = not external_owner
+        if self._keeps_launcher:
+            mcp_launcher.refresh_launcher(take_over=False)
         self._add_menu()
 
     # ------------------------------------------------------------
@@ -368,6 +372,9 @@ class QgisPuppeteerPlugin:
         self._stop_dialog_handler_polling()
         self._remove_menu()
         self._close_worker()
+        from qgis_puppeteer.qgis_tools import exception_recorder
+
+        exception_recorder.uninstall_excepthook()
 
     # ------------------------------------------------------------
     # 内部：Dialog handler polling
@@ -470,7 +477,12 @@ class QgisPuppeteerPlugin:
         self._worker.update_project(self._current_project_path())
 
     def _current_project_path(self) -> str | None:
-        """現在開いている QGIS プロジェクトのファイルパスを取得する。"""
+        """現在開いている QGIS プロジェクトの場所（ファイルのパスか、データベースの URI）。
+
+        データベースに保存したプロジェクトの ``fileName()`` は、接続のパスワードを含む URI
+        になる（``QgsPostgresProjectStorage::encodeUri``）。ここで返したものは Hub の一覧・
+        ログ・診断に出るので、先に伏せる。
+        """
         try:
             from qgis.core import (  # type: ignore[import-not-found]
                 QgsProject,
@@ -478,7 +490,7 @@ class QgisPuppeteerPlugin:
         except ImportError:
             return None
         path = QgsProject.instance().fileName()
-        return path if path else None
+        return mask_secrets(str(path)) if path else None
 
     def _hook_about_to_quit(self) -> None:
         """`QgsApplication.aboutToQuit` に graceful close を接続する。"""
@@ -543,6 +555,9 @@ class QgisPuppeteerPlugin:
     # ------------------------------------------------------------
 
     def _on_registered(self, instance_id: str) -> None:
+        # 起動ファイルの向け直しは、最初の登録のときだけ（つなぎ直しのたびにはしない）
+        if self._instance_id is None and self._keeps_launcher:
+            mcp_launcher.refresh_launcher()
         self._instance_id = instance_id
         logger.info("QGIS Puppeteer registered as %s", instance_id)
         self._show_message(f"QGIS Puppeteer: {instance_id}")
@@ -552,7 +567,10 @@ class QgisPuppeteerPlugin:
 
     def _on_register_failed(self, reason: str) -> None:
         logger.warning("QGIS Puppeteer register failed: %s", reason)
-        self._show_message(f"QGIS Puppeteer: register failed ({reason})", warning=True)
+        # Worker はもうつなぎ直さない。利用者が直すまで使えないので、閉じるまで残す
+        self._show_message(
+            f"QGIS Puppeteer: register failed ({reason})", warning=True, until_closed=True
+        )
         if should_close_after_register_failure(self._instance_id, os.environ):
             self._close_unwanted_qgis(reason)
 
@@ -582,8 +600,13 @@ class QgisPuppeteerPlugin:
         logger.warning("QGIS Puppeteer Hub startup failed: %s", detail)
         self._show_message(f"QGIS Puppeteer: Hub startup failed ({detail})", warning=True)
 
-    def _show_message(self, text: str, *, warning: bool = False) -> None:
-        """QGIS のメッセージバーに通知する（iface が利用可能な場合のみ）。"""
+    def _show_message(
+        self, text: str, *, warning: bool = False, until_closed: bool = False
+    ) -> None:
+        """QGIS のメッセージバーに通知する（iface が利用可能な場合のみ）。
+
+        5 秒で消える。``until_closed`` なら、利用者が閉じるまで残す。
+        """
         try:
             from qgis.core import Qgis  # type: ignore[import-not-found]
 
@@ -591,7 +614,8 @@ class QgisPuppeteerPlugin:
             mbar = getattr(self.iface, "messageBar", None)
             if mbar is None:
                 return
-            mbar().pushMessage("QGIS Puppeteer", text, level=level, duration=5)
+            duration = 0 if until_closed else 5  # 0 は「消えない」
+            mbar().pushMessage("QGIS Puppeteer", text, level=level, duration=duration)
         except Exception:  # pragma: no cover - ランタイム環境差
             logger.debug("Could not show message bar", exc_info=True)
 
