@@ -1,0 +1,180 @@
+{
+  "options": {
+    "--qgis-bin": "None",
+    "--qgis-python": "None",
+    "--qgis-args": "None",
+    "--qgis-command": "None",
+    "--qgis-hub-address": "None",
+    "--env": "None",
+    "--list-envs": "False",
+    "--env-strict": "False"
+  },
+  "settings": {
+    "qgis_args": "('args', [])",
+    "qgis_auto_fresh_after_failure": "('string', 'false')",
+    "qgis_bin": "('string', '')",
+    "qgis_command": "('args', [])",
+    "qgis_diag_capture_screenshots": "('string', 'true')",
+    "qgis_diag_dir": "('string', 'outputs/diagnostics')",
+    "qgis_fail_on_message_level": "('string', '')",
+    "qgis_fail_on_uncaught_exception": "('string', 'true')",
+    "qgis_leftover_fail": "('args', [])",
+    "qgis_leftover_warn": "('args', [])",
+    "qgis_message_allowlist": "('linelist', [])",
+    "qgis_python": "('string', '')",
+    "qgis_startup_timeout": "('string', '60.0')"
+  },
+  "markers": [
+    "fresh_qgis",
+    "qgis_allow_message",
+    "qgis_env",
+    "qgis_leftover_expected",
+    "qgis_restart_before"
+  ],
+  "fixtures": {
+    "_per_test_action_recorder": {
+      "scope": "function",
+      "needs": [
+        "request",
+        "action_recorder",
+        "pytestconfig"
+      ]
+    },
+    "_qgis_leftover_check": {
+      "scope": "function",
+      "needs": [
+        "request"
+      ]
+    },
+    "_qgis_routing": {
+      "scope": "function",
+      "needs": [
+        "request"
+      ]
+    },
+    "action_recorder": {
+      "scope": "session",
+      "needs": []
+    },
+    "automation_client": {
+      "scope": "session",
+      "needs": [
+        "pytestconfig",
+        "hub_process",
+        "hub_file",
+        "action_recorder"
+      ]
+    },
+    "hub_file": {
+      "scope": "session",
+      "needs": [
+        "tmp_path_factory"
+      ]
+    },
+    "hub_process": {
+      "scope": "session",
+      "needs": [
+        "pytestconfig",
+        "hub_file"
+      ]
+    },
+    "hub_ready": {
+      "scope": "session",
+      "needs": [
+        "pytestconfig",
+        "automation_client",
+        "qgis_process"
+      ]
+    },
+    "qgis": {
+      "scope": "function",
+      "needs": [
+        "request",
+        "pytestconfig",
+        "automation_client",
+        "hub_ready",
+        "qgis_process"
+      ]
+    },
+    "qgis_process": {
+      "scope": "session",
+      "needs": [
+        "pytestconfig",
+        "automation_client"
+      ]
+    },
+    "qgis_startup_messages": {
+      "scope": "function",
+      "needs": [
+        "request",
+        "qgis"
+      ]
+    }
+  },
+  "autouse": [
+    "_per_test_action_recorder",
+    "_qgis_leftover_check",
+    "_qgis_routing"
+  ],
+  "hooks": {
+    "pytest_addhooks": [
+      {}
+    ],
+    "pytest_addoption": [
+      {}
+    ],
+    "pytest_collection_modifyitems": [
+      {}
+    ],
+    "pytest_configure": [
+      {}
+    ],
+    "pytest_fixture_post_finalizer": [
+      {}
+    ],
+    "pytest_fixture_setup": [
+      {
+        "hookwrapper": true
+      }
+    ],
+    "pytest_runtest_call": [
+      {
+        "hookwrapper": true
+      }
+    ],
+    "pytest_runtest_makereport": [
+      {
+        "hookwrapper": true
+      }
+    ],
+    "pytest_runtest_setup": [
+      {}
+    ],
+    "pytest_runtest_teardown": [
+      {
+        "tryfirst": true
+      }
+    ],
+    "pytest_sessionfinish": [
+      {
+        "tryfirst": true
+      }
+    ],
+    "pytest_sessionstart": [
+      {}
+    ],
+    "pytest_terminal_summary": [
+      {}
+    ],
+    "pytest_testnodedown": [
+      {
+        "optionalhook": true
+      }
+    ],
+    "pytest_unconfigure": [
+      {
+        "trylast": true
+      }
+    ]
+  }
+}
