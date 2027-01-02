@@ -1,6 +1,6 @@
 # ADR-0008: MCP gateway を QGIS プラグインだけで動かす
 
-- **Status**: Accepted（実装済み。Claude Desktop・macOS・Linux では未確認。「まだ確かめていないこと」）
+- **Status**: Accepted（実装済み。macOS と Linux の本物の QGIS では未確認。「まだ確かめていないこと」）
 - **Date**: 2027-01-01
 - **Deciders**: qgis-puppeteer maintainers
 - **Related**:
@@ -226,12 +226,10 @@ pytest は QGIS の外の Python で動く。そこで、プラグインに `for
 
 ## まだ確かめていないこと
 
-Windows の QGIS 3.34・3.44・4.4 と、公式の SDK のクライアント・Claude Code からの接続は
-確かめた。次が通らなければ、この ADR を見直す。
+Windows の QGIS 3.34・3.44・4.4 と、公式の SDK のクライアント・Claude Code・Claude Desktop の
+チャットからの利用は確かめた（設定では `cmd /c` を通す。`.cmd` を直接は起こせないクライアントが
+あるため）。次が通らなければ、この ADR を見直す。
 
-- Claude との会話の中で、モデルがツールを呼ぶところ（試したのは接続とツールの一覧まで）
-- Claude Desktop が起動ファイルを起こせること（設定では `cmd /c` を通す。`.cmd` を直接は
-  起こせないクライアントがあるため）
 - macOS と Linux での、QGIS の Python の見つけ方と起動ファイル
 
 ## 実装の順番

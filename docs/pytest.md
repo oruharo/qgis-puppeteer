@@ -210,8 +210,12 @@ ends with the test: the next test's `qgis` goes to the session QGIS again.
 
 ```python
 def test_login(qgis):
-    # Open project, modal appears
-    qgis.execute_python("QgsProject.instance().read('test_project.qgs')")
+    # Opening the project shows a modal dialog. Open it from a timer: read() itself does not
+    # return until the dialog is closed, and execute_python() would time out waiting for it.
+    qgis.execute_python("""
+from qgis.PyQt.QtCore import QTimer
+QTimer.singleShot(0, lambda: QgsProject.instance().read("C:/path/to/test_project.qgs"))
+""")
     qgis.wait_for_modal(title_contains="Login")
 
     # Operate inside the modal (auto-wait built into Locator)

@@ -95,7 +95,7 @@ def test_login(qgis):
 - [Label lifecycle & stable identity (ADR-0005)](docs/architecture/0005-label-lifecycle-and-stable-identity.md) — *Accepted*: same-label restart as a first-class flow; pid-independent instance_id; `launch_token` correlation; supersedes ADR-0001 §5 label/identity rules
 - [Hub authentication & remote clients (ADR-0006)](docs/architecture/0006-hub-authentication-and-remote-clients.md) — *Accepted*: the Hub file and token, the hello/proof greeting (protocol 2), tolerant decoding, and clients on other machines over TLS (`--listen`)
 - [MCP gateway in the plugin (ADR-0008)](docs/architecture/0008-mcp-gateway-in-the-plugin.md) — the gateway runs on QGIS's own Python, with its own small MCP server and WebSocket client
-- [User input & setup (ADR-0007)](docs/architecture/0007-user-input-and-setup.md) — *Accepted, not yet implemented*: `fill` / `select` / `check` / `uncheck` go the way a person does, so the app's user-only signals fire; `set_value` sets up preconditions; one MCP tool per Locator method
+- [User input & setup (ADR-0007)](docs/architecture/0007-user-input-and-setup.md) — *Accepted*: `fill` / `select` / `check` / `uncheck` go the way a person does, so the app's user-only signals fire; `set_value` sets up preconditions; one MCP tool per Locator method
 
 ## Roadmap
 

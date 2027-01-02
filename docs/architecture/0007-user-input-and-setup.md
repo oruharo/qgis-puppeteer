@@ -1,6 +1,6 @@
 # ADR-0007: 値の入れ方を「人の操作」と「状況作り」に分ける
 
-- **Status**: Accepted（未実装。実装は順に入れる）
+- **Status**: Accepted（実装済み）
 - **Date**: 2026-11-05
 - **Deciders**: qgis-puppeteer maintainers
 - **Related**:
