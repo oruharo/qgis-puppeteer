@@ -1,118 +1,69 @@
-# qgis-puppeteer
+# QGIS Puppeteer
 
-> Control QGIS from Claude Desktop and pytest via WebSocket.
+> Control a running QGIS from Claude, pytest and Python scripts.
 
 [![CI](https://github.com/oruharo/qgis-puppeteer/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/oruharo/qgis-puppeteer/actions/workflows/ci.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL_3.0_or_later-blue.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+[![QGIS 3.34+ and 4](https://img.shields.io/badge/QGIS-3.34%2B%20and%204-589632.svg)](https://qgis.org/)
 
-## What is this?
+- **Let Claude work in QGIS**: list layers, select features, operate dialogs, take map images,
+  run Python code that you allowed.
+- **Test your QGIS plugin from the outside**: pytest starts QGIS, clicks and types as a person
+  does, waits for the screen, and leaves screenshots and logs when a test fails.
+- **Automate QGIS from a script**, one QGIS or several at the same time.
 
-`qgis-puppeteer` is a remote-control framework for QGIS:
+Everything is in one QGIS plugin. It needs QGIS 3.34 or later and nothing else in QGIS.
 
-- **Claude Desktop / MCP integration** — let LLM agents control QGIS via the [Model Context Protocol](https://modelcontextprotocol.io/)
-- **pytest E2E testing** — write Playwright-style E2E tests for QGIS plugins, including modal dialogs
-- **Multi-instance support** — operate multiple QGIS processes from a single Hub
-- **Direct Python API** — embed QGIS automation in any script
-
-## Architecture
-
-![Architecture overview](docs/architecture/assets/readme-architecture.svg)
-
-See [docs/architecture/0001-qgis-puppeteer-architecture.md](docs/architecture/0001-qgis-puppeteer-architecture.md) for full design (with the detailed diagram at [docs/architecture/assets/0001-architecture.svg](docs/architecture/assets/0001-architecture.svg)).
-
-## What is in the plugin
-
-The QGIS plugin folder [`plugins/qgis_puppeteer/`](plugins/qgis_puppeteer/) is the whole product:
-
-| Part | Role |
-|---|---|
-| `qgis_puppeteer` (the folder itself) | Core: Hub / Worker / Client / MCP gateway (no dependencies) |
-| `qgis_plugin/` | The QGIS side: menu, and the Worker in the running QGIS |
-| `for_python/pytest_qgis_puppeteer/` | Pytest plugin for E2E testing QGIS |
+![A Hub connects Claude, pytest and scripts with one or more QGIS](docs/images/architecture.svg)
 
 ## Quick start
 
-The QGIS plugin is the only thing of this project that you install, for Claude, for pytest and
-for your own scripts.
+Install the plugin: copy `plugins/qgis_puppeteer/` into the plugin folder of your QGIS profile,
+keeping the folder name, and enable *QGIS Puppeteer* in the Plugin Manager. On Debian and Ubuntu,
+install the package `python3-pyqt5.qtwebsockets` too. Then choose what you need from the menu
+*Plugins → QGIS Puppeteer*:
 
-### For Claude Desktop users
+![The menu copies the settings for Claude Desktop, Claude Code and pytest](docs/images/plugin-menu.png)
 
-Everything Claude needs is in the QGIS plugin. You do not need Python, pip or uv.
+### Claude
 
-1. Install the QGIS Puppeteer plugin: copy `plugins/qgis_puppeteer/`
-   into your QGIS plugin directory, keeping the folder name `qgis_puppeteer`, and enable
-   "QGIS Puppeteer" in the Plugin Manager (the QGIS Plugin Repository entry will be added
-   once the project is tagged).
-2. In QGIS, choose *Plugins → QGIS Puppeteer → Copy Claude Desktop configuration* and paste
-   the result into `claude_desktop_config.json` (if the file already has `mcpServers`, add
-   only the `qgis-puppeteer` entry to it). For Claude Code, choose *Copy Claude Code command*
-   and run what it copied.
-3. Restart Claude Desktop.
+1. Choose *Copy Claude Desktop configuration*, paste it into `claude_desktop_config.json`, and
+   restart Claude Desktop. For Claude Code, choose *Copy Claude Code command* and run it.
+2. With QGIS open, ask Claude: "List the layers in QGIS."
 
-Done. Claude can now call tools like `mcp__qgis-puppeteer__qgis_list_layers`.
+### pytest
 
-The configuration names one launcher file outside the QGIS profiles, and the plugin keeps that
-file pointing at an installed copy of itself, so adding or removing QGIS versions and profiles
-does not break it.
+1. Run `pip install pytest` in the Python environment of your tests (Python 3.10 or later).
+2. Choose *Copy pytest setup command* and run it once in that environment.
+3. Name your QGIS in `pyproject.toml`:
 
-To reach a QGIS on another machine, or the one on Windows from WSL, see the
-[User Guide](docs/user-guide.md).
+   ```toml
+   [tool.pytest.ini_options]
+   qgis_bin = "C:/Program Files/QGIS 3.34.6/bin/qgis-ltr-bin.exe"
+   ```
 
-### For pytest E2E testing
+4. Write a test:
 
-1. Install the QGIS Puppeteer plugin as above.
-2. Install pytest in your project's Python environment (`pip install pytest`).
-3. In QGIS, choose *Plugins → QGIS Puppeteer → Copy pytest setup command*, and run what it
-   copied in that environment, once. It lets the environment read the plugin's `for_python`
-   folder; nothing is downloaded or copied, and updating the plugin updates both sides.
-
-In your project's `pyproject.toml`:
-```toml
-[tool.pytest.ini_options]
-qgis_bin = "C:/Program Files/QGIS 3.34.6/bin/qgis-ltr-bin.exe"
-```
-
-Write a test:
-```python
-def test_login(qgis):
-    qgis.locator({"object_name": "username"}).fill("user")
-    qgis.locator({"object_name": "password"}).fill("pass")
-    qgis.locator({"object_name": "login_btn"}).click()
-    qgis.wait_for_modal_closed(timeout_s=5.0)
-    assert qgis.locator({"object_name": "status"}).get_text() == "OK"
-```
+   ```python
+   def test_login(qgis):
+       qgis.locator({"object_name": "username"}).fill("user")
+       qgis.locator({"object_name": "password"}).fill("pass")
+       qgis.locator({"object_name": "login_btn"}).click()
+       qgis.wait_for_modal_closed(timeout_s=5)
+       assert qgis.locator({"object_name": "status"}).get_text() == "OK"
+   ```
 
 ## Documentation
 
-- **[User Guide](docs/user-guide.md)** — install, quickstarts (Claude Desktop / pytest / Python), selector reference, Locator API, dialog handler, troubleshooting
-- [Pytest plugin](docs/pytest.md) — configuration, test environments, inline spawn, diagnostic bundles
-- [Reference](docs/reference.md) — direct Python usage, commands, environment variables, custom handlers
-- [QGIS Puppeteer Architecture (ADR-0001)](docs/architecture/0001-qgis-puppeteer-architecture.md) — Hub / Worker / WebSocket protocol design
-- [E2E Test Architecture (ADR-0002)](docs/architecture/0002-e2e-test-architecture.md) — Locator, auto-wait, diagnostic bundle, Roadmap
-- [Test Environments (ADR-0003)](docs/architecture/0003-test-environments.md) — declarative QGIS launch configurations per test set (partition model)
-- [Inline spawn helper (ADR-0004)](docs/architecture/0004-inline-qgis-spawn-helper.md) — `spawn_qgis()` context manager for tests where QGIS startup options *are* the test subject
-- [Label lifecycle & stable identity (ADR-0005)](docs/architecture/0005-label-lifecycle-and-stable-identity.md) — *Accepted*: same-label restart as a first-class flow; pid-independent instance_id; `launch_token` correlation; supersedes ADR-0001 §5 label/identity rules
-- [Hub authentication & remote clients (ADR-0006)](docs/architecture/0006-hub-authentication-and-remote-clients.md) — *Accepted*: the Hub file and token, the hello/proof greeting (protocol 2), tolerant decoding, and clients on other machines over TLS (`--listen`)
-- [MCP gateway in the plugin (ADR-0008)](docs/architecture/0008-mcp-gateway-in-the-plugin.md) — the gateway runs on QGIS's own Python, with its own small MCP server and WebSocket client
-- [User input & setup (ADR-0007)](docs/architecture/0007-user-input-and-setup.md) — *Accepted*: `fill` / `select` / `check` / `uncheck` go the way a person does, so the app's user-only signals fire; `set_value` sets up preconditions; one MCP tool per Locator method
-
-## Roadmap
-
-Forward-looking items are tracked in the ADRs:
-
-- ADR-0001 `## Roadmap`: configurable `Origin` allow-list, `qgis_launch_instance` MCP tool, MCP `entry_points` mixin pattern, dynamic handler load/unload
-- ADR-0002 `## Roadmap`: pytest-xdist parallel execution, multi-instance test scenarios, HTML summary reporter, signal-based test handlers, flaky auto-detection
-
-## License
-
-**GPL-3.0-or-later**. See [LICENSE](LICENSE).
+[The documentation](docs/README.md) starts with [Getting started](docs/getting-started.md) and
+has a page for each thing you may want to do.
 
 ## Contributing
 
-Contributions welcome. Please file an issue first for non-trivial changes.
-See [CONTRIBUTING.md](CONTRIBUTING.md) for repository layout, dev setup,
-ADR workflow, and PR conventions.
+Please open an issue before a larger change. [CONTRIBUTING.md](CONTRIBUTING.md) explains the
+repository, the tests and the checks, and [Architecture](docs/architecture.md) how the parts
+work together. [CHANGELOG.md](CHANGELOG.md) lists what changed for users.
 
-A condensed [CHANGELOG](CHANGELOG.md) tracks user-visible changes per
-release.
+## License
+
+[GPL-3.0-or-later](LICENSE)

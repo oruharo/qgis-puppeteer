@@ -1,8 +1,7 @@
 # Coverage config for measuring code that runs INSIDE QGIS during E2E tests.
 #
 # Copy this to your project root as `.coveragerc` (or merge into pyproject's
-# [tool.coverage.*]). See examples/coverage/README.md and the user guide
-# ("E2E カバレッジ計測") for the full flow.
+# [tool.coverage.*]). See examples/coverage/README.md for the full flow.
 
 [run]
 # Each process — the pytest runner AND every spawned QGIS subprocess — writes

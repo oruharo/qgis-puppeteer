@@ -58,7 +58,7 @@
 
     <rect x="580" y="195" width="240" height="80" rx="8" fill="#e3f2fd" stroke="#1565c0" stroke-width="2"/>
     <text x="700" y="222" text-anchor="middle" font-size="13" font-weight="700" fill="#0d47a1">AutomationClient</text>
-    <text x="700" y="240" text-anchor="middle" font-size="10.5" fill="#0d47a1">WebSocket client / sync API</text>
+    <text x="700" y="240" text-anchor="middle" font-size="10.5" fill="#0d47a1">WebSocket client, async API</text>
     <text x="700" y="260" text-anchor="middle" font-size="10" fill="#0d47a1" font-family="ui-monospace, monospace">qgis_puppeteer.AutomationClient</text>
   </g>
 

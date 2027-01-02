@@ -8,8 +8,9 @@ made via issue discussion before code is written.
 
 - **Bug reports / feature requests:** open a [GitHub Issue](https://github.com/oruharo/qgis-puppeteer/issues).
 - **Larger changes (new tools, protocol additions, API changes):** open
-  an issue first to align on the design before sending a PR. Architecture
-  decisions live in [`docs/architecture/`](docs/architecture/) as ADRs.
+  an issue first to align on the design before sending a PR.
+  [`docs/architecture.md`](docs/architecture.md) explains how the parts work
+  together and why.
 
 ## Repository layout
 
@@ -18,10 +19,10 @@ made via issue discussion before code is written.
 | `plugins/qgis_puppeteer/` | The product: the QGIS plugin folder, ready to copy or zip. It holds all the source code |
 | `tests/core/`, `tests/pytest_plugin/`, `tests/plugin/` | Tests for the core, for the pytest plugin, and for the QGIS side and the plugin folder |
 | `scripts/` | Development tools |
-| `docs/` | User guide, reference and ADRs (`docs/architecture/`) |
-| `examples/` | Sample scripts and tests |
+| `docs/` | The user's pages, and the design (`docs/architecture.md`) |
+| `examples/` | Files to copy, such as the coverage setup |
 
-Users install only the QGIS plugin (ADR-0008); nothing is published on PyPI. QGIS imports a
+Users install only the QGIS plugin; nothing is published on PyPI. QGIS imports a
 plugin by its folder name, so the plugin folder *is* the `qgis_puppeteer` package:
 
 - `qgis_plugin/`, `metadata.txt`, `icon.png`: what only QGIS uses. `classFactory`, which QGIS
@@ -148,25 +149,13 @@ uv run pyright
 uv run python scripts/scan_plugin.py
 ```
 
-## ADR workflow
+## Design changes
 
-Anything that changes the WebSocket protocol, the public Python API, the
-pytest plugin's hook semantics, or the QGIS plugin's contract starts as
-an ADR (Architecture Decision Record). The current numbering is:
-
-- ADR-0001: Hub / Worker / WebSocket protocol design
-- ADR-0002: pytest plugin design (Locator, auto-wait, expect, fixtures)
-- ADR-0003: Test environments (partition model)
-- ADR-0004: Inline QGIS spawn helper
-- ADR-0005: Label lifecycle and stable identity
-- ADR-0006: Hub authentication and remote clients
-- ADR-0007: User input and setup
-- ADR-0008: MCP gateway in the QGIS plugin
-
-ADRs progress through `Proposed` → `Accepted`. Open an issue (or PR
-against the ADR file) to propose a new one. Keep ADRs focused on
-architecture trade-offs rather than implementation detail; reference
-implementations live in code, not in ADRs.
+Open an issue first for anything that changes the WebSocket protocol, the
+public Python API, the pytest plugin's hooks, fixtures and options, or what
+other QGIS plugins rely on. Update [`docs/architecture.md`](docs/architecture.md)
+in the same PR: it describes the present design and its reasons, not the
+history.
 
 ## Commit messages
 
@@ -188,8 +177,8 @@ non-obvious. Keep summary lines under ~72 characters.
 - Target the `dev` branch. `main` tracks released versions.
 - One logical change per PR. Squash before merge if the PR has commit
   noise.
-- All CI jobs must be green (Ubuntu + Windows × Python 3.10/3.11/3.12, the
-  plugin on Python 3.9, TLS tests, lint).
+- All CI jobs must be green (Linux, Windows and macOS, the plugin on
+  Python 3.9, Qt 6, TLS, lint).
 - For new features, include tests. For bug fixes, include a regression
   test that fails before the fix.
 - Update `CHANGELOG.md` under `[Unreleased]` if the change is

@@ -80,5 +80,4 @@ On Windows `cmd`: use `set VAR=value`; on PowerShell: `$env:VAR="value"`.
   `COVERAGE_PROCESS_START` (and `COVERAGE_FILE`) set, or have the wrapper
   forward them.
 
-See the user guide section **"E2E カバレッジ計測"** for the rationale and the
-runner-side / multi-env coverage notes.
+See also [Coverage](../../docs/pytest.md#coverage) in the pytest page.
