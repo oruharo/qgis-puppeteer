@@ -72,7 +72,9 @@ def test_every_kind_of_node_is_decided() -> None:
     kinds = {
         name
         for name in dir(ast)
-        if isinstance(getattr(ast, name), type) and issubclass(getattr(ast, name), ast.AST)
+        if not name.startswith("_")  # 3.12 からの _ast_Ellipsis など
+        and isinstance(getattr(ast, name), type)
+        and issubclass(getattr(ast, name), ast.AST)
     }
     safe = {node.__name__ for node in SAFE_NODES}
     assert safe & (NOT_SAFE.keys() | NOT_IN_A_TREE) == set()

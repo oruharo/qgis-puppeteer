@@ -80,11 +80,11 @@ class TestPosix:
         (planted / "json.py").write_text("raise RuntimeError('planted')")
         python = tmp_path / "python3"
         home = Path(sys.base_prefix).as_posix()
-        python.write_text(
+        text = (
             f"#!/bin/sh\nexport PYTHONHOME={shlex.quote(home)}\n"
-            f'exec {shlex.quote(Path(sys.executable).as_posix())} "$@"\n',
-            newline="\n",
+            f'exec {shlex.quote(Path(sys.executable).as_posix())} "$@"\n'
         )
+        python.write_bytes(text.encode())
         python.chmod(0o700)
         target = LauncherTarget(python.as_posix(), (plugin / "_mcp_bootstrap.py").as_posix(), "1")
         launcher = tmp_path / "mcp"

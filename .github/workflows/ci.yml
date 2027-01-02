@@ -60,7 +60,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       UV_PYTHON: "3.9"
-      PYTHONPATH: plugins/qgis_puppeteer/for_python
       # PYTHONPATH also shows pytest the pytest plugin (Python 3.10+)
       PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
     steps:
@@ -75,6 +74,9 @@ jobs:
         run: uv python install 3.9
 
       - name: Test the plugin
+        env:
+          # Absolute: a Hub that QGIS starts runs in another folder
+          PYTHONPATH: ${{ github.workspace }}/plugins/qgis_puppeteer/for_python
         run: >-
           uv run --no-project
           --with pytest --with pytest-asyncio --with websockets --with pyqt5

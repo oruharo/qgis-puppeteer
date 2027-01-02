@@ -203,7 +203,16 @@ typing.get_type_hints = get_type_hints
 """
 
 
-@pytest.mark.parametrize("pretend", [False, True], ids=["this-python", "as-python-39"])
+PRETEND = pytest.param(
+    True,
+    id="as-python-39",
+    marks=pytest.mark.skipif(
+        sys.version_info >= (3, 11), reason="its own functools needs types.UnionType"
+    ),
+)
+
+
+@pytest.mark.parametrize("pretend", [pytest.param(False, id="this-python"), PRETEND])
 def test_the_gateway_starts_and_answers(tmp_path: Path, pretend: bool) -> None:
     """起動ファイルと同じ起こし方で、ツールの一覧と呼び出しに答える。"""
     bootstrap = str(PLUGIN / "_mcp_bootstrap.py")
