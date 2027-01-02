@@ -119,7 +119,7 @@ def test_messages_after_a_refusal_are_not_read(caplog: pytest.LogCaptureFixture)
     assert caplog.text == ""
     assert hub._state.list_instances() == []
     peer.drop()
-    assert hub._refused == set()
+    assert hub._connections == {}
 
 
 @pytest.mark.parametrize("remote", [False, True])

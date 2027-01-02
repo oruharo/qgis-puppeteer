@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import enum
 import ipaddress
 import itertools
 import logging
@@ -164,13 +165,8 @@ logger = logging.getLogger("qgis_puppeteer.hub")
 
 
 # ============================================================
-# ConnectionKind：Worker か Client かの区別
+# 接続
 # ============================================================
-
-
-class _ConnectionKind:
-    WORKER = "worker"
-    CLIENT = "client"  # mcp_gateway / automation_client をまとめて扱う
 
 
 @dataclass(frozen=True)
@@ -182,6 +178,39 @@ class _Session:
     protocol_version: int
     # 相手の使える機能（register の ``features``）
     features: tuple[str, ...] = ()
+
+
+class _Phase(enum.Enum):
+    """接続がどこまで進んだか。閉じた接続は ``Hub._connections`` から消える。"""
+
+    GREETING = "greeting"  # hello を送った。register だけを受け付ける
+    GREETED = "greeted"  # proof の通った register が来た
+    REFUSED = "refused"  # 断った。閉じ終わるまでに届いたものは読まない
+
+
+@dataclass(eq=False)
+class _Connection:
+    """つながっている相手 1 つ。分かっていることは、全部ここに置く。"""
+
+    id: str  # 通し番号の文字列。切れた接続の番号は使い回さない
+    ws: QWebSocket
+    # ネットワーク側（TLS）から来たか。token が違い、Worker は受けない
+    remote: bool
+    hub_nonce: str
+    phase: _Phase = _Phase.GREETING
+    # 挨拶の通ったときに決まる
+    session: _Session | None = None
+    # 登録できた役割。挨拶が通っても、ラベルの取り合いの間と断られたあとは None
+    role: Role | None = None
+
+    @property
+    def is_worker(self) -> bool:
+        return self.role is Role.WORKER
+
+    @property
+    def is_client(self) -> bool:
+        """mcp_gateway / automation_client か。"""
+        return self.role is not None and not self.is_worker
 
 
 class HubAlreadyRunningError(Exception):
@@ -249,26 +278,11 @@ class Hub(QObject):
         # 別の生きた Hub から Hub ファイルを取り返したか（--listen の Hub だけ、1 度だけ）
         self._reclaimed_hub_file = False
         self._state = HubState()
-        # ネットワーク側（TLS）から来た接続。token が違い、Worker は受けない
-        self._remote_conns: set[str] = set()
+        # つながっている相手。切れたら `_on_disconnected` が消す
+        self._conn_numbers = itertools.count(1)
+        self._connections: dict[str, _Connection] = {}
         # 切れた Worker の接続。切断より後に渡ってくる bye を受け取るために覚えておく
         self._gone_workers: set[str] = set()
-
-        # 挨拶：hello を送ったが、まだ proof の通った register が来ていない接続 → hub の nonce
-        self._hello_nonces: dict[str, str] = {}
-        # register の前に断った接続。閉じ終わるまでに届いたものは読まない
-        self._refused: set[str] = set()
-        # 挨拶の通った接続
-        self._sessions: dict[str, _Session] = {}
-
-        # 接続ごとの管理情報
-        # conn_id（通し番号の文字列。切れた接続の番号は使い回さない）→ (QWebSocket, kind)
-        self._conn_numbers = itertools.count(1)
-        self._sockets: dict[str, QWebSocket] = {}
-        self._kinds: dict[str, str] = {}
-        # Client 接続の role（MCP_GATEWAY or AUTOMATION_CLIENT）。
-        # Worker 転送時に caller_role として付与する（ADR-0001 §12.7）。
-        self._client_roles: dict[str, Role] = {}
 
         # in-flight request 追跡：request.id → (発信 Client conn_id, 宛先 Worker conn_id)。
         # 発信元は Worker → Client の response ルーティングに使う。宛先は Worker 切断時に
@@ -333,9 +347,9 @@ class Hub(QObject):
             return None
         return int(self._remote_server.serverPort())
 
-    def _token_for(self, conn_id: str) -> str:
+    def _token_for(self, conn: _Connection) -> str:
         """接続の側（ローカル / ネットワーク）の token。"""
-        if conn_id in self._remote_conns and self._remote is not None:
+        if conn.remote and self._remote is not None:
             return self._remote.identity.token
         return self._token
 
@@ -485,11 +499,11 @@ class Hub(QObject):
             live.pid,
             ", ".join(live.addresses),
             self._hub_file,
-            len(self._sockets),
+            len(self._connections),
         )
         self.stop()
-        for ws in list(self._sockets.values()):
-            ws.close(
+        for conn in list(self._connections.values()):
+            conn.ws.close(
                 QWebSocketProtocol.CloseCode.CloseCodeGoingAway,
                 "another Hub uses the Hub file now; connect again",
             )
@@ -592,17 +606,16 @@ class Hub(QObject):
         while server.hasPendingConnections():
             ws = server.nextPendingConnection()
             # 受け取った接続は Python 側が持ち主になっている。そのままだと
-            # `_sockets` から外した瞬間に C++ のオブジェクトが消え、それが
+            # `_connections` から外した瞬間に C++ のオブジェクトが消え、それが
             # その接続の disconnected の中だと落ちる。Hub の子にして C++ 側に
             # 持たせ、消すのは `_on_disconnected` の deleteLater に任せる
             ws.setParent(self)
             conn_id = str(next(self._conn_numbers))
             self._make_room(remote)
-            self._sockets[conn_id] = ws
-            if remote:
-                self._remote_conns.add(conn_id)
+            conn = _Connection(id=conn_id, ws=ws, remote=remote, hub_nonce=generate_nonce())
+            self._connections[conn_id] = conn
             _limit_incoming(ws, MAX_UNREGISTERED_MESSAGE_BYTES)
-            # kind は register メッセージ受信時に確定するため、ここでは未定
+            # 役割は register が来てから決まる
             ws.textMessageReceived.connect(
                 lambda text, cid=conn_id: self._on_text_message(cid, text)
             )
@@ -614,7 +627,7 @@ class Hub(QObject):
                 conn_id,
                 f" (network, from {ws.peerAddress().toString()})" if remote else "",
             )
-            self._greet(conn_id)
+            self._greet(conn)
 
         # register 到達後に正規の再判定。このパスでは既にタイマー止まってるので no-op
         self._reassess_idle_shutdown()
@@ -630,59 +643,54 @@ class Hub(QObject):
         つながらない。本物はすぐに register するので、古いものほど本物ではない。
         """
         waiting = [
-            conn_id
-            for conn_id in self._sockets
-            if conn_id not in self._sessions and (conn_id in self._remote_conns) == remote
+            conn
+            for conn in self._connections.values()
+            if conn.phase is not _Phase.GREETED and conn.remote == remote
         ]
-        for conn_id in waiting[: max(0, len(waiting) - MAX_UNREGISTERED_CONNECTIONS + 1)]:
-            logger.warning("Too many connections without a register; closing %s", conn_id)
-            self._sockets[conn_id].abort()
+        for conn in waiting[: max(0, len(waiting) - MAX_UNREGISTERED_CONNECTIONS + 1)]:
+            logger.warning("Too many connections without a register; closing %s", conn.id)
+            conn.ws.abort()
 
-    def _greet(self, conn_id: str) -> None:
+    def _greet(self, conn: _Connection) -> None:
         """挨拶の 1 通目（hello）を送り、register を待つ時間を計り始める。"""
-        nonce = generate_nonce()
-        self._hello_nonces[conn_id] = nonce
-        self._send(
-            conn_id, Hello(hub_version=__version__, protocol=SUPPORTED_PROTOCOL, nonce=nonce)
-        )
+        hello = Hello(hub_version=__version__, protocol=SUPPORTED_PROTOCOL, nonce=conn.hub_nonce)
+        self._send(conn.id, hello)
         QTimer.singleShot(
-            self._register_timeout_ms,
-            lambda cid=conn_id, n=nonce: self._on_register_timeout(cid, n),
+            self._register_timeout_ms, lambda cid=conn.id: self._on_register_timeout(cid)
         )
 
-    def _on_register_timeout(self, conn_id: str, nonce: str) -> None:
-        if self._hello_nonces.get(conn_id) != nonce:
+    def _on_register_timeout(self, conn_id: str) -> None:
+        conn = self._connections.get(conn_id)
+        # 断った接続も、まだ閉じ終わっていなければここで切る
+        if conn is None or conn.phase is _Phase.GREETED:
             return
         logger.warning(
             "No register from %s within %d ms; closing", conn_id, self._register_timeout_ms
         )
-        ws = self._sockets.get(conn_id)
-        if ws is not None:
-            ws.abort()
+        conn.ws.abort()
 
-    def _on_unauthenticated_message(self, conn_id: str, text: str) -> None:
+    def _on_unauthenticated_message(self, conn: _Connection, text: str) -> None:
         """挨拶の済んでいない接続から来たメッセージ。register だけを受け付ける。"""
-        if conn_id in self._refused:
+        if conn.phase is _Phase.REFUSED:
             return
         if len(text) > MAX_UNREGISTERED_MESSAGE_BYTES:
             # Qt 5.15 より前は、大きさの上限を接続に付けられない
-            logger.warning("Message from %s before register is too large; closing", conn_id)
-            self._refuse_before_register(conn_id, None)
+            logger.warning("Message from %s before register is too large; closing", conn.id)
+            self._refuse_before_register(conn, None)
             return
-        hub_nonce = self._hello_nonces.get(conn_id)
         try:
             msg = decode_message(text)
         except ProtocolDecodeError as e:
-            logger.warning("Undecodable message from %s before register: %s", conn_id, e)
-            self._refuse_before_register(conn_id, e.message_id)
+            logger.warning("Undecodable message from %s before register: %s", conn.id, e)
+            self._refuse_before_register(conn, e.message_id)
             return
-        if hub_nonce is None or not isinstance(msg, RegisterRequest):
-            logger.warning("Message %s from %s before register; closing", msg.type, conn_id)
-            self._refuse_before_register(conn_id, getattr(msg, "id", None))
+        if not isinstance(msg, RegisterRequest):
+            logger.warning("Message %s from %s before register; closing", msg.type, conn.id)
+            self._refuse_before_register(conn, getattr(msg, "id", None))
             return
 
-        error = check_register(msg, token=self._token_for(conn_id), hub_nonce=hub_nonce)
-        if error is None and msg.role is Role.WORKER and conn_id in self._remote_conns:
+        error = check_register(msg, token=self._token_for(conn), hub_nonce=conn.hub_nonce)
+        if error is None and msg.role is Role.WORKER and conn.remote:
             error = Error(
                 code=ErrorCode.UNAUTHORIZED,
                 message=(
@@ -691,49 +699,51 @@ class Hub(QObject):
                 ),
             )
         if error is not None:
-            logger.warning("Rejected register from %s: %s", conn_id, error_code_value(error.code))
+            logger.warning("Rejected register from %s: %s", conn.id, error_code_value(error.code))
             self._send(
-                conn_id,
+                conn.id,
                 RegisterAck(id=msg.id, ok=False, error=error, package_version=__version__),
             )
-            self._refused.add(conn_id)
-            self._close(conn_id)
+            self._refuse(conn)
             return
 
         if msg.nonce is None:  # pragma: no cover - check_register が断っている
-            self._refuse_before_register(conn_id, msg.id)
+            self._refuse_before_register(conn, msg.id)
             return
 
-        del self._hello_nonces[conn_id]
-        self._sessions[conn_id] = _Session(
-            hub_nonce=hub_nonce,
+        conn.phase = _Phase.GREETED
+        conn.session = _Session(
+            hub_nonce=conn.hub_nonce,
             client_nonce=msg.nonce,
             protocol_version=msg.protocol_version,
             features=msg.features,
         )
-        _limit_incoming(self._sockets[conn_id], None)
-        self._handle_register(conn_id, msg)
+        _limit_incoming(conn.ws, None)
+        self._handle_register(conn, msg)
 
-    def _refuse_before_register(self, conn_id: str, message_id: object) -> None:
+    def _refuse(self, conn: _Connection) -> None:
+        conn.phase = _Phase.REFUSED
+        conn.ws.close()
+
+    def _refuse_before_register(self, conn: _Connection, message_id: object) -> None:
         """register の前に来たほかのメッセージを断って切る（id が分かれば答えてから）。"""
-        self._refused.add(conn_id)
         if isinstance(message_id, str):
             self._send_error_response(
-                conn_id,
+                conn.id,
                 request_id=message_id,
                 code=ErrorCode.UNAUTHORIZED,
                 message="Send register (with a valid proof) before any other message",
             )
-        self._close(conn_id)
+        self._refuse(conn)
 
     def _close(self, conn_id: str) -> None:
-        ws = self._sockets.get(conn_id)
-        if ws is not None:
-            ws.close()
+        conn = self._connections.get(conn_id)
+        if conn is not None:
+            conn.ws.close()
 
-    def _ack(self, conn_id: str, req_id: str, **fields: object) -> RegisterAck:
+    def _ack(self, conn: _Connection, req_id: str, **fields: object) -> RegisterAck:
         """register_ack を作る。挨拶の通った接続なら版と hub_proof を載せる。"""
-        session = self._sessions.get(conn_id)
+        session = conn.session
         return RegisterAck(
             id=req_id,
             **fields,  # type: ignore[arg-type]
@@ -742,24 +752,24 @@ class Hub(QObject):
             hub_proof=(
                 None
                 if session is None
-                else hub_proof(self._token_for(conn_id), session.client_nonce, session.hub_nonce)
+                else hub_proof(self._token_for(conn), session.client_nonce, session.hub_nonce)
             ),
             features=SUPPORTED_FEATURES,
         )
 
     def _on_text_message(self, conn_id: str, text: str) -> None:
-        if conn_id not in self._sockets:
+        conn = self._connections.get(conn_id)
+        if conn is None:
             self._on_message_after_disconnect(conn_id, text)
             return
-        if conn_id not in self._sessions:
+        if conn.phase is not _Phase.GREETED:
             # token を知らない相手の言うことなので、何が来ても例外を外へ出さない
             # （PyQt はスロットから抜けた例外でプロセスを落としうる）
             try:
-                self._on_unauthenticated_message(conn_id, text)
+                self._on_unauthenticated_message(conn, text)
             except Exception:
                 logger.exception("Register error for conn=%s; closing", conn_id)
-                self._refused.add(conn_id)
-                self._close(conn_id)
+                self._refuse(conn)
             return
         # 塞がっていた QGIS の返事は、pong より先に届く
         self._mark_seen(conn_id)
@@ -770,7 +780,7 @@ class Hub(QObject):
             return
 
         try:
-            self._dispatch(conn_id, msg)
+            self._dispatch(conn, msg)
         except Exception:
             logger.exception("Dispatch error for conn=%s type=%s", conn_id, msg.type)
 
@@ -799,46 +809,46 @@ class Hub(QObject):
         if reply is not None:
             self._send(conn_id, reply)
 
-    def _dispatch(self, conn_id: str, msg: Message) -> None:
+    def _dispatch(self, conn: _Connection, msg: Message) -> None:
         # isinstance narrowing で `Message` Union を具象クラスへ絞り、各 handler
         # の引数型（RegisterRequest / Request / ...）と一致させる。これで
         # `type: ignore[arg-type]` を使わずに型チェッカを通せる。
         if isinstance(msg, RegisterRequest):
-            self._refuse_second_register(conn_id, msg)
+            self._refuse_second_register(conn, msg)
         elif isinstance(msg, Request):
-            self._handle_request(conn_id, msg)
+            self._handle_request(conn, msg)
         elif isinstance(msg, Cancel):
-            self._handle_cancel(conn_id, msg)
+            self._handle_cancel(conn.id, msg)
         elif isinstance(msg, Response):
-            self._handle_response(conn_id, msg)
+            self._handle_response(conn.id, msg)
         elif isinstance(msg, ListInstancesRequest):
-            self._handle_list_instances(conn_id, msg)
+            self._handle_list_instances(conn.id, msg)
         elif isinstance(msg, Bye):
-            self._handle_bye(conn_id, msg)
+            self._handle_bye(conn.id, msg)
         elif isinstance(msg, UpdateInfo):
-            self._handle_update_info(conn_id, msg)
+            self._handle_update_info(conn, msg)
         elif isinstance(msg, AbandonLaunch):
-            self._handle_abandon_launch(conn_id, msg)
+            self._handle_abandon_launch(conn, msg)
         else:
             # RegisterAck / ListInstancesResponse / Evicted は Hub からの送信専用なので
             # inbound で来たら仕様違反。落とさず warning に留めて握り潰す。
-            logger.warning("Unexpected inbound type %s from %s", msg.type, conn_id)
+            logger.warning("Unexpected inbound type %s from %s", msg.type, conn.id)
 
     # ------------------------------------------------------------
     # register
     # ------------------------------------------------------------
 
-    def _refuse_second_register(self, conn_id: str, req: RegisterRequest) -> None:
+    def _refuse_second_register(self, conn: _Connection, req: RegisterRequest) -> None:
         """挨拶の済んだ接続からの register は、役割を問わず断る。
 
         proof と「ネットワークからは Worker を受けない」は 1 通目でしか確かめない。
         2 通目を受けると、ネットワークのクライアントが QGIS になりすませる。
         """
-        logger.warning("Second register (%s) from %s refused", req.role.value, conn_id)
+        logger.warning("Second register (%s) from %s refused", req.role.value, conn.id)
         self._send(
-            conn_id,
+            conn.id,
             self._ack(
-                conn_id,
+                conn,
                 req.id,
                 ok=False,
                 error=Error(
@@ -850,18 +860,18 @@ class Hub(QObject):
             ),
         )
 
-    def _handle_register(self, conn_id: str, req: RegisterRequest) -> None:
+    def _handle_register(self, conn: _Connection, req: RegisterRequest) -> None:
         if req.role is Role.WORKER:
-            outcome = self._state.register_worker(conn_id, req)
+            outcome = self._state.register_worker(conn.id, req)
             if outcome.pending:
                 # ADR-0005 C1=(b): incumbent の接続が切れるかを見る間 ack を保留し、
                 # LIVENESS_PROBE_SECONDS 後に finalize で勝敗を判定する。ping は、
                 # 相手のいない接続に何か書いて、切断に気づかせるため。
                 for inc_conn in outcome.liveness_probe_conn_ids:
-                    ws = self._sockets.get(inc_conn)
-                    if ws is not None:
+                    incumbent = self._connections.get(inc_conn)
+                    if incumbent is not None:
                         try:
-                            ws.ping()
+                            incumbent.ws.ping()
                         except Exception:  # noqa: BLE001 - ping は best-effort
                             logger.debug("incumbent ping failed", exc_info=True)
                 logger.info(
@@ -870,36 +880,33 @@ class Hub(QObject):
                 )
                 QTimer.singleShot(
                     int(LIVENESS_PROBE_SECONDS * 1000),
-                    lambda cid=conn_id, rid=req.id: self._finalize_pending(cid, rid),
+                    lambda cid=conn.id, rid=req.id: self._finalize_pending(cid, rid),
                 )
                 return
-            self._apply_worker_outcome(conn_id, req.id, outcome)
+            self._apply_worker_outcome(conn, req.id, outcome)
             self._reassess_idle_shutdown()
             return
 
         # mcp_gateway / automation_client
-        self._state.register_client(conn_id)
-        self._kinds[conn_id] = _ConnectionKind.CLIENT
-        # 発信元 role を保持して、Worker への request 転送時に注入する
-        # （ADR-0001 §12.7 caller_role 伝達）。
-        self._client_roles[conn_id] = req.role
-        self._send(conn_id, self._ack(conn_id, req.id, ok=True))
+        self._state.register_client(conn.id)
+        conn.role = req.role
+        self._send(conn.id, self._ack(conn, req.id, ok=True))
         self._reassess_idle_shutdown()
 
-    def _apply_worker_outcome(self, conn_id: str, req_id: str, outcome: object) -> None:
+    def _apply_worker_outcome(self, conn: _Connection, req_id: str, outcome: object) -> None:
         """Worker 登録 outcome を ack 化して送る（即時 / finalize 共通）。"""
         # outcome は hub_state.RegisterOutcome（循環 import 回避で object 注釈）。
         if outcome.ok:  # type: ignore[attr-defined]
-            self._kinds[conn_id] = _ConnectionKind.WORKER
+            conn.role = Role.WORKER
             for old_conn, old_instance in outcome.evicted:  # type: ignore[attr-defined]
                 self._evict(old_conn, old_instance, outcome.assigned_label)  # type: ignore[attr-defined]
             for stale_conn in outcome.stale_conn_ids:  # type: ignore[attr-defined]
                 # 同じ QGIS の前の接続。相手はもう読んでいないので、挨拶はせずに閉じる
-                stale = self._sockets.get(stale_conn)
+                stale = self._connections.get(stale_conn)
                 if stale is not None:
-                    stale.abort()
+                    stale.ws.abort()
             ack = self._ack(
-                conn_id,
+                conn,
                 req_id,
                 ok=True,
                 instance_id=outcome.instance_id,  # type: ignore[attr-defined]
@@ -908,12 +915,12 @@ class Hub(QObject):
             )
         else:
             ack = self._ack(
-                conn_id,
+                conn,
                 req_id,
                 ok=False,
                 error=outcome.error,  # type: ignore[attr-defined]
             )
-        self._send(conn_id, ack)
+        self._send(conn.id, ack)
 
     def _evict(self, conn_id: str, instance_id: str, label: str) -> None:
         """takeover で外した Worker に理由を送り、接続を閉じる（ADR-0005 D4）。
@@ -927,22 +934,23 @@ class Hub(QObject):
     def _finalize_pending(self, conn_id: str, req_id: str) -> None:
         """C1=(b): probe 窓経過後に保留登録を確定して ack を送る。"""
         outcome = self._state.finalize_pending_registration(conn_id)
-        if outcome is None:
+        conn = self._connections.get(conn_id)
+        if outcome is None or conn is None:
             # newcomer が probe 中に切断した等 → 何もしない。
             return
-        self._apply_worker_outcome(conn_id, req_id, outcome)
+        self._apply_worker_outcome(conn, req_id, outcome)
         self._reassess_idle_shutdown()
 
     # ------------------------------------------------------------
     # request / response
     # ------------------------------------------------------------
 
-    def _handle_request(self, conn_id: str, req: Request) -> None:
+    def _handle_request(self, conn: _Connection, req: Request) -> None:
         """Client → Hub → Worker のルーティング。"""
         # Client 以外から request は来ない想定だが保険
-        if self._kinds.get(conn_id) != _ConnectionKind.CLIENT:
+        if not conn.is_client:
             self._send_error_response(
-                conn_id,
+                conn.id,
                 request_id=req.id,
                 code=ErrorCode.INVALID_COMMAND,
                 message="Only registered clients can send requests",
@@ -951,13 +959,13 @@ class Hub(QObject):
 
         resolve = self._state.resolve_instance(req.instance)
         if not resolve.ok:
-            self._send(conn_id, Response(id=req.id, ok=False, error=resolve.error))
+            self._send(conn.id, Response(id=req.id, ok=False, error=resolve.error))
             return
 
         target_conn = self._state.find_worker_conn(resolve.instance_id or "")
-        if target_conn is None or target_conn not in self._sockets:
+        if target_conn is None or target_conn not in self._connections:
             self._send(
-                conn_id,
+                conn.id,
                 Response(
                     id=req.id,
                     ok=False,
@@ -972,7 +980,7 @@ class Hub(QObject):
         # ルーティング記録：origin（Client）と target（Worker）の双方を覚える。
         # target を持つことで Worker が途中で落ちたときに未完了 request を
         # 一括で失敗応答に切り替えられる（_on_disconnected 参照）。
-        entry = (conn_id, target_conn)
+        entry = (conn.id, target_conn)
         self._inflight[req.id] = entry
         # 待つ時間を決め、Worker が実行してよい期限（deadline）を付けて転送する。
         # 期限を過ぎて Worker に読まれた request は実行されない（WorkerState.on_request）。
@@ -980,7 +988,6 @@ class Hub(QObject):
         # ADR-0001 §12.7：Hub が register 時の role で caller_role を上書きして
         # Worker に転送する。Client 側からの申告（req.caller_role が既に
         # セットされていても）は信用しない。
-        caller_role = self._client_roles.get(conn_id)
         forwarded = Request(
             id=req.id,
             command=req.command,
@@ -988,7 +995,7 @@ class Hub(QObject):
             instance=req.instance,
             timeout_ms=timeout_ms,
             deadline=time.time() + timeout_ms / 1000.0,
-            caller_role=caller_role,
+            caller_role=conn.role,
         )
         self._send(target_conn, forwarded)
         QTimer.singleShot(
@@ -1009,7 +1016,8 @@ class Hub(QObject):
         if entry is None or entry[0] != conn_id:
             logger.debug("Nothing to cancel for id=%s from %s", clip(msg.id), conn_id)
             return
-        session = self._sessions.get(entry[1])
+        worker = self._connections.get(entry[1])
+        session = None if worker is None else worker.session
         if session is None or FEATURE_CANCEL not in session.features:
             return  # 古い Worker。request は期限まで残る
         self._send(entry[1], msg)
@@ -1024,7 +1032,7 @@ class Hub(QObject):
         del self._inflight[request_id]
         origin, _target = entry
         logger.info("Request %s (%s) timed out after %d ms", request_id, command, timeout_ms)
-        if origin not in self._sockets:
+        if origin not in self._connections:
             return
         self._send(
             origin,
@@ -1065,7 +1073,7 @@ class Hub(QObject):
             )
             return
         del self._inflight[resp.id]
-        if origin not in self._sockets:
+        if origin not in self._connections:
             logger.info("Originating client %s gone; dropping response", origin)
             return
         self._send(origin, resp)
@@ -1085,20 +1093,20 @@ class Hub(QObject):
     # update_info
     # ------------------------------------------------------------
 
-    def _handle_abandon_launch(self, conn_id: str, msg: AbandonLaunch) -> None:
+    def _handle_abandon_launch(self, conn: _Connection, msg: AbandonLaunch) -> None:
         """起こした側がもう待っていない launch_token を覚える（#16）。応答は無い。"""
-        if self._kinds.get(conn_id) is not _ConnectionKind.CLIENT:
-            logger.warning("abandon_launch from non-client connection %s ignored", conn_id)
+        if not conn.is_client:
+            logger.warning("abandon_launch from non-client connection %s ignored", conn.id)
             return
         logger.info("Launch abandoned by its starter: %s", msg.launch_token)
         self._state.abandon_launch(msg.launch_token)
 
-    def _handle_update_info(self, conn_id: str, msg: UpdateInfo) -> None:
+    def _handle_update_info(self, conn: _Connection, msg: UpdateInfo) -> None:
         """Worker の自己申告情報（project）を差し替える。応答は無い。"""
-        if self._kinds.get(conn_id) is not _ConnectionKind.WORKER:
-            logger.warning("update_info from non-worker connection %s ignored", conn_id)
+        if not conn.is_worker:
+            logger.warning("update_info from non-worker connection %s ignored", conn.id)
             return
-        if self._state.update_worker_project(conn_id, msg.project):
+        if self._state.update_worker_project(conn.id, msg.project):
             logger.info("Worker %s project -> %r", msg.instance_id, msg.project)
 
     # ------------------------------------------------------------
@@ -1108,10 +1116,7 @@ class Hub(QObject):
     def _handle_bye(self, conn_id: str, msg: Bye) -> None:
         """Worker からの明示的終了通知：grace を経ずに即削除（§4）。"""
         self._state.bye_worker(conn_id)
-        # 接続自体も閉じる
-        ws = self._sockets.get(conn_id)
-        if ws is not None:
-            ws.close()
+        self._close(conn_id)
         self._reassess_idle_shutdown()
 
     # ------------------------------------------------------------
@@ -1119,10 +1124,12 @@ class Hub(QObject):
     # ------------------------------------------------------------
 
     def _on_disconnected(self, conn_id: str) -> None:
-        kind = self._kinds.pop(conn_id, None)
-        # 登録を保留している間は kind がまだ無い。消さないと、窓のあとで登録されてしまう
+        conn = self._connections.pop(conn_id, None)
+        if conn is None:
+            return
+        # 登録を保留している間は役割がまだ無い。消さないと、窓のあとで登録されてしまう
         self._state.cancel_pending_registration(conn_id)
-        if kind == _ConnectionKind.WORKER:
+        if conn.is_worker:
             self._state.disconnect_worker(conn_id)
             self._gone_workers.add(conn_id)
             # この Worker に転送済みの未完了 request を洗い出し、それぞれの
@@ -1136,7 +1143,7 @@ class Hub(QObject):
             ]
             for rid, origin in lost:
                 self._inflight.pop(rid, None)
-                if origin not in self._sockets:
+                if origin not in self._connections:
                     # origin Client もすでに切れているならエラー通知は不要
                     continue
                 self._send(
@@ -1153,22 +1160,15 @@ class Hub(QObject):
                         ),
                     ),
                 )
-        elif kind == _ConnectionKind.CLIENT:
+        elif conn.is_client:
             self._state.disconnect_client(conn_id)
-            self._client_roles.pop(conn_id, None)
             # この Client 発の in-flight を掃除（レスポンス不着でもリークしない）
             self._inflight = {
                 rid: entry for rid, entry in self._inflight.items() if entry[0] != conn_id
             }
-        ws = self._sockets.pop(conn_id, None)
-        if ws is not None:
-            # いまはこの接続の disconnected の中なので、すぐには消さない
-            ws.deleteLater()
-        self._hello_nonces.pop(conn_id, None)
-        self._sessions.pop(conn_id, None)
-        self._refused.discard(conn_id)
-        self._remote_conns.discard(conn_id)
-        logger.info("Disconnected: %s (kind=%s)", conn_id, kind)
+        # いまはこの接続の disconnected の中なので、すぐには消さない
+        conn.ws.deleteLater()
+        logger.info("Disconnected: %s (role=%s)", conn_id, conn.role and conn.role.value)
         self._reassess_idle_shutdown()
 
     # ------------------------------------------------------------
@@ -1184,9 +1184,9 @@ class Hub(QObject):
         # ADR-0005 D5: まず生存確認 ping を撒く。pong が途絶えた active は
         # unresponsive の印を付けるだけで、entry もルーティングも残す — QGIS の
         # GUI スレッドが塞がっているだけなら、何か届き次第 active に復帰する。
-        for ws in self._sockets.values():
+        for conn in self._connections.values():
             try:
-                ws.ping()
+                conn.ws.ping()
             except Exception:  # noqa: BLE001 - ping は best-effort
                 logger.debug("ws.ping() failed", exc_info=True)
         flagged = self._state.sweep_unresponsive()
@@ -1205,14 +1205,14 @@ class Hub(QObject):
         # Hub 側から閉じる。閉じると `disconnected` → grace の通常経路に乗り、
         # 実は生きていた Worker はループが空いた時点で自動再接続してくる。
         for conn_id in self._state.sweep_unresponsive_expired():
-            ws = self._sockets.get(conn_id)
+            silent = self._connections.get(conn_id)
             logger.warning(
                 "Worker %s unresponsive for too long; closing its socket "
                 "(half-open cleanup / forces reconnect if it is alive)",
                 conn_id,
             )
-            if ws is not None:
-                ws.abort()
+            if silent is not None:
+                silent.ws.abort()
 
         removed = self._state.sweep_expired()
         if removed:
@@ -1260,11 +1260,11 @@ class Hub(QObject):
     # ------------------------------------------------------------
 
     def _send(self, conn_id: str, msg: Message) -> None:
-        ws = self._sockets.get(conn_id)
-        if ws is None:
+        conn = self._connections.get(conn_id)
+        if conn is None:
             return
         try:
-            ws.sendTextMessage(encode_message(msg))
+            conn.ws.sendTextMessage(encode_message(msg))
         except Exception:
             logger.exception("Send failed for conn=%s", conn_id)
 
