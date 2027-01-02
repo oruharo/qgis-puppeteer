@@ -1,6 +1,6 @@
 # ADR-0009: 公開前に、部品の探し方・命令の定義・公開する名前を 1 つずつにそろえる
 
-- **Status**: Proposed（下書き。まだ何も実装していない）
+- **Status**: Accepted（A は実装済み。B を実装中）
 - **Date**: 2027-01-02
 - **Deciders**: qgis-puppeteer maintainers
 - **Related**:
@@ -108,16 +108,25 @@ Hub・Worker・client の分かれ方も保たれている。
   | `found` | 状態と値で決める | 状態で決める | 値があれば比べる。無ければ満たさない |
   | `not_found` | 満たさない | 満たす | 満たさない |
   | `elsewhere`（別の見えている窓にある） | 満たさない | 満たさない | 満たさない |
-  | `ambiguous`（親や窓の指定も含む） | すぐ例外 | すぐ例外 | すぐ例外 |
+  | `ambiguous`（親や窓の指定も含む） | 決められない | 決められない | 決められない |
 
+  「決められない」とき、操作と、その場で答える `is_visible()` などは、すぐ例外にする。待つ確かめ（`expect`、
+  `wait_for_*`）は期限まで待ち、それでも決まらなければ例外にする。前の窓が閉じきる前に次の窓が開くと、
+  一時的に 2 つ見えるため。
   数を聞くとき（`count`）だけは、目的の部品が複数でもよい。親や窓の指定が曖昧なら例外にする
+- **曖昧かどうかは、見えている部品だけで数える。** 見えているものが 1 つなら、隠れた部品がほかにあっても
+  それに決める。見えているものが無ければ、隠れた部品がいくつあっても「見えない」を満たす。隠れたものを
+  操作しようとして、それが複数なら `ambiguous` にする。親の指定も同じに決める
+- `index` は、隠れた部品も含めて数える（いまの操作と同じ）。書いてあれば、上の決まりより優先する
+- `elsewhere` は、範囲（`scope` / `root_object_name`）を書いた指定では見ない（いまと同じ）。「この窓の中に無い」を、
+  ほかの窓の同じ部品で失敗にしないため
 - `is_visible()` と `is_enabled()` は、曖昧なら `SelectorAmbiguousError` にする。`exists()` は「1 つ以上ある」
   なので `True` を返す
 - 窓の指定は、見えている窓を優先する。見えている窓に無いときだけ、隠れた窓に当てる（B29）
 - 値の読み方は 1 つの関数にする。入れられる部品は、全部読める（M16）
 - `qgis_check_actionability` は、同じことをする命令が 2 つにならないよう、なくす
-- `qgis_snapshot_ui` は、画面の様子を人や Claude が見るために残す。`QDialog` でない窓も入れる。
-  ここから部品を探すことはしない
+- `qgis_snapshot_ui` は、画面の様子を人や Claude が見るために残す。`QDialog` でない窓も、
+  別のキー（`other_windows`）に入れる。今までのキーの中身は変えない。ここから部品を探すことはしない
 - 値の確かめ 1 回につき、QGIS への問い合わせが 2 回（状態と、画面全体の写し）から 1 回に減る
 
 ### D2. 命令の定義は 1 つの表にする
@@ -178,8 +187,9 @@ Hub・Worker・client の分かれ方も保たれている。
   例外の `AutomationClientError`・`AttributionAmbiguousError`・`HubAuthError`・`HubFileError`・
   `NotConnectedError`・`RegisterError`・`RegistrationRejectedError`・`RequestError`・`RequestNotSentError`
   （どれも `AutomationClient` が上げる）。QGIS が呼ぶ `classFactory` は、`__all__` に入れずに残す
-- `pytest_qgis_puppeteer`（24 個 → 27 個）：`Canvas`・`ModalBlockedError`・`QgisNotAnsweringError`・`RequestError` を
-  足す。利用者が受け取るのに、公開していなかったもの。D1 で要らなくなる `LiveOnlySelectorError` は外す
+- `pytest_qgis_puppeteer`（24 個 → 28 個）：`Canvas`・`ModalBlockedError`・`QgisNotAnsweringError`・`RequestError` を
+  足す。利用者が受け取るのに、公開していなかったもの。fixture の `qgis_process` が返す `SessionQgis` も足し、
+  QGIS が終わるまで待つメソッドを付ける。D1 で要らなくなる `LiveOnlySelectorError` は外す
 
 ### D6. 大きいファイルを分け、依存の向きをテストで守る
 
