@@ -471,4 +471,5 @@ def test_a_very_long_value_does_not_take_long() -> None:
     start = time.perf_counter()
     for secrets in (Secrets(known={secret}), Secrets(unsure={secret})):
         secrets.mask_values(f"x'{secret}'...'{secret}y")
-    assert time.perf_counter() - start < 5
+    # ふつうは 1 秒ほど。CI の遅い macOS でも 5 秒あまり
+    assert time.perf_counter() - start < 30

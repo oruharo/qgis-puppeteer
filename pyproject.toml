@@ -124,5 +124,5 @@ dev = [
     # scripts/scan_plugin.py（plugins.qgis.org と同じ検査）
     "bandit>=1.8",
     "detect-secrets>=1.5",
-    "pyqt5>=5.15.10 ; sys_platform == 'linux'",
+    "pyqt5>=5.15.10 ; sys_platform != 'win32'",
 ]

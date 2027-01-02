@@ -25,6 +25,10 @@ jobs:
           # The newest Python that a QGIS of a Linux distribution may run on
           - os: ubuntu-latest
             python-version: "3.14"
+          # Intel: the Apple CPU runners (macos-latest) are often full, and a
+          # job that gets none fails after 15 minutes
+          - os: macos-15-intel
+            python-version: "3.12"
     # Pin uv's target Python at the job level so `uv sync` and `uv run` both
     # resolve to the same env. Without this, `uv sync` builds a default-Python
     # env and `uv run --python <ver>` switches to an empty env at test time.
@@ -60,8 +64,12 @@ jobs:
     # the MCP gateway run in it. The development environment needs 3.10, so
     # this job takes only what the plugin's own tests need. The ignored files
     # use the MCP SDK or the pytest plugin, which need 3.10.
-    name: plugin on Python 3.9
-    runs-on: ubuntu-latest
+    name: plugin on Python 3.9 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15-intel]
     env:
       UV_PYTHON: "3.9"
       # PYTHONPATH also shows pytest the pytest plugin (Python 3.10+)
