@@ -1073,7 +1073,7 @@ timeout まで試し直す（待てば直る理由、`qgis_puppeteer.errors.RETR
 | `user_path_failed` | `fill` / `select` / `check` / `uncheck` | 人の道のあとの状態が合わない（一覧が開かない、Return で項目が変わらない など、下位クラスが Qt の元のクラスと違う動きをする）。setter に黙って切り替えない | `WidgetOperationError` |
 | `input_not_acceptable` | `fill` / `blur` | 欄を離れるとき、validator が「途中」と見る文字が入っている（確定の合図が出ない） | `WidgetOperationError` |
 | `widget_not_clickable` | click のみ | `QWidget` でも `QAction` でもない、または `QAction` に `kind` が `"left"` 以外 | `WidgetOperationError` |
-| `invalid_argument` | click のみ | `kind` が `"left"` / `"double"` / `"right"` のどれでもない | `WidgetOperationError` |
+| `invalid_argument` | すべて | 知らない引数がある、要る引数が無い、または引数の値が使えない（click の `kind` が `"left"` / `"double"` / `"right"` のどれでもない、など） | `WidgetOperationError` |
 | `widget_not_closable` | close のみ | 窓の中の widget でない、QGIS のメインウィンドウ（閉じると QGIS が終わる）、または × の無いパネル（`DockWidgetClosable` が off） | `WidgetOperationError` |
 | `combo_item_not_found` | set のみ | `QComboBox` に該当テキストが無い（`available` に候補） | `WidgetOperationError` |
 | `tab_not_found` | set のみ | `QTabWidget` に該当タブが無い | `WidgetOperationError` |
@@ -1082,7 +1082,7 @@ timeout まで試し直す（待てば直る理由、`qgis_puppeteer.errors.RETR
 | `index_out_of_range` | set / click | 番号が範囲外（`count` に数）。ComboBox / Tab / List / View と、`cell` の `{"row": N}` | `WidgetOperationError` |
 | `invalid_value` | set / click | 値か `cell` の形が違う、`cell` に知らないキーがある（`expected_form` に形）。下の「値の形」 | `WidgetOperationError` |
 | `value_not_applied` | set のみ | 入れたあとに読み直した値（`value_after`）が頼んだ値と違う。Qt が黙って丸めた・切り詰めた・無視した | `WidgetOperationError` |
-| `unsupported_widget_type` | set のみ | 値設定に未対応の widget クラス | `WidgetOperationError` |
+| `unsupported_widget_type` | set / `press_key` | 値設定に未対応の widget クラス。`press_key` では `QAction` など、キーを受けない相手 | `WidgetOperationError` |
 | `set_value_failed` | set のみ | setter 内部で例外（`message` フィールドに詳細） | `WidgetOperationError` |
 | `row_not_found` / `row_ambiguous` | set / click | 表・ツリーのセルの文字に当たる行が無い / 複数ある（`rows` に番号）。`column` で絞るか `row` で指す | `WidgetOperationError` |
 | `row_hidden` | set / click | `setRowHidden` で隠した行を `row` で指した（`set_value` も断る） | 待つ |
@@ -1419,7 +1419,7 @@ name.press("Enter")                       # Enter で確定する
   入力欄が 2 つ以上あれば、どれか分からないので `no_focus_widget` で断る（`candidates` に候補）
 - `press_sequentially` の途中で打てなくなったら（打った文字がモーダルを開いた など）、時間が
   残っていても打ち直さず、すぐ失敗にする（打ち直すと文字が重なる）。打ち終えた数は
-  `WidgetOperationError` の `result["keys_sent"]`
+  `WidgetOperationError` の `error.details["keys_sent"]`
 - 地図のキャンバスへのキーは `qgis.canvas()` の `press_key` / `type_text`
   （[キャンバスの操作](#map-canvas-input)）
 
@@ -1967,7 +1967,7 @@ def auto_dismiss_bad_layers(qgis_client):
 ### Claude Desktop からの利用例
 
 ユーザー: 「Bad Layers が出るたび閉じて」
-→ Claude が `qgis_register_dialog_handler` を呼ぶ
+→ Claude が `qgis_register_dialog_handler` を `once=false` で呼ぶ（省くと、1 回答えて外れる）
 → 以降は出るたび自動で `accept`
 
 ### Python script からの利用例
@@ -2048,8 +2048,8 @@ MCP からは呼べない。pytest では下の例のように `qgis` のメソ�
 | コマンド | 用途 |
 |---|---|
 | `test.signal_spy_start` | spy を開始（`{spy_id, matched, diagnostics}` を返す） |
-| `test.signal_spy_get_emissions` | 発火履歴を取り出す（`{found, count, emissions, next_index, dropped}`。`since_index` に前回の `next_index` を渡すと差分） |
-| `test.signal_spy_count` | 発火回数のみ（`{found, count}`） |
+| `test.signal_spy_get_emissions` | 発火履歴を取り出す（`{count, emissions, next_index, dropped}`。`since_index` に前回の `next_index` を渡すと差分） |
+| `test.signal_spy_count` | 発火回数のみ（`{count}`） |
 | `test.signal_spy_stop` | spy 停止（`{ok}`） |
 | `test.wait_for_signal` | local `QEventLoop` で blocking wait（`{fired, args, timed_out}`） |
 
@@ -2096,7 +2096,7 @@ def test_async_load(qgis):
 
 selector が widget を引き当てられない場合、`{"fired": False, "matched": False,
 "diagnostics": {...}}` が返る（例外にはしない）。signal 名が widget に無いときは
-呼び出しが失敗する（`qgis_puppeteer.client.RequestError`。`code` は
+呼び出しが失敗する（`pytest_qgis_puppeteer.RequestError`。`code` は
 `worker_execution_error`、`details["type"]` は `"ValueError"`）。`test.signal_spy_start`
 も同じ。
 
@@ -2415,12 +2415,13 @@ stderr 出力されるだけになる。これだと「QGIS 内部が壊れて�
 - 記録を読めなかったとき（Hub が切れた、QGIS が応答しない、テストの間に閉じた、など）は、
   それだけではテストを落とさず、警告 `QgisCheckSkippedWarning`（pytest の最後の
   warnings summary に出る）と、報告の `Worker uncaught exceptions` の節で知らせる。落とし
-  たいときは `-W error::pytest_qgis_puppeteer.plugin.QgisCheckSkippedWarning` を付ける。
+  たいときは `-W error::pytest_qgis_puppeteer.QgisCheckSkippedWarning` を付ける。
 - テスト本体の外（QGIS の起動中、fixture の準備と後片付け）で記録された例外は、どのテストの
-  せいか決められないので、テストを落とさず、警告 `QgisExceptionOutsideTestWarning` で
-  知らせる。落としたいときは
-  `-W error::pytest_qgis_puppeteer.plugin.QgisExceptionOutsideTestWarning` を付ける（次に
-  本体を始めるテストが失敗する）。
+  せいか決められないので、テストを落とさず、次のテストの本体を始める前に、警告
+  `QgisExceptionOutsideTestWarning` で知らせる。落としたいときは
+  `-W error::pytest_qgis_puppeteer.QgisExceptionOutsideTestWarning` を付ける（その次の
+  テストが失敗する）。次のテストが無いとき（最後のテストの後片付け）と、次のテストの前に
+  その QGIS を閉じるとき（起こし直し、`fresh_qgis`）は、知らせない。
 - subtest（pytest 9 の `subtests` など）の間の例外は、その subtest の失敗にする。後の
   subtest を同じ例外で落とすことはない。
 - 呼び出しが時間切れになった QGIS には、そのテストの残りの検査では聞かない。検査と
@@ -3215,7 +3216,7 @@ pytest-qgis-puppeteer の設定は `pyproject.toml` の `[tool.pytest.ini_option
 | ini | CLI 引数 | 環境変数 | 用途 |
 |---|---|---|---|
 | `qgis_bin` | `--qgis-bin` | `QPUPPETEER_QGIS_BIN` | QGIS の実行ファイル（`qgis-ltr-bin.exe` / `qgis-bin.exe`） |
-| `qgis_args` | `--qgis-args` | `QPUPPETEER_QGIS_ARGS` | QGIS に渡す追加の引数。`pyproject.toml` ではリスト、`pytest.ini`・CLI 引数・環境変数は shell と同じ書き方の 1 つの文字列（`--profile test`）。Windows では `\` はそのままの字（`C:\data\a.qgz` と書ける。空白を含むなら `"` で囲む）。`--qgis-args=""` は「引数なし」で、ini の値を消す |
+| `qgis_args` | `--qgis-args` | `QPUPPETEER_QGIS_ARGS` | QGIS に渡す追加の引数。`pyproject.toml` ではリスト、`pytest.ini`・CLI 引数・環境変数は shell と同じ書き方の 1 つの文字列（`--profile test`）。Windows では、CLI 引数と環境変数の `\` はそのままの字（`C:\data\a.qgz` と書ける。空白を含むなら `"` で囲む）。`pytest.ini` では pytest が `\` を消すので、`C:/data/a.qgz` か `C:\\data\\a.qgz` と書く。`--qgis-args=""` は「引数なし」で、ini の値を消す |
 | `qgis_command` | `--qgis-command` | `QPUPPETEER_QGIS_COMMAND` | QGIS を起動するコマンド全体。あれば `qgis_bin` と `qgis_args` の代わりに使う（[独自の launcher](#1-ホストアプリ独自の-launcher-を使いたい場合)） |
 | `qgis_python` | `--qgis-python` | `QPUPPETEER_QGIS_PYTHON` | Hub を起こす QGIS 付属の Python launcher（`python-qgis-ltr.bat` / `python-qgis.bat`）。未指定なら `qgis_bin` の隣、次に `OSGEO4W_ROOT/bin` から探す（[見つからないとき](#qgis_python-が見つからないpytest)） |
 
@@ -3250,6 +3251,7 @@ ini・CLI 引数・環境変数・marker の値の書き間違いは、テスト
 |---|---|
 | `--qgis-env` | `qgis_environments.toml` の env を選ぶ。`--qgis-env=NAME` / `--qgis-env=A,B`（順に回す）/ `--qgis-env=all`（[Test Environments](#3-test-environments複数-qgis-構成の宣言的切替)） |
 | `--qgis-list-envs` | `qgis_environments.toml` の env を一覧して終わる |
+| `--qgis-hub-address` | dev モードで使う Hub のアドレス。Hub ファイルに書いてあるものの代わりに使う |
 | `--qgis-env-strict` | `--qgis-env=A,B` / `--qgis-env=all` のとき、テストが 1 つも集まらなかった env を失敗として数える |
 
 ### marker
@@ -3648,7 +3650,7 @@ modal ダイアログが開いたまま、または重い処理の途中で、QG
 |---|---|
 | MCP | `qgis_execute_python` / `qgis_execute_with_permission` / `qgis_render_map` の `timeout_s`（300 まで） |
 | pytest | `qgis.execute_python(code, timeout_s=120)`。`execute_python_detailed()` / `render_map()` / `call()` にもある |
-| Python スクリプト | `AutomationClient` の `call(..., timeout_s=120)`。全部の呼び出しを伸ばすなら `AutomationClient(request_timeout=120)` |
+| Python スクリプト | `AutomationClient` の `call(..., timeout_s=120)`。全部の呼び出しを伸ばすなら `AutomationClient(request_timeout_s=120)` |
 
 5 分を超える処理には使えない。GUI が塞がって約 5 分応答しない QGIS を、Hub が切るため。短い処理に
 分けるか、QGIS のタスク（`QgsTask`）で裏に回し、終わったかを別の呼び出しで確かめる。MCP の
@@ -4071,8 +4073,9 @@ except WidgetNotActionableError as e:
     # status / visible / enabled / not_covered / editable から、何が足りないかが分かる
 ```
 
-- `status` が `not_found` → selector が間違っている
-- `status` が `elsewhere` → 前に出ている窓ではない。`scope` か `root_object_name` を足す
+- `status` が `not_found` → selector が間違っているか、前に出ている窓ではない。操作は前の窓
+  だけを探す。`qgis.inspect_widget(selector)` の `status` が `elsewhere` なら、ほかの窓に
+  ある（`diagnostics` に窓）ので、`scope` か `root_object_name` を足す
 - `visible=False` → 親 widget が hidden、または別タブにある
 - `enabled=False` → 前段の入力で valid 状態にする必要あり
 - `not_covered=False` → 別のモーダルが被っている（Dialog handler 検討）
@@ -4242,7 +4245,7 @@ INFO Gateway qgis-puppeteer 0.1.0, not installed with pip (QGIS plugin or source
 
 QGIS のプラグインの版（`package_version`）は、`list_instances` / MCP の `qgis_list_instances`
 に出る。MCP では、サーバと版が違う QGIS に `version_note` も付く。古いプラグインに無い引数を
-渡すと、実行せずに `worker_execution_error`（`… does not know the parameter(s) …`）になる。
+渡すと、実行せずに `invalid_argument`（`… does not know the parameter(s) …`）になる。
 その QGIS のプラグインを、呼ぶ側と同じ版にする。
 
 pytest 側と QGIS が、別の場所や別の時点のプラグインのフォルダを読んでいることがある。

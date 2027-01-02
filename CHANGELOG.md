@@ -746,6 +746,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   | fixtures `hub_file`, `hub_process`, `hub_ready`, `action_recorder` | `qgis_hub_file`, `qgis_hub_process`, `qgis_hub_ready`, `qgis_action_recorder` |
   | `wait_for_signal(timeout_ms=5000)` | `wait_for_signal(timeout_s=5)` |
   | `AutomationClient.call(..., timeout_ms=5000)` | `call(..., timeout_s=5)` |
+  | `AutomationClient(request_timeout=60)` | `AutomationClient(request_timeout_s=60)` |
   | `qgis.canvas().press()` / `.release()` | `.mouse_down()` / `.mouse_up()` |
 
   `spawn_qgis(automation_client=...)` keeps its name: pass it the `qgis_client` fixture.
@@ -1348,7 +1349,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A widget that is deleted when it takes the focus gives `widget_gone` instead of a
   crash or a wrong success.
 
-- Searching for widgets no longer fails while a `QMdiArea` is open.
+- Searching for widgets no longer fails while a `QMdiArea` is open, or when the `text()`
+  of another plugin's widget raises an exception.
 
 - `text`, `text_contains`, `text_re` and the snapshot use the same text for every
   widget, and `label` also finds labels outside the parent locator.
@@ -1383,7 +1385,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On Windows, backslashes in `--qgis-args` and `--qgis-command` are kept.
 
 - Arguments for a `.bat` or `.cmd` launcher that `cmd` would read as commands (`&`,
-  `|`, `%`, ...) are refused with `ValueError`.
+  `|`, `%`, ...) are refused with `ValueError`. So is such a character in the path of
+  the launcher itself, or of the Python launcher that starts the Hub.
+
+- QGIS that was started by a launcher which ends at once (a `.bat` with `start`) is
+  stopped also when pytest is killed, on a slow start or with Python 3.14.
 
 - `--qgis-args=""` and `qgis_args = []` mean "no arguments" instead of "not set".
 
@@ -1397,7 +1403,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An exception in one subtest no longer fails the following subtests too.
 
 - Exceptions recorded while QGIS starts or in fixtures are no longer dropped
-  silently: the warning `QgisExceptionOutsideTestWarning` shows them.
+  silently: the warning `QgisExceptionOutsideTestWarning` shows them before the next
+  test.
 
 - Passwords typed into a field no longer appear in tracebacks, JUnit XML or the
   bundle, also with `--showlocals`, after Ctrl+C, and when a QGIS exception or
