@@ -15,10 +15,11 @@ from typing import Any
 import pytest
 from pytest_qgis_puppeteer import QgisCommandError, expect
 from pytest_qgis_puppeteer.locator import Locator
+from qgis_puppeteer.errors import failure
 from qgis_puppeteer.selector_match import InvalidSelectorError
 
 _FOUND: dict[str, Any] = {"status": "found", "count": 1, "visible": True, "enabled": True}
-_REFUSED = {"success": False, "error": "invalid_selector", "message": "not a regular expression"}
+_REFUSED = failure("invalid_selector", "not a regular expression")
 
 
 class _Client:

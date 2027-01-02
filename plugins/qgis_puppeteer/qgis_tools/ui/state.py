@@ -14,6 +14,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
+from qgis_puppeteer.errors import failure, is_failure
 from qgis_puppeteer.qgis_tools.qt_objects import real
 from qgis_puppeteer.qgis_tools.ui.find import (
     find_widget,
@@ -48,7 +49,7 @@ REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "read": (),
 }
 
-# 満たさない条件 → 断る理由。どれも待てば直る（qgis_puppeteer.waiting.RETRYABLE_ERRORS）
+# 満たさない条件 → 断る理由。どれも待てば直る（qgis_puppeteer.errors.RETRYABLE_ERRORS）
 # hint は人の操作で直す道だけ。set_value は勧めない（ADR-0007 D10）
 _BLOCKED: dict[str, tuple[str, str, str | None]] = {
     "visible": (
@@ -76,7 +77,7 @@ def resolve_actionable_widget(selector: dict, *, operation: str) -> tuple[Any, d
 
     Returns:
         成功時は ``(widget, None)``（``QWidget`` か ``QAction``）、失敗時は ``(None, error_dict)``。
-        ``error_dict`` は ``{"success": False, "error": ..., ...}`` 形式で
+        ``error_dict`` は :mod:`qgis_puppeteer.errors` の形で、
         そのまま RPC 応答として返せる。
     """
     widget, diagnostics = find_widget(selector)
@@ -85,14 +86,11 @@ def resolve_actionable_widget(selector: dict, *, operation: str) -> tuple[Any, d
         # 「selector を直せ」と即判断できるよう）
         reason = diagnostics.get("reason")
         known = reason in ("selector_ambiguous", "invalid_selector")
-        error: dict[str, Any] = {
-            "success": False,
-            "error": reason if known else "widget_not_found",
-            "diagnostics": diagnostics,
-        }
-        if reason == "invalid_selector":
-            error["message"] = diagnostics["message"]
-        return None, error
+        return None, failure(
+            reason if known else "widget_not_found",
+            diagnostics["message"] if reason == "invalid_selector" else None,
+            diagnostics=diagnostics,
+        )
     blocked = blocked_result(widget, operation)
     if blocked is not None:
         return None, blocked
@@ -112,19 +110,14 @@ def blocked_result(widget: Any, operation: str) -> dict | None:
         if state[name]:
             continue
         code, message, hint = _BLOCKED[name]
-        error: dict[str, Any] = {
-            "success": False,
-            "error": code,
-            "message": message,
-            "widget": widget_summary(widget),
-        }
+        details: dict[str, Any] = {"widget": widget_summary(widget)}
         if hint is not None:
-            error["hint"] = hint
+            details["hint"] = hint
         if name == "not_covered":
             modal = real(QApplication.activeModalWidget())
             if modal is not None:
-                error["covered_by"] = {**widget_summary(modal), "title": modal.windowTitle()}
-        return error
+                details["covered_by"] = {**widget_summary(modal), "title": modal.windowTitle()}
+        return failure(code, message, **details)
     return None
 
 
@@ -184,14 +177,13 @@ def covered_point(target: QWidget, pos: Any) -> dict | None:
             hit = real(window.childAt(local)) or window
     if hit is None or hit is target or target.isAncestorOf(hit):
         return None
-    return {
-        "success": False,
-        "error": "point_covered",
-        "message": "another widget is on top of the point; a person would click that instead",
-        "pixel": [point.x(), point.y()],
-        "covered_by": widget_summary(hit),
-        "widget": widget_summary(target),
-    }
+    return failure(
+        "point_covered",
+        "another widget is on top of the point; a person would click that instead",
+        pixel=[point.x(), point.y()],
+        covered_by=widget_summary(hit),
+        widget=widget_summary(target),
+    )
 
 
 def visible_cell(view: QAbstractItemView, index: Any) -> Any:
@@ -221,12 +213,13 @@ def mask_result(widget: Any, result: dict) -> dict:
     """
     if not is_secret_widget(widget):
         return result
+    values = result["details"] if is_failure(result) else result
     for key in ("prior_value", "value_after", "expected", "value"):
-        if key in result:
-            result[key] = None
+        if key in values:
+            values[key] = None
     for key in ("requested", "text", "available", "candidates"):
-        result.pop(key, None)
-    result["masked"] = True
+        values.pop(key, None)
+    values["masked"] = True
     return result
 
 
@@ -256,17 +249,12 @@ def disabled_row(view: QAbstractItemView, index: Any) -> dict | None:
     cell = visible_cell(view, index) or index
     if cell.flags() & Qt.ItemFlag.ItemIsEnabled:
         return None
-    return {
-        "success": False,
-        "error": "cell_disabled",
-        "cell": cell_summary(view, cell),
-        "widget": widget_summary(view),
-    }
+    return failure("cell_disabled", cell=cell_summary(view, cell), widget=widget_summary(view))
 
 
 def item_refused(widget: Any, error: str, message: str) -> dict:
     """人には選べない項目・タブ（無効・隠れている）。待てば直る（D2.5）。"""
-    return {"success": False, "error": error, "message": message, "widget": widget_summary(widget)}
+    return failure(error, message, widget=widget_summary(widget))
 
 
 def _widget_is_writable(widget: Any) -> bool:

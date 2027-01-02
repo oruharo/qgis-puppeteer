@@ -67,7 +67,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   wait longer, or shorter, than 30 s for QGIS.
 
 - **`QgisCommandError`** in `pytest_qgis_puppeteer`, the parent of
-  `WidgetOperationError`, with `command`, `error` and `result`.
+  `WidgetOperationError`, with `command`, `error`, `message`, `details` and
+  `result`.
 
 - **`overwrite`** for the MCP tools `qgis_screenshot` and `qgis_render_map`.
 
@@ -750,6 +751,24 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `qgis_inspect_widget` and `inspect_widget()`, with `status` instead of `exists`.
 
 - `wait_for_widget(visible=False)` returns an empty dict.
+
+- **Every failed command answers in the same shape**: `{"success": false, "error":
+  code, "message": text, "details": {...}}`. The codes are listed in
+  `qgis_puppeteer.errors`.
+  - `error` is always a code. Failures that had a sentence there now have
+    `layer_not_found`, `not_a_vector_layer`, `no_layers`, `canvas_not_ready`,
+    `image_not_saved`, `invalid_argument` or `command_failed`, and the sentence is
+    in `message`. MCP clients see the same codes.
+  - What was next to `error` (`widget`, `hint`, `candidates`, `value_after`, ...)
+    is in `details`, also in `WidgetOperationError.result`. Use `error.details`.
+  - When code run with `execute_python` raises, `error` is `python_error`, and the
+    text of the exception is in `message`, also in `ExecResult`.
+  - `get_recent_messages()` and `register_dialog_handler()` raise
+    `QgisCommandError` instead of `ValueError` when QGIS refuses an argument.
+  - Unknown and missing parameters are refused with `invalid_argument` before
+    anything runs, not with `worker_execution_error`.
+  - `test.signal_spy_get_emissions` and `test.signal_spy_count` fail with
+    `spy_not_found` instead of returning `found: false`.
 
 - **A wait asks QGIS only for the time that is left** (at least 5 seconds), not
   for 30 seconds each time. With a short `timeout_s`, a QGIS that is busy for

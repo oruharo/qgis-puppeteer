@@ -188,4 +188,5 @@ def test_default_output_paths_do_not_collide(renders: dict[str, Any]) -> None:
 def test_bad_parameters_fail_with_a_reason(renders: dict[str, Any], key: str, message: str) -> None:
     res = renders[key]
     assert res["success"] is False
-    assert message in res["error"]
+    assert res["error"] == "invalid_argument"
+    assert message in res["message"]

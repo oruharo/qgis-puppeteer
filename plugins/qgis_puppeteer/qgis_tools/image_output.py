@@ -14,6 +14,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from qgis_puppeteer.errors import failure
+
 # QGIS が画像の隣に書く位置のファイル（``QgsMapCanvas.saveAsImage``）
 WORLD_FILE_SUFFIX = ".pgw"
 
@@ -44,15 +46,14 @@ def check_output_path(output_path: Any, overwrite: Any, *, world_file: bool = Fa
         return None
     for existing in (path, path.with_suffix(WORLD_FILE_SUFFIX)) if world_file else (path,):
         if os.path.lexists(existing):
-            return {
-                "success": False,
-                "error": "file_exists",
-                "message": (
+            return failure(
+                "file_exists",
+                (
                     f"{existing} already exists and was not changed; "
                     "choose another output_path, or pass overwrite=true to replace it"
                 ),
-                "path": str(existing),
-            }
+                path=str(existing),
+            )
     return None
 
 
@@ -78,4 +79,4 @@ def put_in_place(scratch: str, output_path: str) -> None:
 
 
 def _invalid(message: str) -> dict:
-    return {"success": False, "error": "invalid_argument", "message": message}
+    return failure("invalid_argument", message)

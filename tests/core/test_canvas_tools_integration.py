@@ -344,8 +344,8 @@ def test_a_covered_point_is_not_clicked(r: dict[str, Any]) -> None:
     """人は上に重なった帯に遮られて押せない（#33）。"""
     covered = r["covered"]["result"]
     assert covered["error"] == "point_covered"
-    assert covered["covered_by"]["object_name"] == "band"
-    assert covered["point"] == [10, 10]
+    assert covered["details"]["covered_by"]["object_name"] == "band"
+    assert covered["details"]["point"] == [10, 10]
     assert r["covered"]["log"] == []
     assert r["below_band"]["result"]["success"] is True
     assert r["see_through"]["result"]["success"] is True  # マウスを通す widget は覆わない

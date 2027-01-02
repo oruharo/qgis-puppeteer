@@ -22,9 +22,9 @@ QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 QtGui = pytest.importorskip("qgis.PyQt.QtGui")
 QtTest = pytest.importorskip("qgis.PyQt.QtTest")
 
+from qgis_puppeteer.errors import RETRYABLE_ERRORS  # noqa: E402
 from qgis_puppeteer.qgis_tools import exception_recorder  # noqa: E402
 from qgis_puppeteer.qgis_tools.ui import check, select, uncheck  # noqa: E402
-from qgis_puppeteer.waiting import RETRYABLE_ERRORS  # noqa: E402
 
 QApplication = QtWidgets.QApplication
 Qt = QtCore.Qt

@@ -21,9 +21,9 @@ QtWidgets = pytest.importorskip("qgis.PyQt.QtWidgets")
 QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 QtGui = pytest.importorskip("qgis.PyQt.QtGui")
 
+from qgis_puppeteer.errors import RETRYABLE_ERRORS  # noqa: E402
 from qgis_puppeteer.qgis_tools import exception_recorder  # noqa: E402
 from qgis_puppeteer.qgis_tools.ui import blur, click_widget, fill, set_value  # noqa: E402
-from qgis_puppeteer.waiting import RETRYABLE_ERRORS  # noqa: E402
 
 QApplication = QtWidgets.QApplication
 Qt = QtCore.Qt
@@ -124,7 +124,7 @@ def test_input_the_validator_calls_intermediate_is_not_acceptable(host: Any) -> 
     result = fill(_sel(), "5")
 
     assert result["error"] == "input_not_acceptable"
-    assert result["value_after"] == "5"
+    assert result["details"]["value_after"] == "5"
     assert finished == []  # 人が離れても確定しない
     assert QApplication.focusWidget() is None
     assert "input_not_acceptable" not in RETRYABLE_ERRORS
@@ -220,7 +220,7 @@ def test_a_date_the_display_format_cannot_hold_has_no_user_path(host: Any) -> No
     result = fill(_sel(), "2024-05-06")
 
     assert result["error"] == "no_user_path"
-    assert "set_value" in result["hint"]
+    assert "set_value" in result["details"]["hint"]
     assert date.date() == QtCore.QDate(2000, 1, 1)
     assert "no_user_path" not in RETRYABLE_ERRORS
 

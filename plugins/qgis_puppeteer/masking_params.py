@@ -45,7 +45,7 @@ def redact_secret_value(params: Any, result: Any) -> Any:
     typed = {name for name in ("text", "key") if _is_typed_text(name, params.get(name))}
     if typed and (masked or _may_reach_an_unseen_field(params, result, unknown)):
         secret |= typed
-    if _is_text_given_as_a_key(params) and _failed(result):
+    if _is_text_given_as_a_key(params) and _failure(result) is not None:
         secret.add("key")
     if "expected" in params and _waited_for_an_unseen_value(params, result):
         secret.add("expected")
@@ -213,10 +213,22 @@ def _is_text_given_as_a_key(params: dict[str, Any]) -> bool:
     return len(key) > 1 and _KEY_NAME.fullmatch(key) is None
 
 
-def _failed(result: Any) -> bool:
-    return isinstance(result, dict) and (
-        bool(result.get("error")) or result.get("success") is False
-    )
+def _failure(result: Any) -> tuple[Any, dict[str, Any]] | None:
+    """失敗なら ``(コード, details)``。
+
+    Worker の失敗（``{"success": false, "error", "message", "details"}``）も、MCP の
+    tool error の本文（``{"error": {"code", "message", "details"}}``）も読む。
+    """
+    if not isinstance(result, dict):
+        return None
+    if isinstance(result.get("error"), dict):
+        error = result["error"]
+        code, details = error.get("code"), error.get("details")
+    elif result.get("success") is False or result.get("error"):
+        code, details = result.get("error"), result.get("details")
+    else:
+        return None
+    return code, details if isinstance(details, dict) else {}
 
 
 # 数を待つ条件。``expected`` は部品の中の値ではない
@@ -224,11 +236,10 @@ _COUNTING = ("count", "row_count")
 
 
 def _waited_for_an_unseen_value(params: dict[str, Any], result: Any) -> bool:
-    if params.get("until") in (None, *_COUNTING) or not _failed(result):
+    failed = _failure(result)
+    if params.get("until") in (None, *_COUNTING) or failed is None:
         return False
-    error = result.get("error")
-    details = error.get("details") if isinstance(error, dict) else None
-    observed = details.get("observed") if isinstance(details, dict) else None
+    observed = failed[1].get("observed")
     return not isinstance(observed, dict) or observed.get("value") is None
 
 
@@ -247,12 +258,8 @@ def _may_reach_an_unseen_field(params: dict[str, Any], result: Any, unknown: boo
 
 
 def _stopped_midway(result: Any) -> bool:
-    if not isinstance(result, dict):
-        return False
-    error = result.get("error")
-    return "keys_sent" in result or (
-        isinstance(error, dict) and _stopped_midway(error.get("details"))
-    )
+    failed = _failure(result)
+    return failed is not None and "keys_sent" in failed[1]
 
 
 # 結果に入る widget の要約の名前。``target`` は ``qgis_press_key`` の送り先
@@ -271,10 +278,8 @@ def reports_masked(result: Any) -> bool:
         return True
     if any(_is_masked_widget(result.get(name)) for name in _WIDGET_SUMMARIES):
         return True
-    # MCP は失敗を tool error の本文 {"error": {"code", "message", "details"}} で返す
-    # （#23）。パスワード欄の失敗では masked がその details の下にある
-    error = result.get("error")
-    return isinstance(error, dict) and reports_masked(error.get("details"))
+    failed = _failure(result)
+    return failed is not None and reports_masked(failed[1])
 
 
 _WRONG_KIND = ("unsupported_widget_type", "wrong_method")
@@ -286,16 +291,8 @@ def _failed_on_unknown_widget(result: Any) -> bool:
     widget の要約があれば ``masked`` の有無で分かる。ただし部品の種類が合わない失敗の要約は、
     中にパスワード欄を持つ合成した部品のものかもしれない。
     """
-    if not isinstance(result, dict):
+    failed = _failure(result)
+    if failed is None:
         return False
-    error = result.get("error")
-    if isinstance(error, dict):
-        code, widget = error.get("code"), None
-        if isinstance(error.get("details"), dict):
-            code = error["details"].get("error", code)
-            widget = error["details"].get("widget")
-    elif result.get("success") is False:
-        code, widget = error, result.get("widget")
-    else:
-        return False
-    return not isinstance(widget, dict) or code in _WRONG_KIND
+    code, details = failed
+    return not isinstance(details.get("widget"), dict) or code in _WRONG_KIND

@@ -26,6 +26,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
+from qgis_puppeteer.errors import add_details, failure, is_failure
 from qgis_puppeteer.qgis_tools import queued
 from qgis_puppeteer.qgis_tools.qt_objects import real
 from qgis_puppeteer.qgis_tools.ui.describe import action_hosts
@@ -86,11 +87,7 @@ def click_widget(
     """
     del iface  # unused
     if kind not in _CLICK_KINDS:
-        return {
-            "success": False,
-            "error": "invalid_argument",
-            "message": f"kind must be one of {_CLICK_KINDS}, not {kind!r}",
-        }
+        return failure("invalid_argument", f"kind must be one of {_CLICK_KINDS}, not {kind!r}")
     widget, error = resolve_actionable_widget(selector, operation="click")
     if error is not None:
         return error
@@ -148,11 +145,7 @@ def click_widget(
         if isinstance(press, dict):
             return press
     else:
-        return {
-            "success": False,
-            "error": "widget_not_clickable",
-            "widget": widget_summary(widget),
-        }
+        return failure("widget_not_clickable", widget=widget_summary(widget))
 
     if not wait:
         queued.run_later(
@@ -162,7 +155,7 @@ def click_widget(
         return result
     outcome = press()
     if isinstance(outcome, dict):
-        if outcome.get("success") is False:
+        if is_failure(outcome):
             return outcome  # 押す点に当たらなかった、メニューが開かなかった など
         result.update(outcome)
     active = real(QApplication.activeWindow())
@@ -197,19 +190,11 @@ def mouse_press(
     修飾キー（Ctrl / Shift の複数行の選択）は、ここに ``modifiers`` を足せば通る形。
     """
     if not isinstance(widget, QWidget):
-        return {
-            "success": False,
-            "error": "widget_not_clickable",
-            "widget": widget_summary(widget),
-        }
+        return failure("widget_not_clickable", widget=widget_summary(widget))
     index = None
     if cell is not None:
         if not isinstance(widget, QAbstractItemView):
-            return {
-                "success": False,
-                "error": "cell_needs_a_view",
-                "widget": widget_summary(widget),
-            }
+            return failure("cell_needs_a_view", widget=widget_summary(widget))
         index, error = resolve_row(widget, cell)
         if error is not None:
             return error
@@ -217,19 +202,12 @@ def mouse_press(
         # 同じ行の見えている最初の列に送る
         index = visible_cell(widget, index)
         if index is None:
-            return {
-                "success": False,
-                "error": "no_visible_column",
-                "widget": widget_summary(widget),
-            }
+            return failure("no_visible_column", widget=widget_summary(widget))
         if not index.flags() & Qt.ItemFlag.ItemIsEnabled:
             # 無効な項目は、押しても Qt が黙って無視する
-            return {
-                "success": False,
-                "error": "cell_disabled",
-                "cell": cell_summary(widget, index),
-                "widget": widget_summary(widget),
-            }
+            return failure(
+                "cell_disabled", cell=cell_summary(widget, index), widget=widget_summary(widget)
+            )
         result["cell"] = cell_summary(widget, index)
         collapsed, error = collapsed_ancestors(widget, index)
         if error is not None:
@@ -308,10 +286,10 @@ def _no_item_at(hit: QWidget, pos: Any) -> dict | None:
         hint = "use select on the QTabWidget with the tab's name"
     else:
         return None
-    return {
-        **failed_on(hit, "no_item_at_point", "there is no item at the centre of the widget"),
-        "hint": hint,
-    }
+    return add_details(
+        failed_on(hit, "no_item_at_point", "there is no item at the centre of the widget"),
+        hint=hint,
+    )
 
 
 def press_group_check(box: Any, kind: str = "left") -> dict:
@@ -397,7 +375,7 @@ def _press_menu_bar(bar: QMenuBar, action: Any, menu: QMenu) -> dict:
     # アニメーションがあると、メニューは後から現れて、開いたかをここで確かめられない
     with _without_effect(Qt.UIEffect.UI_AnimateMenu):
         pressed = _press_at(bar, rect.center(), "left")
-    if pressed.get("success") is False:
+    if is_failure(pressed):
         return pressed
     if not menu.isVisible():
         return _menu_not_opened(action, "the menu did not open", "it may be empty or disabled")
@@ -405,7 +383,7 @@ def _press_menu_bar(bar: QMenuBar, action: Any, menu: QMenu) -> dict:
 
 
 def _menu_not_opened(action: Any, message: str, hint: str) -> dict:
-    return {**failed_on(action, "menu_not_opened", message), "hint": hint}
+    return add_details(failed_on(action, "menu_not_opened", message), hint=hint)
 
 
 @contextmanager

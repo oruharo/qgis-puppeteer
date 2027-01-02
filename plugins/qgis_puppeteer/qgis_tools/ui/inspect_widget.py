@@ -10,6 +10,7 @@ from typing import Any
 
 from qgis.PyQt.QtWidgets import QAction, QApplication, QWidget
 
+from qgis_puppeteer.errors import failure
 from qgis_puppeteer.qgis_tools.qt_objects import real
 from qgis_puppeteer.qgis_tools.ui.describe import action_hosts, action_node
 from qgis_puppeteer.qgis_tools.ui.find import (
@@ -58,22 +59,16 @@ def inspect_widget(
     del iface
     requirements = REQUIREMENTS.get(operation or "click")
     if requirements is None:
-        return {
-            "success": False,
-            "error": "invalid_argument",
-            "message": f"operation must be one of {sorted(REQUIREMENTS)}, not {operation!r}",
-        }
+        return failure(
+            "invalid_argument",
+            f"operation must be one of {sorted(REQUIREMENTS)}, not {operation!r}",
+        )
     if operation is None and _searches_front_window(selector) and front_window() is None:
         # QGIS が後ろにあって、前に出ている窓が無い。読むだけなら、見えている窓の全部から探す
         selector = _in_any_window(selector)
     widget, diagnostics = find_widget(selector)
     if widget is None and diagnostics.get("reason") == "invalid_selector":
-        return {
-            "success": False,
-            "error": "invalid_selector",
-            "message": diagnostics["message"],
-            "diagnostics": diagnostics,
-        }
+        return failure("invalid_selector", diagnostics["message"], diagnostics=diagnostics)
 
     place = diagnostics
     while place.get("reason") == "chain_step_not_found":

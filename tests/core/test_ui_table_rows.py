@@ -119,7 +119,7 @@ def test_a_text_in_several_rows_is_ambiguous_unless_narrowed(host: Any) -> None:
     result = set_value(_sel(), {"text": "point"})
 
     assert result["error"] == "row_ambiguous"
-    assert result["rows"] == [0, 2]
+    assert result["details"]["rows"] == [0, 2]
     assert set_value(_sel(), {"text": "point", "column": "種別"})["error"] == "row_ambiguous"
 
 
@@ -130,7 +130,7 @@ def test_a_missing_text_or_column_is_refused(host: Any) -> None:
     assert missing["error"] == "row_not_found"
     wrong_column = set_value(_sel(), {"text": "beta", "column": "座標"})
     assert wrong_column["error"] == "column_not_found"
-    assert wrong_column["available"] == HEADERS
+    assert wrong_column["details"]["available"] == HEADERS
     assert set_value(_sel(), {"text": "beta", "column": 5})["error"] == "column_not_found"
     assert set_value(_sel(), "beta")["error"] == "invalid_value"
 
@@ -285,7 +285,7 @@ def test_a_cell_covered_by_another_widget_is_not_clicked(host: Any) -> None:
 
     result = click_widget(_sel(), kind="double", cell={"row": 0})
     assert result["error"] == "point_covered"
-    assert result["covered_by"]["object_name"] == "cover"
+    assert result["details"]["covered_by"]["object_name"] == "cover"
     assert seen == []
     cover.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
     assert click_widget(_sel(), kind="double", cell={"row": 0})["success"] is True
@@ -334,7 +334,7 @@ def test_duplicate_header_names_are_ambiguous(host: Any) -> None:
     result = set_value(_sel(), {"text": "b", "column": "名前"})
 
     assert result["error"] == "column_ambiguous"
-    assert result["columns"] == [0, 1]
+    assert result["details"]["columns"] == [0, 1]
     assert set_value(_sel(), {"text": "b", "column": 1})["value_after"] == 0
 
 
@@ -405,7 +405,7 @@ def test_list_widget_duplicate_texts_are_ambiguous(host: Any) -> None:
     result = set_value(_sel(), "a")
 
     assert result["error"] == "row_ambiguous"
-    assert result["rows"] == [0, 2]
+    assert result["details"]["rows"] == [0, 2]
 
 
 def test_a_view_double_click_emits_double_clicked(host: Any) -> None:

@@ -78,7 +78,7 @@ def test_a_list_item_is_chosen_by_its_text(host: Any) -> None:
     assert widget.currentItem().text() == "beta"
     missing = _set("bet")  # 完全一致だけ
     assert missing["error"] == "list_item_not_found"
-    assert missing["available"] == ["alpha", "beta"]
+    assert missing["details"]["available"] == ["alpha", "beta"]
 
 
 @pytest.mark.parametrize("kind", ["combo", "list", "tab", "view"])
@@ -102,7 +102,7 @@ def test_an_index_out_of_range_is_refused(host: Any, kind: str) -> None:
         result = _set(value)
         assert result["success"] is False
         assert result["error"] == "index_out_of_range"
-        assert result["count"] == 2
+        assert result["details"]["count"] == 2
     assert _set(1)["success"] is True
 
 
@@ -144,7 +144,7 @@ def test_a_date_or_time_in_another_form_is_refused(host: Any, make: Any, value: 
     result = _set(value)
 
     assert result["error"] == "invalid_value"
-    assert "expected_form" in result
+    assert result["details"]["expected_form"] in result["message"]
     assert widget.dateTime() == before
 
 
@@ -189,9 +189,9 @@ def test_a_clamped_number_is_not_applied(host: Any) -> None:
 
     assert result["success"] is False
     assert result["error"] == "value_not_applied"
-    assert result["requested"] == 150
-    assert result["value_after"] == 99
-    assert result["prior_value"] == 0
+    assert result["details"]["requested"] == 150
+    assert result["details"]["value_after"] == 99
+    assert result["details"]["prior_value"] == 0
 
 
 def test_verify_false_returns_the_value_after_without_failing(host: Any) -> None:
@@ -211,7 +211,7 @@ def test_a_truncated_text_is_not_applied(host: Any) -> None:
     result = _set("abcdef")
 
     assert result["error"] == "value_not_applied"
-    assert result["value_after"] == "abc"
+    assert result["details"]["value_after"] == "abc"
 
 
 def test_a_validator_is_reported_not_enforced(host: Any) -> None:
@@ -230,7 +230,7 @@ def test_a_date_out_of_range_is_not_applied(host: Any) -> None:
     result = _set("2026-10-20")
 
     assert result["error"] == "value_not_applied"
-    assert result["value_after"] == "2020-12-31"
+    assert result["details"]["value_after"] == "2020-12-31"
 
 
 def test_an_exclusive_radio_button_cannot_be_unchecked(host: Any) -> None:
@@ -241,7 +241,7 @@ def test_an_exclusive_radio_button_cannot_be_unchecked(host: Any) -> None:
     result = _set(False, name="a")
 
     assert result["error"] == "value_not_applied"
-    assert result["value_after"] is True
+    assert result["details"]["value_after"] is True
 
 
 def test_a_subclass_is_compared_too(host: Any) -> None:
@@ -259,7 +259,7 @@ def test_a_subclass_is_compared_too(host: Any) -> None:
     result = _set("2026-10-20")
 
     assert result["error"] == "value_not_applied"
-    assert result["value_after"] == "2026/10/20"
+    assert result["details"]["value_after"] == "2026/10/20"
     assert _set("2026-10-20", verify=False)["success"] is True
 
 
@@ -271,9 +271,9 @@ def test_a_password_field_does_not_leak_through_a_failure(host: Any) -> None:
     result = _set("secret")
 
     assert result["error"] == "value_not_applied"
-    assert result["masked"] is True
-    assert result["value_after"] is None
-    assert result["expected"] is None
+    assert result["details"]["masked"] is True
+    assert result["details"]["value_after"] is None
+    assert result["details"]["expected"] is None
     assert "requested" not in result
     assert "secret" not in repr(result) and "sec" not in repr(result)
 

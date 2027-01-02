@@ -362,7 +362,7 @@ def test_multi_instance(qgis_a, qgis_b):
 > **2026-11-05 注（ADR-0007 D2.3）**: 操作の前提（見える・覆われていない・有効など、§8.3）は
 > Locator が待つだけでなく、Worker も操作の直前に同じ関数（`_blocked`）で確かめて、満たさなければ
 > 断る。MCP から直接呼んだときも、人が触れない部品には触れないため。Locator は、断られた理由が
-> 待てば直るもの（`qgis_puppeteer.waiting.RETRYABLE_ERRORS`）なら timeout まで試し直す。
+> 待てば直るもの（`qgis_puppeteer.errors.RETRYABLE_ERRORS`）なら timeout まで試し直す。
 
 #### 8.1 現状仕様
 

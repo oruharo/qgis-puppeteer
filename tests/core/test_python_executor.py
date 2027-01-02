@@ -37,9 +37,10 @@ def test_every_exception_becomes_a_failed_result(
 ) -> None:
     result = executor.execute_with_permission(code, "once")
     assert result["success"] is False
-    assert expected in result["error"]
-    assert result["stdout"] == "before\n"
-    assert "Traceback" in result["traceback"]
+    assert result["error"] == "python_error"
+    assert expected in result["message"]
+    assert result["details"]["stdout"] == "before\n"
+    assert "Traceback" in result["details"]["traceback"]
 
 
 @pytest.mark.parametrize("error", [SystemExit(0), KeyboardInterrupt()])

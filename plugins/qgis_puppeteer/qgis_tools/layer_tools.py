@@ -18,6 +18,7 @@ from qgis.core import (
 )
 from qgis.gui import QgisInterface
 
+from qgis_puppeteer.errors import failure, unexpected
 from qgis_puppeteer.masking import mask_secrets
 
 from . import queued
@@ -39,19 +40,14 @@ def find_layer(layer_name: str) -> tuple[Any, dict | None]:
         return layer, None
     layers = project.mapLayersByName(layer_name)
     if not layers:
-        return None, {"success": False, "error": f"Layer '{layer_name}' not found"}
+        return None, failure("layer_not_found", f"No layer is named '{layer_name}'")
     if len(layers) > 1:
-        return None, {
-            "success": False,
-            "error": "layer_ambiguous",
-            "message": (
-                f"{len(layers)} layers are named '{layer_name}'; "
-                "pass the layer_id of one of the candidates as layer_name"
-            ),
-            "candidates": [
-                {"layer_id": found.id(), "layer_name": found.name()} for found in layers
-            ],
-        }
+        return None, failure(
+            "layer_ambiguous",
+            f"{len(layers)} layers are named '{layer_name}'; "
+            "pass the layer_id of one of the candidates as layer_name",
+            candidates=[{"layer_id": found.id(), "layer_name": found.name()} for found in layers],
+        )
     return layers[0], None
 
 
@@ -72,13 +68,8 @@ def _invalid_expression(layer: Any, expression: str) -> dict | None:
     よる誤り（数にできない文字など）は、ここでは分からない。
     """
     parsed = QgsExpression(expression)
-    error: dict[str, Any] = {
-        "success": False,
-        "error": "invalid_expression",
-        "expression": expression,
-    }
     if parsed.hasParserError():
-        return {**error, "message": parsed.parserErrorString()}
+        return failure("invalid_expression", parsed.parserErrorString(), expression=expression)
     if "aggregate" in parsed.referencedFunctions():
         # 中の列は別のレイヤのもの。どの列がどちらのものかは、外からは分からない
         return None
@@ -90,14 +81,13 @@ def _invalid_expression(layer: Any, expression: str) -> dict | None:
     )
     if missing:
         names = ", ".join(f'"{name}"' for name in missing)
-        return {
-            **error,
-            "message": (
-                f"the layer has no field {names}. Double quotes name a field; "
-                "write a text value in single quotes"
-            ),
-            "fields": [field.name() for field in fields],
-        }
+        return failure(
+            "invalid_expression",
+            f"the layer has no field {names}. Double quotes name a field; "
+            "write a text value in single quotes",
+            expression=expression,
+            fields=[field.name() for field in fields],
+        )
     return None
 
 
@@ -148,10 +138,7 @@ def list_layers(iface: QgisInterface | None = None) -> dict:
         }
 
     except Exception as e:
-        return {
-            "success": False,
-            "error": mask_secrets(str(e)),
-        }
+        return unexpected(e)
 
 
 def get_layer_info(layer_name: str, iface: QgisInterface | None = None) -> dict:
@@ -165,9 +152,9 @@ def get_layer_info(layer_name: str, iface: QgisInterface | None = None) -> dict:
         Dictionary with detailed layer information
     """
     try:
-        layer, failure = find_layer(layer_name)
-        if failure is not None:
-            return failure
+        layer, refused = find_layer(layer_name)
+        if refused is not None:
+            return refused
 
         info = {
             "success": True,
@@ -218,10 +205,7 @@ def get_layer_info(layer_name: str, iface: QgisInterface | None = None) -> dict:
         return info
 
     except Exception as e:
-        return {
-            "success": False,
-            "error": mask_secrets(str(e)),
-        }
+        return unexpected(e)
 
 
 def select_features(
@@ -246,15 +230,12 @@ def select_features(
         Dictionary with selection results
     """
     try:
-        layer, failure = find_layer(layer_name)
-        if failure is not None:
-            return failure
+        layer, refused = find_layer(layer_name)
+        if refused is not None:
+            return refused
 
         if not isinstance(layer, QgsVectorLayer):
-            return {
-                "success": False,
-                "error": f"Layer '{layer_name}' is not a vector layer",
-            }
+            return failure("not_a_vector_layer", f"Layer '{layer_name}' is not a vector layer")
 
         invalid = _invalid_expression(layer, expression)
         if invalid is not None:
@@ -287,10 +268,7 @@ def select_features(
         }
 
     except Exception as e:
-        return {
-            "success": False,
-            "error": mask_secrets(str(e)),
-        }
+        return unexpected(e)
 
 
 def get_selected_features(
@@ -309,15 +287,12 @@ def get_selected_features(
         Dictionary with selected features
     """
     try:
-        layer, failure = find_layer(layer_name)
-        if failure is not None:
-            return failure
+        layer, refused = find_layer(layer_name)
+        if refused is not None:
+            return refused
 
         if not isinstance(layer, QgsVectorLayer):
-            return {
-                "success": False,
-                "error": f"Layer '{layer_name}' is not a vector layer",
-            }
+            return failure("not_a_vector_layer", f"Layer '{layer_name}' is not a vector layer")
 
         # Get selected features
         selected = layer.selectedFeatures()
@@ -357,7 +332,4 @@ def get_selected_features(
         }
 
     except Exception as e:
-        return {
-            "success": False,
-            "error": mask_secrets(str(e)),
-        }
+        return unexpected(e)

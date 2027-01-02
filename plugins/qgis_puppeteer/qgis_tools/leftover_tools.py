@@ -15,6 +15,7 @@ from typing import Any
 
 from qgis.PyQt.QtWidgets import QApplication, QDialog
 
+from qgis_puppeteer.errors import failure
 from qgis_puppeteer.masking import mask_secrets
 from qgis_puppeteer.qgis_tools.qt_objects import real
 
@@ -48,11 +49,7 @@ def get_leftover_state(params: dict, iface: Any = None) -> dict:
     if items is None:
         items = list(ITEMS)
     if not isinstance(items, list) or not all(i in ITEMS for i in items):
-        return {
-            "success": False,
-            "error": "invalid_argument",
-            "message": f"items must be a list from {ITEMS}, not {items!r}",
-        }
+        return failure("invalid_argument", f"items must be a list from {ITEMS}, not {items!r}")
     readers = {
         "dialogs": _dialogs,
         "popup": _popup,

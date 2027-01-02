@@ -8,6 +8,7 @@ from typing import Any
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import QAbstractItemView, QListView, QTableView, QTreeView
 
+from qgis_puppeteer.errors import add_details, failure
 from qgis_puppeteer.qgis_tools.ui.convert import display_header, is_index, jsonable
 from qgis_puppeteer.qgis_tools.ui.failures import invalid_result, out_of_range
 from qgis_puppeteer.qgis_tools.ui.widget import (
@@ -59,7 +60,7 @@ def resolve_row(view: QAbstractItemView, spec: Any) -> tuple[Any, dict | None]:
     """
     model = view.model()
     if model is None:
-        return None, {"success": False, "error": "no_model", "widget": widget_summary(view)}
+        return None, failure("no_model", widget=widget_summary(view))
     if is_index(spec):
         spec = {"row": spec}
     if not isinstance(spec, dict) or len({"row", "text", "path"} & set(spec)) != 1:
@@ -98,12 +99,7 @@ def _resolve_in(
         if not 0 <= row < count:
             return None, out_of_range(view, row, count)
         if _row_hidden(view, row, root):
-            return None, {
-                "success": False,
-                "error": "row_hidden",
-                "row": row,
-                "widget": widget_summary(view),
-            }
+            return None, failure("row_hidden", row=row, widget=widget_summary(view))
         return model.index(row, col if col is not None else _first_column(view), root), None
 
     text = str(spec["text"])
@@ -119,23 +115,16 @@ def _resolve_in(
         if len(hits) > _MAX_AMBIGUOUS_ROWS:
             break  # 曖昧なのはもう分かった。大きな表を最後まで読まない
     if not hits:
-        return None, {
-            "success": False,
-            "error": "row_not_found",
-            "text": text,
-            "column": column,
-            "widget": widget_summary(view),
-        }
+        return None, failure("row_not_found", text=text, column=column, widget=widget_summary(view))
     if len(hits) > 1:
-        return None, {
-            "success": False,
-            "error": "row_ambiguous",
-            "text": text,
-            "column": column,
-            "rows": [row for row, _ in hits],
-            "hint": "narrow with column, or use row",
-            "widget": widget_summary(view),
-        }
+        return None, failure(
+            "row_ambiguous",
+            text=text,
+            column=column,
+            rows=[row for row, _ in hits],
+            hint="narrow with column, or use row",
+            widget=widget_summary(view),
+        )
     row, c = hits[0]
     return model.index(row, c, root), None
 
@@ -176,11 +165,10 @@ def _resolve_path(view: QAbstractItemView, model: Any, spec: dict) -> tuple[Any,
             sub["column"] = spec["column"]
         index, error = _resolve_in(view, model, parent, sub)
         if error is not None:
-            error["depth"] = depth
-            error["path"] = path[: depth + 1]
-            if fetched and error.get("error") in ("row_not_found", "index_out_of_range"):
-                error["hint"] = "the rows are loaded lazily; wait and try again"
-            return None, error
+            found_so_far: dict[str, Any] = {"depth": depth, "path": path[: depth + 1]}
+            if fetched and error["error"] in ("row_not_found", "index_out_of_range"):
+                found_so_far["hint"] = "the rows are loaded lazily; wait and try again"
+            return None, add_details(error, **found_so_far)
         parent = model.index(index.row(), 0, index.parent())
     return index, None
 
@@ -220,13 +208,12 @@ def collapsed_ancestors(view: QAbstractItemView, index: Any) -> tuple[list[list[
         return [], None
     collapsed = [a for a in _ancestors(view, index) if not view.isExpanded(a)]
     if collapsed and not view.itemsExpandable():
-        return [], {
-            "success": False,
-            "error": "row_collapsed",
-            "path": row_path(view, collapsed[0]),
-            "message": "the tree cannot be expanded (itemsExpandable is False)",
-            "widget": widget_summary(view),
-        }
+        return [], failure(
+            "row_collapsed",
+            "the tree cannot be expanded (itemsExpandable is False)",
+            path=row_path(view, collapsed[0]),
+            widget=widget_summary(view),
+        )
     return [row_path(view, a) for a in collapsed], None
 
 
@@ -298,21 +285,16 @@ def _resolve_column(
         if len(same) == 1:
             return same[0], None
         if len(same) > 1:
-            return None, {
-                "success": False,
-                "error": "column_ambiguous",
-                "column": column,
-                "columns": same,
-                "hint": "use the column number",
-                "widget": widget_summary(view),
-            }
-    return None, {
-        "success": False,
-        "error": "column_not_found",
-        "column": column,
-        "available": names,
-        "widget": widget_summary(view),
-    }
+            return None, failure(
+                "column_ambiguous",
+                column=column,
+                columns=same,
+                hint="use the column number",
+                widget=widget_summary(view),
+            )
+    return None, failure(
+        "column_not_found", column=column, available=names, widget=widget_summary(view)
+    )
 
 
 def _row_hidden(view: QAbstractItemView, row: int, root: Any) -> bool:

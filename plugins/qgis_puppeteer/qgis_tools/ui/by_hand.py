@@ -25,6 +25,7 @@ from qgis.PyQt.QtWidgets import (
     QTextEdit,
 )
 
+from qgis_puppeteer.errors import add_details, failure, is_failure
 from qgis_puppeteer.qgis_tools.qt_objects import real
 from qgis_puppeteer.qgis_tools.ui.convert import as_number
 from qgis_puppeteer.qgis_tools.ui.failures import failed_on, invalid_result
@@ -58,7 +59,7 @@ def prepare_fill(widget: Any, value: Any, *, commit: bool) -> dict:
     スピンボックスは、確定まで ``value()`` が変わらない）。
     """
     plan = _typing_plan(widget, value)
-    if "error" in plan:
+    if is_failure(plan):
         return plan
     field, text = plan["field"], plan["text"]
 
@@ -118,7 +119,7 @@ def _typing_plan(widget: Any, value: Any) -> dict:
         }
     if isinstance(widget, QDateTimeEdit):
         return _date_time_plan(widget, value)
-    return {"success": False, "error": "unsupported_widget_type", "widget": widget_summary(widget)}
+    return failure("unsupported_widget_type", widget=widget_summary(widget))
 
 
 def _date_time_plan(widget: Any, value: Any) -> dict:
@@ -252,15 +253,12 @@ def leave_field(widget: Any, field: Any) -> dict | None:
         focus.clearFocus()
     if acceptable:
         return None
-    return {
-        "success": False,
-        "error": "input_not_acceptable",
-        "message": (
-            "the field holds input its validator or input mask does not accept yet; "
-            "leaving it does not commit it"
-        ),
-        "widget": widget_summary(widget),
-    }
+    return failure(
+        "input_not_acceptable",
+        "the field holds input its validator or input mask does not accept yet; "
+        "leaving it does not commit it",
+        widget=widget_summary(widget),
+    )
 
 
 def _acceptable(widget: Any, field: Any) -> bool:
@@ -281,13 +279,12 @@ def window_keys(info: dict) -> dict:
 
 def _no_user_path(widget: Any, message: str) -> dict:
     """人の道が無い（ADR-0007 D3）。待っても直らない。前提を入れるなら set_value。"""
-    return {
-        "success": False,
-        "error": "no_user_path",
-        "message": message,
-        "hint": "a person cannot enter this value here; use set_value to set it as a precondition",
-        "widget": widget_summary(widget),
-    }
+    return failure(
+        "no_user_path",
+        message,
+        hint="a person cannot enter this value here; use set_value to set it as a precondition",
+        widget=widget_summary(widget),
+    )
 
 
 def prepare_select(widget: Any, value: Any) -> dict:
@@ -303,7 +300,7 @@ def prepare_select(widget: Any, value: Any) -> dict:
             "there is no person's path for it yet",
         )
     prepared = prepare_widget_value(widget, value)
-    if "error" in prepared:
+    if is_failure(prepared):
         return prepared
     if isinstance(widget, QComboBox):
         apply = _combo_by_hand(widget, prepared["index"])
@@ -443,16 +440,15 @@ def _row_by_hand(widget: QAbstractItemView, target: Any) -> Callable[[], dict] |
         if multi and _row_selected(widget, target):
             return None
         pressed = press()
-        if pressed.get("success") is False:
+        if is_failure(pressed):
             return pressed
         if widget.selectionModel() is not None and not _row_selected(widget, target):
-            return {
-                "success": False,
-                "error": "value_not_applied",
-                "message": "the row became current but is not selected",
-                "hint": "the app may have changed the selection when the row was clicked",
-                "widget": widget_summary(widget),
-            }
+            return failure(
+                "value_not_applied",
+                "the row became current but is not selected",
+                hint="the app may have changed the selection when the row was clicked",
+                widget=widget_summary(widget),
+            )
         return None
 
     return _by_hand(widget, steps)
@@ -467,7 +463,7 @@ def prepare_toggle(widget: Any, value: Any) -> dict:
     「一部チェック」を ``"partial"`` と読む（``isChecked()`` は一部でも True）。
     """
     prepared = prepare_widget_value(widget, value)
-    if "error" in prepared:
+    if is_failure(prepared):
         return prepared
     wanted = prepared["expected"]
     tristate = isinstance(widget, QCheckBox) and widget.isTristate()
@@ -480,7 +476,7 @@ def prepare_toggle(widget: Any, value: Any) -> dict:
     def steps() -> dict | None:
         if is_checkable_group(widget):
             pressed = press_group_check(widget)
-            return pressed if pressed.get("success") is False else None
+            return pressed if is_failure(pressed) else None
         focus_like_a_click(widget)
         for _ in range(2 if tristate else 1):
             widget.click()
@@ -522,7 +518,7 @@ def row_check_by_hand(widget: QAbstractItemView, prepared: dict) -> Callable[[],
             covered = covered_point(viewport, pos)
             if covered is not None:
                 # 1 度押したあとで覆われた。Locator が試し直して押し重ねないように数を付ける
-                return {**covered, "clicks_sent": sent} if sent else covered
+                return add_details(covered, clicks_sent=sent) if sent else covered
             focus_like_a_click(viewport)
             send_mouse(viewport, pos, "left")
             if read() == wanted:
@@ -565,10 +561,9 @@ def _check_indicator_center(view: QAbstractItemView, index: Any) -> Any:
 
 def _user_path_failed(widget: Any, message: str) -> dict:
     """人の道のあとの状態が合わない（下位クラスの作りの違いなど、D3）。setter には切り替えない。"""
-    return {
-        "success": False,
-        "error": "user_path_failed",
-        "message": message,
-        "hint": "the widget does not behave like its Qt base class on a person's path",
-        "widget": widget_summary(widget),
-    }
+    return failure(
+        "user_path_failed",
+        message,
+        hint="the widget does not behave like its Qt base class on a person's path",
+        widget=widget_summary(widget),
+    )

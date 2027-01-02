@@ -21,6 +21,7 @@ from pytest_qgis_puppeteer._action_recorder import (
     _safe_jsonify,
 )
 from qgis_puppeteer.client import RequestError
+from qgis_puppeteer.errors import failure
 from qgis_puppeteer.protocol import Error, ErrorCode
 
 # ============================================================
@@ -82,11 +83,7 @@ class TestRecordBasic:
         r.record(
             command="qgis_fill",
             params={"selector": {"object_name": "password"}, "value": "s3cret"},
-            result={
-                "success": False,
-                "error": "widget_readonly",
-                "widget": {"class": "QLineEdit", "masked": True},
-            },
+            result=failure("widget_readonly", widget={"class": "QLineEdit", "masked": True}),
         )
         assert r.actions()[0].params["value"] == "***"
 
@@ -112,7 +109,7 @@ class TestRecordBasic:
         r.record(
             command="qgis_fill",
             params={"selector": {"object_name": "passwrod"}, "value": "s3cret"},
-            result={"success": False, "error": "widget_not_found", "diagnostics": {}},
+            result=failure("widget_not_found", diagnostics={}),
         )
         assert r.actions()[0].params["value"] == "***"
 
@@ -121,11 +118,7 @@ class TestRecordBasic:
         r.record(
             command="qgis_fill",
             params={"selector": {"object_name": "name"}, "value": "Tokyo"},
-            result={
-                "success": False,
-                "error": "widget_readonly",
-                "widget": {"class": "QLineEdit"},
-            },
+            result=failure("widget_readonly", widget={"class": "QLineEdit"}),
         )
         assert r.actions()[0].params["value"] == "Tokyo"
 

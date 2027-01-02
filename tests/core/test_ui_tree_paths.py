@@ -135,18 +135,18 @@ def test_a_missing_step_says_where_and_opens_nothing(host: Any) -> None:
 
     missing = set_value(_sel(), {"path": ["道路", "市道"]})
     assert missing["error"] == "row_not_found"
-    assert missing["depth"] == 1
-    assert missing["path"] == ["道路", "市道"]
+    assert missing["details"]["depth"] == 1
+    assert missing["details"]["path"] == ["道路", "市道"]
     assert _expanded(tree) == []
     out_of_range = set_value(_sel(), {"path": [1, 5]})
     assert out_of_range["error"] == "index_out_of_range"
-    assert out_of_range["depth"] == 1
+    assert out_of_range["details"]["depth"] == 1
     assert "hint" not in out_of_range  # 遅れて読むモデルではない
     tree.setRowHidden(0, tree.model().index(0, 0), True)  # 国道を隠す
     assert set_value(_sel(), {"path": ["道路", "国道"]})["error"] == "row_not_found"
     hidden = set_value(_sel(), {"path": ["道路", 0]})
     assert hidden["error"] == "row_hidden"
-    assert hidden["depth"] == 1
+    assert hidden["details"]["depth"] == 1
 
 
 def test_an_ambiguous_step_is_refused(host: Any) -> None:
@@ -156,8 +156,8 @@ def test_an_ambiguous_step_is_refused(host: Any) -> None:
     result = set_value(_sel(), {"path": ["道路", "国道"]})
 
     assert result["error"] == "row_ambiguous"
-    assert result["depth"] == 1
-    assert result["rows"] == [0, 2]
+    assert result["details"]["depth"] == 1
+    assert result["details"]["rows"] == [0, 2]
 
 
 def test_a_tree_that_cannot_be_expanded_is_refused_while_collapsed(host: Any) -> None:
@@ -166,7 +166,7 @@ def test_a_tree_that_cannot_be_expanded_is_refused_while_collapsed(host: Any) ->
 
     collapsed = set_value(_sel(), {"path": ["道路", "国道"]})
     assert collapsed["error"] == "row_collapsed"
-    assert collapsed["path"] == [0]
+    assert collapsed["details"]["path"] == [0]
     tree.expandItem(tree.topLevelItem(0))  # ホストが開いていれば選べる
     assert set_value(_sel(), {"path": ["道路", "国道"]})["value_after"] == [0, 0]
 
@@ -230,4 +230,4 @@ def test_a_lazy_model_is_asked_to_load_the_children(host: Any) -> None:
     assert "b" in model.fetched
     missing = set_value(_sel(), {"path": ["a", "a-9"]})
     assert missing["error"] == "row_not_found"
-    assert "lazily" in missing["hint"]
+    assert "lazily" in missing["details"]["hint"]

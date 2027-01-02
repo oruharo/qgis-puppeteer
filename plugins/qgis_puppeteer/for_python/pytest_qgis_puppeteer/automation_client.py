@@ -45,6 +45,7 @@ from qgis_puppeteer.client import (
     find_rejection,
 )
 from qgis_puppeteer.deadline import Deadline
+from qgis_puppeteer.errors import is_failure
 from qgis_puppeteer.hub_file import resolve_hub_file_path
 from qgis_puppeteer.hub_state import select_by_selector
 from qgis_puppeteer.protocol import ErrorCode, RejectedRegistration, Role, error_code_value
@@ -87,8 +88,9 @@ class QgisCommandError(RuntimeError):
     """QGIS がコマンドに ``success: false`` で答えた（レイヤが無い、画像を保存できない、など）。
 
     失敗の dict をそのまま返すと、戻り値を見ないテストが、できていないのに気付かず
-    進む。``command`` にコマンド名、``error`` に Worker の error（コードか説明の文）、
-    ``result`` に戻り値全体を持つ。例外にせず dict を見たいときは
+    進む。``command`` にコマンド名、``error`` に理由のコード（``layer_not_found`` など。
+    一覧は ``qgis_puppeteer.errors``）、``message`` に説明の文、``details`` にその場の
+    情報、``result`` に戻り値全体を持つ。例外にせず dict を見たいときは
     :meth:`E2EAutomationClient.call` を使う。
     """
 
@@ -96,8 +98,10 @@ class QgisCommandError(RuntimeError):
         self.command = command
         self.result = result
         self.error = result.get("error")
-        details = {k: v for k, v in result.items() if k not in ("success", "error")}
-        super().__init__(f"{command} failed: {self.error} {details}")
+        self.message = str(result.get("message") or "")
+        self.details: dict[str, Any] = result.get("details") or {}
+        text = f"{command} failed: {self.error}: {self.message}"
+        super().__init__(f"{text} {self.details}" if self.details else text)
 
 
 class WidgetOperationError(QgisCommandError):
@@ -109,7 +113,7 @@ class WidgetOperationError(QgisCommandError):
 
     def __init__(self, command: str, result: dict[str, Any]) -> None:
         super().__init__(command, result)
-        self.widget = result.get("widget")
+        self.widget = self.details.get("widget")
 
 
 class QgisUnusedDialogHandlerWarning(UserWarning):
@@ -141,33 +145,22 @@ def _unused_message(entry: _DialogHandlerEntry, where: str) -> str:
     )
 
 
-def _checked(command: str, result: Any) -> Any:
-    """結果をそのまま返す。``success: false`` なら :class:`QgisCommandError`。"""
-    if isinstance(result, dict) and result.get("success") is False:
-        raise QgisCommandError(command, result)
-    return result
-
-
-def _found_spy(command: str, spy_id: int, result: Any) -> Any:
-    """spy の記録をそのまま返す。記録が無ければ :class:`QgisCommandError`。
-
-    無い記録を「0 回」と読むと、「発火しないこと」を確かめるテストが必ず通る。
-    """
-    if isinstance(result, dict) and result.get("found") is False:
-        message = (
-            f"no signal spy with spy_id={spy_id}: it was stopped, or signal_spy_start() found "
-            "no widget (matched=False)"
-        )
-        raise QgisCommandError(
-            command, {**result, "success": False, "error": "spy_not_found", "message": message}
-        )
-    return _checked(command, result)
-
-
-def _raise_for_widget_result(command: str, result: Any) -> None:
-    """``success: false`` なら :class:`WidgetOperationError` にする。"""
-    if isinstance(result, dict) and result.get("success") is False:
-        raise WidgetOperationError(command, result)
+# 部品への操作。失敗は WidgetOperationError（ほかは QgisCommandError）
+_WIDGET_COMMANDS = frozenset(
+    {
+        "qgis_blur",
+        "qgis_canvas_mouse",
+        "qgis_check",
+        "qgis_click_widget",
+        "qgis_close_widget",
+        "qgis_fill",
+        "qgis_press_key",
+        "qgis_read_rows",
+        "qgis_select",
+        "qgis_set_value",
+        "qgis_uncheck",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -185,6 +178,7 @@ class ExecResult:
     stdout: str
     stderr: str
     error: str | None = None
+    message: str | None = None
     traceback: str | None = None
     result_type: str | None = None
     result_repr: str | None = None
@@ -196,7 +190,8 @@ class ExecResult:
     @classmethod
     def from_payload(cls, payload: Any) -> ExecResult:
         """handler の結果 dict（または非 dict）から ExecResult を構築する。"""
-        d = payload if isinstance(payload, dict) else {}
+        raw = payload if isinstance(payload, dict) else {}
+        d = {**raw, **raw["details"]} if is_failure(raw) else raw
         return cls(
             success=bool(d.get("success", False)),
             result_set=bool(d.get("result_set", False)),
@@ -205,13 +200,14 @@ class ExecResult:
             stdout=str(d.get("stdout", "")),
             stderr=str(d.get("stderr", "")),
             error=d.get("error"),
+            message=d.get("message"),
             traceback=d.get("traceback"),
             result_type=d.get("result_type"),
             result_repr=d.get("result_repr"),
             requires_confirmation=bool(d.get("requires_confirmation", False)),
             permission_level=d.get("permission_level"),
             risk_level=d.get("risk_level"),
-            raw=dict(d),
+            raw=dict(raw),
         )
 
 
@@ -229,11 +225,12 @@ def _raise_for_execute_result(result: Any) -> None:
         return
     if result.get("requires_confirmation"):
         raise ConfirmationRequiredError(result.get("risk_level"))
+    details = result.get("details") or {}
     raise WorkerCodeError(
-        result.get("error") or result.get("message"),
-        result.get("traceback"),
-        stdout=result.get("stdout"),
-        stderr=result.get("stderr"),
+        result.get("message"),
+        details.get("traceback"),
+        stdout=details.get("stdout"),
+        stderr=details.get("stderr"),
     )
 
 
@@ -656,6 +653,14 @@ class E2EAutomationClient:
         with recorder.step(name):
             yield
 
+    def _ask(self, command: str, params: dict[str, Any], **options: Any) -> Any:
+        """:meth:`call` と同じ。失敗（``success: false``）は例外にする。便利メソッド用。"""
+        result = self.call(command, params, **options)
+        if is_failure(result):
+            kind = WidgetOperationError if command in _WIDGET_COMMANDS else QgisCommandError
+            raise kind(command, result)
+        return result
+
     # ------------------------------------------------------------
     # 便利メソッド（基本セット）
     # ------------------------------------------------------------
@@ -666,7 +671,7 @@ class E2EAutomationClient:
         Raises:
             QgisCommandError: 一覧を作れなかった。
         """
-        return _checked("qgis_list_layers", self.call("qgis_list_layers", {}, instance=instance))
+        return self._ask("qgis_list_layers", {}, instance=instance)
 
     def wait_for_worker(
         self,
@@ -882,7 +887,7 @@ class E2EAutomationClient:
         （`active_modal` / `visible_dialogs` / `active_window` / `main_window`）。
         ``timeout_s`` は :meth:`call` と同じ。
         """
-        return self.call(
+        return self._ask(
             "qgis_snapshot_ui",
             {
                 "max_depth": max_depth,
@@ -924,9 +929,7 @@ class E2EAutomationClient:
             params["kind"] = kind
         if cell is not None:
             params["cell"] = cell
-        result = self.call("qgis_click_widget", _with_wait(params, wait), instance=instance)
-        _raise_for_widget_result("qgis_click_widget", result)
-        return result
+        return self._ask("qgis_click_widget", _with_wait(params, wait), instance=instance)
 
     def read_rows(
         self,
@@ -962,8 +965,7 @@ class E2EAutomationClient:
                 params["max_rows"] = want
             if path is not None:
                 params["path"] = path
-            result = self.call("qgis_read_rows", params, instance=instance)
-            _raise_for_widget_result("qgis_read_rows", result)
+            result = self._ask("qgis_read_rows", params, instance=instance)
             chunk = result.get("rows") or []
             rows.extend(chunk)
             position += len(chunk)
@@ -997,9 +999,7 @@ class E2EAutomationClient:
             WidgetOperationError: 読めなかった（見つからない・行が無いなど）。
         """
         params = {"selector": selector, "cell": cell, "role": role}
-        result = self.call("qgis_read_rows", params, instance=instance, timeout_s=timeout_s)
-        _raise_for_widget_result("qgis_read_rows", result)
-        return result
+        return self._ask("qgis_read_rows", params, instance=instance, timeout_s=timeout_s)
 
     def close_widget(
         self,
@@ -1017,11 +1017,9 @@ class E2EAutomationClient:
         Raises:
             WidgetOperationError: 閉じられなかった（見つからない・メインウィンドウなど）。
         """
-        result = self.call(
+        return self._ask(
             "qgis_close_widget", _with_wait({"selector": selector}, wait), instance=instance
         )
-        _raise_for_widget_result("qgis_close_widget", result)
-        return result
 
     def fill(
         self,
@@ -1056,9 +1054,7 @@ class E2EAutomationClient:
         Raises:
             WidgetOperationError: 途中の入力で確定しなかった（``input_not_acceptable``）など。
         """
-        result = self.call("qgis_blur", {"selector": selector}, instance=instance)
-        _raise_for_widget_result("qgis_blur", result)
-        return result
+        return self._ask("qgis_blur", {"selector": selector}, instance=instance)
 
     def select(
         self,
@@ -1164,9 +1160,7 @@ class E2EAutomationClient:
             params["commit"] = False
         if cell is not None:
             params["cell"] = cell
-        result = self.call(command, _with_wait(params, wait), instance=instance)
-        _raise_for_widget_result(command, result)
-        return result
+        return self._ask(command, _with_wait(params, wait), instance=instance)
 
     def screenshot(
         self,
@@ -1199,7 +1193,7 @@ class E2EAutomationClient:
             params["width"] = width
         if height is not None:
             params["height"] = height
-        return _checked("qgis_screenshot", self.call("qgis_screenshot", params, instance=instance))
+        return self._ask("qgis_screenshot", params, instance=instance)
 
     def render_map(
         self,
@@ -1254,10 +1248,7 @@ class E2EAutomationClient:
             "background_color": background_color,
         }
         params.update({k: v for k, v in optional.items() if v is not None})
-        return _checked(
-            "qgis_render_map",
-            self.call("qgis_render_map", params, instance=instance, timeout_s=timeout_s),
-        )
+        return self._ask("qgis_render_map", params, instance=instance, timeout_s=timeout_s)
 
     def get_canvas_extent(self, *, instance: str | None = None) -> dict[str, Any]:
         """`qgis_get_canvas_extent` を呼ぶ。
@@ -1265,9 +1256,7 @@ class E2EAutomationClient:
         Raises:
             QgisCommandError: 読めなかった（キャンバスが無い、など）。
         """
-        return _checked(
-            "qgis_get_canvas_extent", self.call("qgis_get_canvas_extent", {}, instance=instance)
-        )
+        return self._ask("qgis_get_canvas_extent", {}, instance=instance)
 
     def set_canvas_extent(
         self,
@@ -1288,12 +1277,11 @@ class E2EAutomationClient:
         Raises:
             QgisCommandError: 変えられなかった（キャンバスが無い、など）。
         """
-        result = self.call(
+        return self._ask(
             "qgis_set_canvas_extent",
             _with_wait({"xmin": xmin, "ymin": ymin, "xmax": xmax, "ymax": ymax}, wait),
             instance=instance,
         )
-        return _checked("qgis_set_canvas_extent", result)
 
     def get_selected_features(
         self,
@@ -1307,12 +1295,11 @@ class E2EAutomationClient:
         Raises:
             QgisCommandError: レイヤが無い、ベクタレイヤでない、など。
         """
-        result = self.call(
+        return self._ask(
             "qgis_get_selected_features",
             {"layer_name": layer_name, "limit": limit},
             instance=instance,
         )
-        return _checked("qgis_get_selected_features", result)
 
     # ------------------------------------------------------------
     # test.* namespace（ADR-0002 Roadmap "Worker test handler 追加"）
@@ -1339,10 +1326,7 @@ class E2EAutomationClient:
         params: dict[str, Any] = {"selector": selector, "signal": signal_name}
         if max_emissions is not None:
             params["max_emissions"] = int(max_emissions)
-        return _checked(
-            "test.signal_spy_start",
-            self.call("test.signal_spy_start", params, instance=instance),
-        )
+        return self._ask("test.signal_spy_start", params, instance=instance)
 
     def signal_spy_get_emissions(
         self,
@@ -1360,12 +1344,11 @@ class E2EAutomationClient:
             QgisCommandError: その spy が無い（``spy_not_found``。止めた、または widget が
                 見つからず始まっていない）。
         """
-        result = self.call(
+        return self._ask(
             "test.signal_spy_get_emissions",
             {"spy_id": int(spy_id), "since_index": int(since_index)},
             instance=instance,
         )
-        return _found_spy("test.signal_spy_get_emissions", spy_id, result)
 
     def signal_spy_count(
         self,
@@ -1378,12 +1361,12 @@ class E2EAutomationClient:
         Raises:
             QgisCommandError: その spy が無い（:meth:`signal_spy_get_emissions` と同じ）。
         """
-        result = self.call(
+        result = self._ask(
             "test.signal_spy_count",
             {"spy_id": int(spy_id)},
             instance=instance,
         )
-        return int(_found_spy("test.signal_spy_count", spy_id, result)["count"])
+        return int(result["count"])
 
     def signal_spy_stop(
         self,
@@ -1396,7 +1379,7 @@ class E2EAutomationClient:
         Returns:
             ``True`` if removed, ``False`` if spy_id was unknown.
         """
-        result = self.call(
+        result = self._ask(
             "test.signal_spy_stop",
             {"spy_id": int(spy_id)},
             instance=instance,
@@ -1422,7 +1405,7 @@ class E2EAutomationClient:
             QgisCommandError: selector の書き間違い（``invalid_selector``）。
         """
         # QGIS の中で timeout_ms だけ待つので、応答はそれに、ふつうの呼び出しの分を足して待つ
-        result = self.call(
+        return self._ask(
             "test.wait_for_signal",
             {
                 "selector": selector,
@@ -1432,7 +1415,6 @@ class E2EAutomationClient:
             instance=instance,
             timeout_s=int(timeout_ms) / 1000 + DEFAULT_REQUEST_TIMEOUT_SECONDS,
         )
-        return _checked("test.wait_for_signal", result)
 
     def get_recent_exceptions(
         self,
@@ -1453,7 +1435,7 @@ class E2EAutomationClient:
         params: dict[str, Any] = {}
         if limit is not None:
             params["limit"] = int(limit)
-        result = self.call("qgis_get_recent_exceptions", params, instance=instance)
+        result = self._ask("qgis_get_recent_exceptions", params, instance=instance)
         excs = result.get("exceptions") if isinstance(result, dict) else None
         return list(excs) if isinstance(excs, list) else []
 
@@ -1485,7 +1467,7 @@ class E2EAutomationClient:
             ``source`` / ``thread``。
 
         Raises:
-            ValueError: 引数を Worker が受け付けなかった（不明な ``min_level`` 等）。
+            QgisCommandError: 引数を Worker が受け付けなかった（不明な ``min_level`` 等）。
         """
         optional = {
             "min_level": min_level,
@@ -1495,19 +1477,17 @@ class E2EAutomationClient:
             "limit": limit,
         }
         params = {k: v for k, v in optional.items() if v is not None}
-        result = self.call("qgis_get_recent_messages", params, instance=instance)
-        if isinstance(result, dict) and result.get("success") is False:
-            raise ValueError(str(result.get("error")))
+        result = self._ask("qgis_get_recent_messages", params, instance=instance)
         messages = result.get("messages") if isinstance(result, dict) else None
         return list(messages) if isinstance(messages, list) else []
 
     def clear_recent_messages(self, *, instance: str | None = None) -> None:
         """Worker のメッセージ記録を空にする（通し番号は戻らない）。"""
-        self.call("qgis_clear_recent_messages", {}, instance=instance)
+        self._ask("qgis_clear_recent_messages", {}, instance=instance)
 
     def clear_recent_exceptions(self, *, instance: str | None = None) -> None:
         """Worker 側 例外バッファをクリアする（test setup でリセット用）。"""
-        self.call("qgis_clear_recent_exceptions", {}, instance=instance)
+        self._ask("qgis_clear_recent_exceptions", {}, instance=instance)
 
     def select_features(
         self,
@@ -1525,12 +1505,11 @@ class E2EAutomationClient:
         Raises:
             QgisCommandError: レイヤが無い、ベクタレイヤでない、など。
         """
-        result = self.call(
+        return self._ask(
             "qgis_select_features",
             _with_wait({"layer_name": layer_name, "expression": expression}, wait),
             instance=instance,
         )
-        return _checked("qgis_select_features", result)
 
     def get_layer_info(self, layer_name: str, *, instance: str | None = None) -> dict[str, Any]:
         """`qgis_get_layer_info` を呼ぶ。
@@ -1538,8 +1517,7 @@ class E2EAutomationClient:
         Raises:
             QgisCommandError: レイヤが無い、など。
         """
-        result = self.call("qgis_get_layer_info", {"layer_name": layer_name}, instance=instance)
-        return _checked("qgis_get_layer_info", result)
+        return self._ask("qgis_get_layer_info", {"layer_name": layer_name}, instance=instance)
 
     # ------------------------------------------------------------
     # 確認に答える handler（#40）
@@ -1573,7 +1551,8 @@ class E2EAutomationClient:
             登録した名前（``name`` を省くと自動で付ける）。
 
         Raises:
-            ValueError: QGIS 側が登録を断った（``button`` が無い、知らない ``action`` など）。
+            QgisCommandError: QGIS 側が登録を断った（``button`` が無い、知らない ``action``
+                など）。
         """
         if name is None:
             self._dialog_handler_count += 1
@@ -1586,9 +1565,7 @@ class E2EAutomationClient:
         }
         if button is not None:
             params["button"] = button
-        result = self.call("qgis_register_dialog_handler", params, instance=instance)
-        if not isinstance(result, dict) or result.get("success") is not True:
-            raise ValueError(f"qgis_register_dialog_handler failed: {result!r}")
+        self._ask("qgis_register_dialog_handler", params, instance=instance)
         key = (self._resolve_instance(instance), name)
         if persist:
             self._dialog_handlers.pop(key, None)
@@ -1613,7 +1590,7 @@ class E2EAutomationClient:
 
         各要素は ``name`` / ``predicate`` / ``action`` / ``once`` / ``button``。
         """
-        result = self.call("qgis_list_dialog_handlers", {}, instance=instance)
+        result = self._ask("qgis_list_dialog_handlers", {}, instance=instance)
         handlers = result.get("handlers") if isinstance(result, dict) else None
         return list(handlers) if isinstance(handlers, list) else []
 
@@ -1726,10 +1703,7 @@ class E2EAutomationClient:
             params["operation"] = operation
         if snapshot:
             params["snapshot"] = True
-        return _checked(
-            "qgis_inspect_widget",
-            self.call("qgis_inspect_widget", params, instance=instance, timeout_s=timeout_s),
-        )
+        return self._ask("qgis_inspect_widget", params, instance=instance, timeout_s=timeout_s)
 
     def canvas_mouse(
         self,
@@ -1771,9 +1745,7 @@ class E2EAutomationClient:
             params["delta"] = delta
         if canvas is not None:
             params["canvas"] = canvas
-        result = self.call("qgis_canvas_mouse", _with_wait(params, wait), instance=instance)
-        _raise_for_widget_result("qgis_canvas_mouse", result)
-        return result
+        return self._ask("qgis_canvas_mouse", _with_wait(params, wait), instance=instance)
 
     def press_key(
         self,
@@ -1805,9 +1777,7 @@ class E2EAutomationClient:
             params["target"] = target
         if canvas is not None:
             params["canvas"] = canvas
-        result = self.call("qgis_press_key", _with_wait(params, wait), instance=instance)
-        _raise_for_widget_result("qgis_press_key", result)
-        return result
+        return self._ask("qgis_press_key", _with_wait(params, wait), instance=instance)
 
     def canvas(
         self,

@@ -19,6 +19,7 @@ import pytest
 from pytest_qgis_puppeteer import SelectorAmbiguousError, expect
 from pytest_qgis_puppeteer.automation_client import WidgetOperationError
 from pytest_qgis_puppeteer.locator import Locator
+from qgis_puppeteer.errors import failure
 
 # ============================================================
 # フェイク client (test_locator.py と同形式)
@@ -445,7 +446,7 @@ class TestToBeCheckedCell:
         client = _FakeClient(
             {
                 "qgis_read_rows": [
-                    {"success": False, "error": "row_not_found"},
+                    failure("row_not_found"),
                     _cell("unchecked"),
                     _cell("checked"),
                 ],
@@ -485,10 +486,10 @@ class TestToBeCheckedCell:
         self, monkeypatch: pytest.MonkeyPatch, error: str, raised: type[Exception]
     ) -> None:
         _fake_clock(monkeypatch, step=10.0)
-        refused = {"success": False, "error": error, "diagnostics": {"match_count": 2}}
+        refused = failure(error, diagnostics={"match_count": 2})
         client = _FakeClient({"qgis_read_rows": [refused] * 2})
         layers = Locator(client, {"object_name": "layers"})
-        with pytest.raises(raised, match="widget_not_found|matched 2 widgets"):
+        with pytest.raises(raised, match="no widget matches the selector|matched 2 widgets"):
             expect(layers).not_.to_be_checked(cell=0, timeout_s=1.0)
         assert len(client.calls) == 2
 

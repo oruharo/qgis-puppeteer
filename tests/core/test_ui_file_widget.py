@@ -121,7 +121,7 @@ def test_fill_types_the_path_into_the_inner_field(results: dict[str, Any]) -> No
 
 def test_a_file_widget_shown_as_a_link_has_no_user_path(results: dict[str, Any]) -> None:
     assert results["fill_link"]["error"] == "no_user_path"
-    assert "set_value" in results["fill_link"]["hint"]
+    assert "set_value" in results["fill_link"]["details"]["hint"]
 
 
 def test_a_read_only_file_widget_is_refused(results: dict[str, Any]) -> None:

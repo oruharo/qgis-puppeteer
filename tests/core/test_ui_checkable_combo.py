@@ -47,5 +47,5 @@ RESULT["checked"] = combo.checkedItems()
 
 def test_a_checkable_combo_has_no_user_path(results: dict[str, Any]) -> None:
     assert results["select"]["error"] == "no_user_path"
-    assert "set_value" in results["select"]["hint"]
+    assert "set_value" in results["select"]["details"]["hint"]
     assert results["checked"] == []

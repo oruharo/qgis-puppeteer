@@ -179,7 +179,7 @@ def test_a_name_that_two_layers_share_is_refused(tools: ModuleType, name: str) -
     result = _call(tools, name, "dup")
     assert result["success"] is False
     assert result["error"] == "layer_ambiguous"
-    assert result["candidates"] == [
+    assert result["details"]["candidates"] == [
         {"layer_id": "dup_1", "layer_name": "dup"},
         {"layer_id": "dup_2", "layer_name": "dup"},
     ]
@@ -197,7 +197,7 @@ def test_an_id_chooses_one_of_them(tools: ModuleType, name: str) -> None:
 def test_an_id_comes_before_a_name(tools: ModuleType) -> None:
     assert tools.get_layer_info("roads_1")["layer_id"] == "roads_1"
     assert tools.get_layer_info("roads")["layer_id"] == "roads_1"
-    assert "not found" in tools.get_layer_info("nothing")["error"]
+    assert tools.get_layer_info("nothing")["error"] == "layer_not_found"
 
 
 def test_the_source_has_no_password_or_key(tools: ModuleType) -> None:
@@ -247,4 +247,4 @@ def test_an_error_has_no_password(
     monkeypatch.setattr(_Project, "mapLayer", broken)
     result = tools.list_layers() if name == "list_layers" else _call(tools, name, "roads")
     assert result["success"] is False
-    assert result["error"] == "could not connect: host=db password=*** key='id'"
+    assert result["message"] == "could not connect: host=db password=*** key='id'"

@@ -21,6 +21,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtWidgets = pytest.importorskip("qgis.PyQt.QtWidgets")
 QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 
+from qgis_puppeteer.errors import RETRYABLE_ERRORS  # noqa: E402
 from qgis_puppeteer.qgis_tools import exception_recorder, queued  # noqa: E402
 from qgis_puppeteer.qgis_tools.ui import (  # noqa: E402
     check,
@@ -32,7 +33,6 @@ from qgis_puppeteer.qgis_tools.ui import (  # noqa: E402
     select,
     set_value,
 )
-from qgis_puppeteer.waiting import RETRYABLE_ERRORS  # noqa: E402
 
 QApplication = QtWidgets.QApplication
 
@@ -128,8 +128,8 @@ def test_a_widget_behind_a_modal_is_refused_with_the_modal_named(host: Any) -> N
     result = fill(_sel("edit"), "x")
 
     assert result["error"] == "widget_covered"
-    assert result["operation"] == "fill"
-    assert result["covered_by"]["title"] == "Busy"
+    assert result["details"]["operation"] == "fill"
+    assert result["details"]["covered_by"]["title"] == "Busy"
     assert edit.text() == ""
     assert click_widget(_sel("edit"))["error"] == "widget_covered"
     assert close_widget(_sel("edit"))["error"] == "widget_covered"
@@ -201,10 +201,10 @@ def test_an_operation_that_does_not_fit_the_widget_is_refused(host: Any) -> None
     filled = fill(_sel("combo"), "b")
 
     assert checked["error"] == "wrong_method"
-    assert checked["operation"] == "check"
-    assert "fill" in checked["hint"]
+    assert checked["details"]["operation"] == "check"
+    assert "fill" in checked["details"]["hint"]
     assert filled["error"] == "wrong_method"
-    assert "select" in filled["hint"]
+    assert "select" in filled["details"]["hint"]
     assert edit.text() == ""
     assert combo.currentText() == "a"
     assert "wrong_method" not in RETRYABLE_ERRORS

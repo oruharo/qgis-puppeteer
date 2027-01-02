@@ -12,6 +12,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from qgis_puppeteer.errors import failure
 
 from tests.core._fake_qgis import FakeSignal, fake_qgis
 
@@ -150,7 +151,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     ui = {
         "is_not_covered_by_modal": lambda widget: not w.covered(widget),
         "blocked_result": lambda widget, _operation: (
-            {"success": False, "error": "widget_covered"} if w.covered(widget) else None
+            failure("widget_covered") if w.covered(widget) else None
         ),
         "widget_summary": lambda widget: {"object_name": widget.name},
         "resolve_actionable_widget": resolve,
@@ -265,7 +266,7 @@ class TestTyping:
         world.focus = first
         result = world.press_key({"text": "123", "target": "focus"})
         assert result["success"] is not modal
-        assert result["masked"] is True
+        assert (result["details"] if modal else result)["masked"] is True
         world.focus, world.modal = first, False
         first.on_key = {}
         assert "masked" not in world.press_key({"text": "123", "target": "focus"})
@@ -295,7 +296,7 @@ class TestTyping:
         world.focus = edit
         result = world.press_key({"text": "a\nb", "target": "focus"})
         assert result["error"] == "no_focus_widget"
-        assert result["keys_sent"] == 2
+        assert result["details"]["keys_sent"] == 2
         assert edit.got == ["a", "a up", "\r"]
 
         edit.got = []
@@ -306,7 +307,7 @@ class TestTyping:
         widget = _Widget("no_focus")
         widget.on_key["a"] = widget.destroyed.emit
         result = world.press_key({"text": "ab", "target": {"widget": widget}})
-        assert (result["error"], result["keys_sent"]) == ("widget_gone", 1)
+        assert (result["error"], result["details"]["keys_sent"]) == ("widget_gone", 1)
         assert widget.got == ["a"]
 
     def test_a_key_that_opens_a_modal(self, world: Any) -> None:
@@ -315,7 +316,7 @@ class TestTyping:
         canvas.on_key["a"] = lambda: setattr(world, "modal", True)
         iface = SimpleNamespace(mapCanvas=lambda: canvas)
         result = world.press_key({"text": "ab"}, iface)
-        assert (result["error"], result["keys_sent"]) == ("widget_covered", 1)
+        assert (result["error"], result["details"]["keys_sent"]) == ("widget_covered", 1)
         assert _typed(canvas) == "a"
 
 
@@ -353,7 +354,7 @@ class TestModifiers:
     def test_typing_that_stops_half_way(self, world: Any, canvas: Any) -> None:
         canvas.on_key["A"] = lambda: setattr(world, "modal", True)
         result = world.press_key({"text": "Ab"}, world.iface)
-        assert result["keys_sent"] == 1
+        assert result["details"]["keys_sent"] == 1
         assert world.modifiers == _Mod.NoModifier
 
     def test_a_dialog_the_key_opens_does_not_see_them(self, world: Any, canvas: Any) -> None:

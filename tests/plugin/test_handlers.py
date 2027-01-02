@@ -20,6 +20,7 @@ from unittest import mock
 
 import pytest
 from qgis_puppeteer.commands import COMMANDS
+from qgis_puppeteer.errors import failure
 
 # ==============================================================
 # テスト前準備：フェイク qgis_puppeteer.qgis_tools モジュールを sys.modules に注入
@@ -629,7 +630,7 @@ class TestMessageRecorderHandlers:
         fake_tools["msg"].get_recent = reject
         handlers = _import_build_handlers()(None)
         result = handlers["qgis_get_recent_messages"]({"min_level": "error"})
-        assert result == {"success": False, "error": "min_level must be one of ..."}
+        assert result == failure("invalid_argument", "min_level must be one of ...")
 
     def test_clear_recent_messages(self, fake_tools: dict[str, Any]) -> None:
         handlers = _import_build_handlers()(None)
@@ -638,18 +639,31 @@ class TestMessageRecorderHandlers:
 
 
 # ==============================================================
-# 知らない引数（呼ぶ側のほうが新しい版のとき）
+# 知らない引数（呼ぶ側のほうが新しい版のとき）と、足りない引数
 # ==============================================================
 
 
-class TestUnknownParameters:
+class TestParametersAreChecked:
     def test_an_unknown_parameter_is_refused_before_anything_runs(
         self, fake_tools: dict[str, Any]
     ) -> None:
         handlers = _import_build_handlers()(None)
-        with pytest.raises(ValueError, match="does not know the parameter.s. from_the_future"):
-            handlers["qgis_get_layer_info"]({"layer_name": "roads", "from_the_future": 1})
+        result = handlers["qgis_get_layer_info"]({"layer_name": "roads", "from_the_future": 1})
+        assert result["error"] == "invalid_argument"
+        assert "does not know the parameter(s) from_the_future" in result["message"]
         assert fake_tools["layer"].get_layer_info.calls == []
+
+    def test_a_missing_parameter_is_refused_before_anything_runs(
+        self, fake_tools: dict[str, Any]
+    ) -> None:
+        """どの命令でも、表で要る引数が 1 つ欠けただけで断る。"""
+        handlers = _import_build_handlers()(None)
+        for name, handler in handlers.items():
+            required = [p.name for p in COMMANDS[name].params if p.required]
+            for left_out in required:
+                result = handler({other: "x" for other in required if other != left_out})
+                assert result["error"] == "invalid_argument", name
+                assert f"needs the parameter(s) {left_out}" in result["message"]
 
     def test_every_command_lists_its_parameters(self, fake_tools: dict[str, Any]) -> None:
         core = {name for name in COMMANDS if name.startswith("qgis_")}

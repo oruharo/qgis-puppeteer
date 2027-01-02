@@ -9,6 +9,7 @@ import json
 from typing import Any
 
 import pytest
+from qgis_puppeteer.errors import failure
 from qgis_puppeteer.masking_params import redact_echoes, redact_secret_value
 
 SECRET = "S3cret'x"
@@ -22,7 +23,7 @@ NO_REPLY = {"error": {"code": "instance_timeout", "details": {}}}
 
 def failed(error: str, **rest: Any) -> dict[str, Any]:
     """MCP が受け取る形の失敗。"""
-    return {"error": {"code": error, "details": {"success": False, "error": error, **rest}}}
+    return {"error": {"code": error, "message": "...", "details": rest}}
 
 
 def timed_out(**observed: Any) -> dict[str, Any]:
@@ -48,7 +49,7 @@ HIDDEN = [
     (
         "value",
         {"selector": FIELD, "value": SECRET},
-        {"success": False, "error": "unsupported_widget_type", "widget": PLAIN},
+        failure("unsupported_widget_type", widget=PLAIN),
     ),
     ("value", {"selector": FIELD, "value": [SECRET]}, MASKED),
     ("value", {"selector": FIELD, "value": 12345}, NO_REPLY),

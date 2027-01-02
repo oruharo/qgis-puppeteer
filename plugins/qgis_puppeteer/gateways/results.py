@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from qgis_puppeteer.client import RequestError
+from qgis_puppeteer.errors import is_failure
 from qgis_puppeteer.gateways._mcp_server import CallToolResult, TextContent
 from qgis_puppeteer.gateways.connection import GatewayContext
 from qgis_puppeteer.protocol import error_code_value
@@ -30,14 +31,6 @@ def format_result(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2, default=str)
 
 
-# 結果の error が説明の文で、コードが無いコマンドに付けるコード
-_FAILURE_CODES = {
-    "qgis_render_map": "render_failed",
-    "qgis_execute_python": "python_error",
-    "qgis_execute_with_permission": "python_error",
-    "qgis_unregister_dialog_handler": "dialog_handler_not_found",
-}
-
 _ERROR_CODE = re.compile(r"[a-z][a-z0-9_]*")
 
 
@@ -48,28 +41,26 @@ def failure_result(command: str, result: Any) -> CallToolResult | None:
     失敗が分からない。本文は他の tool error と同じ
     ``{"error": {"code", "message", "details"}}``。
 
-    実行の許可を待っている（``requires_confirmation``）・取りやめた（``cancelled``）は、
-    頼まれたとおりの答えなので失敗にしない。
+    こちらのコマンドの失敗は、いつも ``qgis_puppeteer.errors`` の形。ほかのプラグインの
+    コマンドの結果は形を決めていないので、``error`` が文でも、情報がどこにあっても読む。
     """
-    if not isinstance(result, dict) or result.get("success") is not False:
-        return None
-    if result.get("requires_confirmation") or result.get("cancelled"):
+    if not is_failure(result):
         return None
     error, message = result.get("error"), result.get("message")
-    # traceback があれば、error は利用者のコードの例外の文。1 語でもコードではない
-    if isinstance(error, str) and "traceback" not in result and _ERROR_CODE.fullmatch(error):
+    if isinstance(error, str) and _ERROR_CODE.fullmatch(error):
         code = error
     else:
-        code = _FAILURE_CODES.get(command, "command_failed")
+        code = "command_failed"
         message = message or error
+    given = result.get("details")
+    known = ("success", "error", "message", *(["details"] if isinstance(given, dict) else []))
+    others = {k: v for k, v in result.items() if k not in known}
     return error_result(
         {
             "error": {
                 "code": code,
                 "message": str(message) if message else f"{command} failed: {code}",
-                "details": {
-                    k: v for k, v in result.items() if k not in ("success", "error", "message")
-                },
+                "details": {**others, **given} if isinstance(given, dict) else others,
             }
         }
     )

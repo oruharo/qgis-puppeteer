@@ -16,6 +16,7 @@ from qgis_puppeteer.dialog_handlers import (
     DialogHandlerRegistry,
     DialogPredicateError,
 )
+from qgis_puppeteer.errors import failure
 from qgis_puppeteer.selector_match import (
     InvalidSelectorError,
     predicate_problem,
@@ -127,7 +128,7 @@ class TestWaiting:
         assert "modl" in problem
 
     def test_a_refusal_from_qgis_is_not_read_as_gone(self) -> None:
-        refused = {"success": False, "error": "invalid_selector", "message": "unknown scope 'modl'"}
+        refused = failure("invalid_selector", "unknown scope 'modl'")
         for until in ("hidden", "count", "text"):
             with pytest.raises(InvalidSelectorError, match="modl"):
                 waiting.evaluate(until, refused, 0)

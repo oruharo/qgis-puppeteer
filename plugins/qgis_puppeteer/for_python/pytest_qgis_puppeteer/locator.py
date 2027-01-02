@@ -34,7 +34,7 @@ actionability 結果が `last_check` 属性で残るので、テスト失敗時�
 
 Worker も操作の直前に同じ判断で確かめ、人にできない操作は断る（ADR-0007 D2）。
 待ち終えてから操作までの間に状態が変わって、待てば直る理由（見えない・覆われている・
-押す点が重なっている など。`qgis_puppeteer.waiting.RETRYABLE_ERRORS`）で断られたら、
+押す点が重なっている など。`qgis_puppeteer.errors.RETRYABLE_ERRORS`）で断られたら、
 timeout まで待ち直して試す。時間切れなら最後の `WidgetOperationError` を上げる。
 途中まで実行してから断られた操作（打った文字の途中でモーダルが開いた など）は、試し直すと
 重なるので、時間が残っていてもすぐ上げる。
@@ -46,8 +46,9 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from qgis_puppeteer.deadline import Deadline
+from qgis_puppeteer.errors import RETRYABLE_ERRORS
 from qgis_puppeteer.selector_match import check_selector
-from qgis_puppeteer.waiting import RETRYABLE_ERRORS, UNKNOWN, read, undecided_by_ambiguity
+from qgis_puppeteer.waiting import UNKNOWN, read, undecided_by_ambiguity
 
 from pytest_qgis_puppeteer._asking import (
     NoAnswerError,
@@ -88,19 +89,19 @@ def _answer_within(timeout_s: float | None) -> dict[str, Any]:
     return {} if timeout_s is None else {"timeout_s": timeout_s}
 
 
-def _partly_done(result: dict[str, Any]) -> bool:
+def _partly_done(details: dict[str, Any]) -> bool:
     """断られた操作が、その前に何かを実行していたか。試し直すと 2 回することになる。
 
     - ``keys_sent``: 打ち終えたキーの数（``press`` / ``press_sequentially``）
     - ``clicks_sent``: 押し終えた数（1 度で決まらないチェックなど）
     - ``prior_value`` と ``value_after``: 値の操作が読み直した値。違えば、もう変わっている
     """
-    if result.get("keys_sent") or result.get("clicks_sent"):
+    if details.get("keys_sent") or details.get("clicks_sent"):
         return True
     return (
-        "prior_value" in result
-        and "value_after" in result
-        and result["prior_value"] != result["value_after"]
+        "prior_value" in details
+        and "value_after" in details
+        and details["prior_value"] != details["value_after"]
     )
 
 
@@ -664,7 +665,7 @@ class Locator:
             try:
                 return call()
             except WidgetOperationError as exc:
-                if last_try or exc.error not in RETRYABLE_ERRORS or _partly_done(exc.result):
+                if last_try or exc.error not in RETRYABLE_ERRORS or _partly_done(exc.details):
                     raise
                 refused = exc
                 logger.debug("Worker refused (%s); waiting again: %s", exc.error, self._selector)

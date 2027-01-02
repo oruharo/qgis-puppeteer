@@ -293,7 +293,7 @@ class TestButtons:
         buttons = [_Button("削除", dialog), _Button("削除", dialog, enabled=False)]
         result = world.press(dialog, "削除")
         assert result["error"] == "dialog_button_ambiguous"
-        assert result["candidates"] == [b.name for b in buttons]
+        assert result["details"]["candidates"] == [b.name for b in buttons]
         assert [b.clicks for b in buttons] == [0, 0]
 
     def test_a_hidden_twin_is_not_counted(self, world: Any) -> None:
@@ -323,4 +323,4 @@ class TestButtons:
         _Button("いいえ", dialog)
         result = world.press(dialog, "はい")
         assert result["error"] == "dialog_button_not_found"
-        assert result["available"] == ["いいえ"]
+        assert result["details"]["available"] == ["いいえ"]

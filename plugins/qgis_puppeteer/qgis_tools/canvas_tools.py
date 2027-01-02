@@ -40,6 +40,7 @@ from qgis.PyQt.QtCore import QEvent, QObject, QPoint, QPointF, Qt, QTimer
 from qgis.PyQt.QtGui import QKeyEvent, QMouseEvent, QWheelEvent
 from qgis.PyQt.QtWidgets import QApplication, QWidget
 
+from qgis_puppeteer.errors import add_details, failure
 from qgis_puppeteer.qgis_tools import queued, ui
 from qgis_puppeteer.qgis_tools.qt_objects import real
 
@@ -151,11 +152,7 @@ def canvas_mouse(params: dict, iface: Any = None) -> dict:  # noqa: C901 - 引�
         """
         viewport = canvas.viewport()
         if viewport.width() <= 0 or viewport.height() <= 0 or not canvas.isVisible():
-            return [], {
-                "success": False,
-                "error": "canvas_not_ready",
-                "canvas": _canvas_summary(canvas),
-            }
+            return [], failure("canvas_not_ready", canvas=_canvas_summary(canvas))
         blocked = _blocked_by_modal(canvas)
         if blocked is not None:
             return [], blocked
@@ -167,25 +164,18 @@ def canvas_mouse(params: dict, iface: Any = None) -> dict:  # noqa: C901 - 引�
             try:
                 pos = _to_pixel(canvas, point, transform, pixel_mode)
             except Exception as exc:  # noqa: BLE001 - QgsCsException（CRS の範囲外など）
-                return [], {
-                    "success": False,
-                    "error": "transform_failed",
-                    "point": list(point),
-                    "message": str(exc),
-                }
+                return [], failure("transform_failed", str(exc), point=list(point))
             if not _inside(viewport, pos):
-                return [], {
-                    "success": False,
-                    "error": "point_outside_canvas",
-                    "point": list(point),
-                    "pixel": [pos.x(), pos.y()],
-                    "size": [viewport.width(), viewport.height()],
-                    "extent": _extent(canvas),
-                }
+                return [], failure(
+                    "point_outside_canvas",
+                    point=list(point),
+                    pixel=[pos.x(), pos.y()],
+                    size=[viewport.width(), viewport.height()],
+                    extent=_extent(canvas),
+                )
             covered = ui.covered_point(viewport, pos)
             if covered is not None:
-                covered["point"] = list(point)
-                return [], covered
+                return [], add_details(covered, point=list(point))
             found.append(pos)
         return found, None
 
@@ -197,9 +187,9 @@ def canvas_mouse(params: dict, iface: Any = None) -> dict:  # noqa: C901 - 引�
 
     def send() -> dict | None:
         # 画素への変換と範囲の確かめは、実際に送るこの時点の地図で
-        at_send, failure = pixels_now()
-        if failure is not None:
-            return failure  # 積んだ処理なら recent_exceptions に残る
+        at_send, refused = pixels_now()
+        if refused is not None:
+            return refused  # 積んだ処理なら recent_exceptions に残る
         _send_mouse(canvas, action, at_send, button, modifiers, steps=steps, delta=delta)
         return None
 
@@ -212,9 +202,9 @@ def canvas_mouse(params: dict, iface: Any = None) -> dict:  # noqa: C901 - 引�
         queued.run_later(send, what="qgis_canvas_mouse", target=canvas)
         result["queued"] = True
         return result
-    failure = send()
-    if failure is not None:
-        return failure
+    refused = send()
+    if refused is not None:
+        return refused
     result["extent"] = _extent(canvas)
     return result
 
@@ -270,11 +260,11 @@ def press_key(params: dict, iface: Any = None) -> dict:
             return _invalid_argument("text must be a non-empty string")
         strokes = [_char_stroke(ch, modifiers) for ch in text]
 
-    def refused(failure: dict) -> dict:
+    def refused(failed: dict) -> dict:
         if action == "release":
             # 送り先が消えた・覆われたときも、押したままの扱いは終える
             _let_go(strokes[0][0])
-        return failure
+        return failed
 
     target_spec = params.get("target", "canvas")
     target, error = _resolve_key_target(target_spec, params.get("canvas"), iface)
@@ -332,11 +322,11 @@ def press_key(params: dict, iface: Any = None) -> dict:
         result["queued"] = True
         return result
     failed = send()
-    if secret_field[0]:
-        # 打った文字を、操作の記録が伏せる（masking_params.redact_secret_value）
-        (result if failed is None else failed)["masked"] = True
+    # 打った文字を、操作の記録が伏せる（masking_params.redact_secret_value）
+    mark = {"masked": True} if secret_field[0] else {}
     if failed is not None:
-        return failed
+        return add_details(failed, **mark)
+    result.update(mark)
     if warning:
         result["warning"] = warning[0]
     if target_spec != "focus":
@@ -462,23 +452,21 @@ def _send_keys(
         gone[0] = True
 
     for sent, (key, key_text, key_modifiers) in enumerate(strokes):
-        failure = None
+        refused = None
         if sent and follows_focus:
             focus = real(QApplication.focusWidget())
             if focus is None:
-                failure = _no_focus_widget()
+                refused = _no_focus_widget()
             else:
                 receiver = focus
         elif gone[0]:
-            failure = {
-                "success": False,
-                "error": "widget_gone",
-                "message": "the widget was deleted while the keys were being typed",
-            }
-        if failure is None and sent:
-            failure = _blocked_by_modal(receiver)  # 前のキーがモーダルを開いた
-        if failure is not None:
-            return {**failure, "keys_sent": sent}
+            refused = failure(
+                "widget_gone", "the widget was deleted while the keys were being typed"
+            )
+        if refused is None and sent:
+            refused = _blocked_by_modal(receiver)  # 前のキーがモーダルを開いた
+        if refused is not None:
+            return add_details(refused, keys_sent=sent)
 
         # キーを受けた部品が消えることがある（Return で閉じる窓など）。C++ 側で作られた
         # 部品は、消えても PyQt の wrapper が気付かず、触ると落ちるので destroyed で見る
@@ -507,12 +495,11 @@ def _send_keys(
 
 
 def _no_focus_widget() -> dict:
-    return {
-        "success": False,
-        "error": "no_focus_widget",
-        "message": "no widget has the keyboard focus",
-        "hint": 'pass target="canvas" to send keys to the map canvas, or a selector',
-    }
+    return failure(
+        "no_focus_widget",
+        "no widget has the keyboard focus",
+        hint='pass target="canvas" to send keys to the map canvas, or a selector',
+    )
 
 
 # ============================================================
@@ -533,33 +520,21 @@ def _resolve_canvas(selector: Any, iface: Any) -> tuple[Any, dict | None]:
             return None, _invalid_argument("canvas must be a selector dict")
         widget, diagnostics = ui.find_widget({"scope": "any", **selector})
         if widget is None:
-            failure = {
-                "success": False,
-                "error": "canvas_not_found",
-                "diagnostics": diagnostics,
-            }
             if diagnostics.get("reason") == "invalid_selector":
                 # selector の書き間違い。待っても直らないので、「無い」と分ける
-                failure["error"] = "invalid_selector"
-                failure["message"] = diagnostics.get("message")
-            return None, failure
+                return None, failure(
+                    "invalid_selector", diagnostics.get("message"), diagnostics=diagnostics
+                )
+            return None, failure("canvas_not_found", diagnostics=diagnostics)
         if not isinstance(widget, _map_canvas_class()):
-            return None, {
-                "success": False,
-                "error": "not_a_map_canvas",
-                "widget": ui.widget_summary(widget),
-            }
+            return None, failure("not_a_map_canvas", widget=ui.widget_summary(widget))
         canvas = widget
     else:
         if iface is None:
-            return None, {"success": False, "error": "canvas_not_found", "message": "no iface"}
+            return None, failure("canvas_not_found", "this QGIS has no window (headless)")
         canvas = iface.mapCanvas()
     if not canvas.isEnabled():
-        return None, {
-            "success": False,
-            "error": "widget_disabled",
-            "widget": ui.widget_summary(canvas),
-        }
+        return None, failure("widget_disabled", widget=ui.widget_summary(canvas))
     return canvas, None
 
 
@@ -825,4 +800,4 @@ def _as_point(raw: Any) -> tuple[float, float] | None:
 
 
 def _invalid_argument(message: str) -> dict:
-    return {"success": False, "error": "invalid_argument", "message": message}
+    return failure("invalid_argument", message)

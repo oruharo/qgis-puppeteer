@@ -24,6 +24,7 @@ import pytest
 from mcp.types import CallToolResult
 from qgis_puppeteer._version import __version__
 from qgis_puppeteer.client import AutomationClient, RegisterError
+from qgis_puppeteer.errors import failure
 from qgis_puppeteer.gateways.connection import DEFAULT_ORIGIN, GatewayContext
 from qgis_puppeteer.gateways.mcp import build_gateway
 from qgis_puppeteer.gateways.tools_instance import _instance_info_to_dict
@@ -859,7 +860,7 @@ class TestMcpGatewayRenderMap:
         assert "include_image" not in seen
 
     def test_worker_side_failure_is_a_tool_error(self) -> None:
-        result, _ = self._call({"success": False, "error": "unknown crs: 'EPSG:1'"})
+        result, _ = self._call(failure("invalid_argument", "unknown crs: 'EPSG:1'"))
         assert result.is_error
         assert "unknown crs" in _extract_text(result)
 
@@ -893,7 +894,7 @@ class TestMcpGatewayWidgetFailures:
     def test_a_value_not_applied_is_a_tool_error(self) -> None:
         result, seen = self._call(
             "qgis_fill",
-            {"success": False, "error": "value_not_applied", "value_after": 99},
+            failure("value_not_applied", value_after=99),
             selector={"object_name": "n"},
             value=150,
             verify=True,
@@ -934,7 +935,7 @@ class TestMcpGatewayWidgetFailures:
     def test_a_failed_click_is_a_tool_error(self) -> None:
         result, _ = self._call(
             "qgis_click_widget",
-            {"success": False, "error": "widget_disabled"},
+            failure("widget_disabled"),
             selector={"object_name": "b"},
         )
         assert result.is_error
@@ -993,7 +994,7 @@ class TestMcpGatewayWidgetFailures:
         """cell と start は一緒に使えない。黙って捨てずに Worker に断らせる"""
         _, seen = self._call(
             "qgis_read_rows",
-            {"success": False, "error": "invalid_value"},
+            failure("invalid_value"),
             selector={"object_name": "t"},
             cell={"row": 0},
             start=5,

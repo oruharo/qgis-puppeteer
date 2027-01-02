@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 from qgis_puppeteer import waiting
+from qgis_puppeteer.errors import failure
 
 from tests.core import _fake_widgets as qt
 from tests.core._fake_qgis import fake_qgis
@@ -198,7 +199,7 @@ def test_a_menu_that_does_not_open_is_a_failure(ui: ModuleType, window: Any) -> 
     bar.room = 1  # 幅が足りず、帯に入らない
     result = ui.click_widget(PLUGINS)
     assert (result["success"], result["error"]) == (False, "menu_not_opened")
-    assert "widen" in result["hint"]
+    assert "widen" in result["details"]["hint"]
 
 
 def test_a_submenu_of_a_closed_menu_is_a_failure(ui: ModuleType, window: Any) -> None:
@@ -208,7 +209,7 @@ def test_a_submenu_of_a_closed_menu_is_a_failure(ui: ModuleType, window: Any) ->
     result = ui.click_widget({"class": "QAction", "text": "Export"})
 
     assert (result["success"], result["error"]) == (False, "menu_not_opened")
-    assert 'scope="popup"' in result["hint"]
+    assert 'scope="popup"' in result["details"]["hint"]
     assert action.triggered == 0
 
 
@@ -420,10 +421,10 @@ def test_a_failure_on_a_secret_field_drops_the_requested_value(ui: ModuleType, w
     token = qt.QPlainTextEdit(_editor(window, "QgsAuthEsriTokenEdit"), "mTokenEdit")
     result = ui.state.mask_result(
         token,
-        {"success": False, "value": "s3cret", "text": "s3cret", "available": ["s3cret"]},
+        failure("row_not_found", value="s3cret", text="s3cret", available=["s3cret"]),
     )
     assert "s3cret" not in str(result)
-    assert result["masked"] is True
+    assert result["details"]["masked"] is True
 
 
 # ------------------------------------------------------------
@@ -439,7 +440,7 @@ def test_a_row_is_pressed_in_the_column_that_matched(
 
     def press(_widget: Any, kind: str, cell: Any, _result: dict, *, through: bool) -> dict:
         asked.append((kind, cell, through))
-        return {"success": False}
+        return failure("widget_covered")
 
     class Index:
         def column(self) -> int:

@@ -1021,22 +1021,29 @@ state = qgis.inspect_widget({"object_name": "ok_btn"})
 
 ### `qgis_click_widget` / 値の操作（`qgis_fill` / `qgis_select` / `qgis_check` / `qgis_uncheck` / `qgis_set_value`）/ `qgis_close_widget` のエラーコード
 
-Worker は失敗時に `{"success": false, "error": "<code>", ...}` を返す。pytest の
+Worker は失敗時に、どのコマンドでも同じ形で返す:
+
+```json
+{"success": false, "error": "layer_not_found", "message": "No layer is named 'roads'", "details": {}}
+```
+
+`error` は理由のコード（一覧は `qgis_puppeteer.errors.ERRORS`）、`message` は説明の文、`details` は
+その場の情報（対象の部品の要約 `widget`、選べる候補、入れたあとの値など）。pytest の
 `E2EAutomationClient.click_widget()` / 値の操作（`fill()` / `select()` / `check()` / `uncheck()` / `set_value()`）/ `close_widget()` と
-Locator の操作は、これを **`WidgetOperationError`** にする（`error` に code、`widget` に
-対象の要約、`result` に戻り値全体）。MCP の `qgis_click_widget` / 値の操作 /
+Locator の操作は、これを **`WidgetOperationError`** にする（`error` / `message` / `details` と、
+`widget` に対象の要約、`result` に戻り値全体）。MCP の `qgis_click_widget` / 値の操作 /
 `qgis_close_widget` は tool error にする。戻り値を見なくても、押せていない・入っていない・
 閉じていないことに気付ける。
 
-ほかのコマンドの `{"success": false, "error": ...}`（レイヤが無い、画像を保存できない、など）も
+ほかのコマンドの失敗（レイヤが無い、画像を保存できない、など）も
 同じ扱いで、pytest の同名のメソッドは **`QgisCommandError`**（`WidgetOperationError` の親。
-`command` / `error` / `result` を持つ）、MCP は tool error にする。例外にせず戻り値の dict を
+`command` / `error` / `message` / `details` / `result` を持つ）、MCP は tool error にする。例外にせず戻り値の dict を
 見たいときは `qgis.call("qgis_get_layer_info", {"layer_name": "roads"})` を使う。MCP で
 `qgis_execute_python` が許可を待っている（`requires_confirmation`）ときは、失敗にしない。
 
 「発生 RPC」の set は値の操作（`fill` / `select` / `check` / `uncheck` / `set_value`）。
 「Locator での扱い」の「待つ」は、操作の前に待つうえ、Worker が操作の直前に断っても
-timeout まで試し直す（待てば直る理由、`qgis_puppeteer.waiting.RETRYABLE_ERRORS`）。
+timeout まで試し直す（待てば直る理由、`qgis_puppeteer.errors.RETRYABLE_ERRORS`）。
 それ以外はすぐ `WidgetOperationError` になる。
 
 | `error` コード | 発生 RPC | 意味 | Locator での扱い |
@@ -1816,7 +1823,7 @@ action は Qt のイベントループに積んで行う（action の中でホ�
   `object_name` / `object_name_re` / `title` / `title_contains` / `window` と、
   ポップアップ用の `popup`（[ポップアップに答える](#ポップアップに答える)）。
   ほかのキー（窓の側に値が無い `text` / `label` / `role` などと、探す範囲の `scope` など）と
-  書き間違いは、登録のときに `invalid_selector` で断る（pytest では `ValueError`）。
+  書き間違いは、登録のときに `invalid_selector` で断る（pytest では `QgisCommandError`）。
   空 `{}` は全モーダルにマッチ（catch-all）
 - `action`: `"accept"` / `"reject"` / `"close"` / `"button"` のいずれか
 - `button` (`action="button"` のとき必須): 押すボタン。標準ボタン名（`"Ok"` /
@@ -1897,7 +1904,7 @@ pytest のクライアント（`qgis` / `automation_client`）は、RPC を包�
 | `with dialog_handler(predicate, ...)` | `with` の間だけ登録する |
 
 既定は「1 度だけ、`button` のボタンを押す」。QGIS 側が登録を断ったら（`button` が無い、
-知らない `action` など）`ValueError`。
+知らない `action` など）`QgisCommandError`。
 
 ```python
 def test_delete(qgis):
@@ -2046,8 +2053,7 @@ def test_combo_emits_currentIndexChanged(qgis):
 ものから捨てるので、`emissions` に残るのは新しい `max_emissions` 件だけ。捨てた数は `dropped`。
 
 止めた spy や、widget が見つからず始まっていない spy（`spy_id` が -1）を読むと、0 回とは
-言わずに `QgisCommandError`（`error` は `spy_not_found`）になる。コマンド名で送ったときは
-`found: false` が返る。selector の書き間違いは `signal_spy_start` が `QgisCommandError`
+言わずに `QgisCommandError`（`error` は `spy_not_found`）になる。selector の書き間違いは `signal_spy_start` が `QgisCommandError`
 （`invalid_selector`）にする。
 
 ### `wait_for_signal` で「特定の発火を待つ」
@@ -2303,7 +2309,7 @@ def test_parcels_style(automation_client, tmp_path):
 
 戻り値: `path` / `width` / `height` / `dpi` / `crs` / `extent` / `layers` /
 `render_ms` / `render_errors`（レイヤごとの描画エラー）/ `skipped_layers`。引数が不正なときは
-`success: false` と `error`（MCP では tool error）。
+`invalid_argument`、保存できないときは `image_not_saved` の失敗（MCP では tool error）。
 
 QGIS は、壊れたレイヤや縮尺の範囲外のレイヤを、描画エラーを残さずに飛ばす。`layers` は描くように
 頼んだレイヤで、そのうち描かれなかったと分かるものは `skipped_layers` に
@@ -3309,7 +3315,7 @@ QGIS を操作するメソッドは `instance=` で宛先の QGIS を選べる�
 | レイヤ・選択 | `list_layers()` / `get_layer_info(layer_name)` | レイヤ一覧 / レイヤのメタデータ |
 | | `select_features(layer_name, expression)` / `get_selected_features(layer_name)` | 式でフィーチャを選択する / 選択中のフィーチャを読む |
 | Python | `execute_python(code, *, timeout_s=None)` | QGIS 内でコードを実行し、コードが `_result` に入れた値を返す。コードの例外は `WorkerCodeError` になる |
-| | `execute_python_detailed(code, *, timeout_s=None)` | 同じく実行し、成否・標準出力・traceback を持つ `ExecResult` を返す（失敗しても例外にしない） |
+| | `execute_python_detailed(code, *, timeout_s=None)` | 同じく実行し、成否・標準出力・traceback を持つ `ExecResult` を返す（失敗しても例外にしない。例外の文は `message`） |
 | signal（[Signal spy](#signal-spy--wait_for_signal)） | `signal_spy_start(selector, signal_name)` / `signal_spy_get_emissions(spy_id)` / `signal_spy_count(spy_id)` / `signal_spy_stop(spy_id)` | widget の signal の発火を記録する / 読む / 数える / やめる |
 | | `wait_for_signal(selector, signal_name)` | signal が発火するまで待つ |
 | 画面の裏で起きたこと | `get_recent_exceptions()` / `clear_recent_exceptions()` | 誰にも捕まらなかった Python 例外を読む / 記録を消す（[手動 API](#手動-api)） |
@@ -3811,7 +3817,7 @@ readOnly の欄にも値を入れるが、人は打てないので Worker が断
 
 ### `value_not_applied`
 
-**症状**: `WidgetOperationError`（`error == "value_not_applied"`）。`result` に
+**症状**: `WidgetOperationError`（`error == "value_not_applied"`）。`details` に
 `requested`（頼んだ値）・`expected`（入るはずだった値）・`value_after`（実際の値）。
 
 **原因**: 入れたあとに読み直した値が違う。Qt が黙って変えた（範囲外の数・日付を
@@ -4064,7 +4070,7 @@ Locator が timeout するが、失敗理由が「widget が見つからない�
    traceback が例外メッセージに載るので、真因（DB のテーブル不在など）が
    一発で分かる。
 2. stdout 等や成否を自前で検査したい場合は `execute_python_detailed(code)` を使い、
-   返ってくる `ExecResult`（`.success` / `.traceback` / `.stdout` 等）を見る
+   返ってくる `ExecResult`（`.success` / `.message` / `.traceback` / `.stdout` 等）を見る
    （こちらはコード失敗で raise しない）。
 3. 後段が timeout する E2E では、まず操作の起点となった `execute_python` が
    raise していないかを疑う。

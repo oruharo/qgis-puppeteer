@@ -40,6 +40,7 @@ from qgis_puppeteer.dialog_handlers import (
     DialogHandlerRegistry,
     DialogPredicateError,
 )
+from qgis_puppeteer.errors import failure, is_failure
 from qgis_puppeteer.qgis_tools import queued
 from qgis_puppeteer.qgis_tools.qt_objects import children, real
 from qgis_puppeteer.qgis_tools.ui import activate_menu_action, qt_record
@@ -88,21 +89,18 @@ def register_dialog_handler(params: dict, iface: Any = None) -> dict:
           ポップアップのメニューでは、選ぶ項目の文言
     """
     del iface  # unused
-    try:
-        name = params["name"]
-        predicate = params["predicate"]
-        action = params["action"]
-        once = params.get("once", False)
-        button = params.get("button")
-    except KeyError as exc:
-        return {"success": False, "error": "missing_param", "param": exc.args[0]}
+    name = params["name"]
+    predicate = params["predicate"]
+    action = params["action"]
+    once = params.get("once", False)
+    button = params.get("button")
 
     try:
         _REGISTRY.register(name, predicate, action, bool(once), button)
     except DialogPredicateError as exc:
-        return {"success": False, "error": "invalid_selector", "message": str(exc)}
+        return failure("invalid_selector", str(exc))
     except DialogHandlerError as exc:
-        return {"success": False, "error": "invalid_argument", "message": str(exc)}
+        return failure("invalid_argument", str(exc))
 
     return {"success": True, "name": name, "registered_count": len(_REGISTRY)}
 
@@ -110,9 +108,14 @@ def register_dialog_handler(params: dict, iface: Any = None) -> dict:
 def unregister_dialog_handler(params: dict, iface: Any = None) -> dict:
     """``qgis_unregister_dialog_handler`` ハンドラ。"""
     del iface
-    name = params.get("name", "")
-    found = _REGISTRY.unregister(name)
-    return {"success": found, "name": name, "registered_count": len(_REGISTRY)}
+    name = params["name"]
+    if not _REGISTRY.unregister(name):
+        return failure(
+            "dialog_handler_not_found",
+            f"no dialog handler is named {name!r} (one with once=true is removed when used)",
+            registered_count=len(_REGISTRY),
+        )
+    return {"success": True, "name": name, "registered_count": len(_REGISTRY)}
 
 
 def list_dialog_handlers(params: dict, iface: Any = None) -> dict:
@@ -257,7 +260,7 @@ def _apply_action(modal: Any, spec: Any, showing: _ShowingWatcher) -> bool:
                 _REGISTRY.restore(spec)
             return {"success": True, "skipped": "modal_reopened"}
         outcome = _run_action(modal, action, spec.button)
-        if outcome.get("success") is False and spec.once:
+        if is_failure(outcome) and spec.once:
             # 押すボタン・項目が無い、押せなかった once の handler は使い切らない
             _REGISTRY.restore(spec)
         return outcome
@@ -326,38 +329,39 @@ def _click_button(modal: Any, button: str) -> dict:
         named = [target for target in plain if button in label_forms(target.text())]
         shown = [target for target in named if target.isVisible()]
         if len(shown) > 1:
-            return {
-                "success": False,
-                "error": "dialog_button_ambiguous",
-                "message": f"{len(shown)} buttons of the dialog have this text; the dialog was "
-                "left open. Click the right one by its object_name",
-                "button": button,
-                "candidates": [target.objectName() for target in shown],
-                "modal_class": type(modal).__name__,
-            }
+            return failure(
+                "dialog_button_ambiguous",
+                (
+                    f"{len(shown)} buttons of the dialog have this text; the dialog was "
+                    "left open. Click the right one by its object_name"
+                ),
+                button=button,
+                candidates=[target.objectName() for target in shown],
+                modal_class=type(modal).__name__,
+            )
         if shown and shown[0].isEnabled():
             shown[0].click()
             return {"success": True}
         matches = shown or matches or named
     if matches:
         visible = matches[0].isVisible()
-        return {
-            "success": False,
-            "error": "widget_disabled" if visible else "widget_not_visible",
-            "message": f"the button is {'disabled' if visible else 'not shown'}; the dialog was "
-            "left open. Click the button once it is ready, or register the handler again then",
-            "button": button,
-            "modal_class": type(modal).__name__,
-        }
+        return failure(
+            "widget_disabled" if visible else "widget_not_visible",
+            (
+                f"the button is {'disabled' if visible else 'not shown'}; the dialog was "
+                "left open. Click the button once it is ready, or register the handler again then"
+            ),
+            button=button,
+            modal_class=type(modal).__name__,
+        )
     available = [target.text() for target in buttons]
     available += [target.text() for target in plain if target.isVisible() and target.text()]
-    return {
-        "success": False,
-        "error": "dialog_button_not_found",
-        "button": button,
-        "available": available,
-        "modal_class": type(modal).__name__,
-    }
+    return failure(
+        "dialog_button_not_found",
+        button=button,
+        available=available,
+        modal_class=type(modal).__name__,
+    )
 
 
 def _plain_buttons(modal: Any, in_boxes: list[Any]) -> list[Any]:
@@ -389,13 +393,12 @@ def _choose_menu_item(menu: QMenu, item: str) -> dict:
         if action.isEnabled() and item in label_forms(text):
             activate_menu_action(menu, action)
             return {"success": True}
-    return {
-        "success": False,
-        "error": "menu_item_not_found",
-        "item": item,
-        "available": available,
-        "menu": menu.title() or menu.objectName(),
-    }
+    return failure(
+        "menu_item_not_found",
+        item=item,
+        available=available,
+        menu=menu.title() or menu.objectName(),
+    )
 
 
 def tick(iface: Any = None) -> dict:

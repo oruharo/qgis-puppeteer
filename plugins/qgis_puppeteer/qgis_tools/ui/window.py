@@ -10,6 +10,7 @@ from qgis.PyQt.QtCore import QEventLoop, Qt
 from qgis.PyQt.QtGui import QGuiApplication
 from qgis.PyQt.QtWidgets import QApplication, QWidget
 
+from qgis_puppeteer.errors import failure
 from qgis_puppeteer.qgis_tools import queued
 from qgis_puppeteer.qgis_tools.qt_objects import real
 from qgis_puppeteer.qgis_tools.ui.state import recheck_then, resolve_actionable_widget
@@ -36,20 +37,18 @@ def close_widget(selector: dict, iface: Any = None, *, wait: bool = True) -> dic
         return error
     window = widget.window() if isinstance(widget, QWidget) else None
     if window is None:
-        return {
-            "success": False,
-            "error": "widget_not_closable",
-            "message": "the selector does not point to a widget in a window",
-            "widget": widget_summary(widget),
-        }
+        return failure(
+            "widget_not_closable",
+            "the selector does not point to a widget in a window",
+            widget=widget_summary(widget),
+        )
     main = iface.mainWindow() if iface is not None and hasattr(iface, "mainWindow") else None
     if main is not None and window is main:
-        return {
-            "success": False,
-            "error": "widget_not_closable",
-            "message": "closing the main window would quit QGIS",
-            "widget": widget_summary(window),
-        }
+        return failure(
+            "widget_not_closable",
+            "closing the main window would quit QGIS",
+            widget=widget_summary(window),
+        )
     summary = {**widget_summary(window), "title": window.windowTitle()}
     result: dict[str, Any] = {"success": True, "window": summary}
     if not wait:

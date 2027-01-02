@@ -275,10 +275,10 @@ class _LocatorAssertions:
             if state is not None and (state == "checked") != self._negated:
                 return
         if last.get("error") == "selector_ambiguous":
-            raise ambiguous_error(locator._effective_selector(), last)
+            raise ambiguous_error(locator._effective_selector(), last["details"])
         note = None
         if not last.get("success"):
-            note = f"the cell was not read: {last.get('error')}"
+            note = f"the cell was not read: {last.get('message')}"
         elif last.get("value") is None:
             note = "the cell has no check box"
         self._raise_assertion(

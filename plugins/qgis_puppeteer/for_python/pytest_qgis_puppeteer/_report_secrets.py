@@ -132,7 +132,7 @@ def _outcome(exc: BaseException) -> Any:
         return result
     last_check = getattr(exc, "last_check", None)  # WidgetNotActionableError
     if isinstance(last_check, dict):
-        return {"success": False, "widget": last_check.get("widget")}
+        return {"success": False, "details": {"widget": last_check.get("widget")}}
     return {"error": {"details": getattr(exc, "details", None)}}
 
 

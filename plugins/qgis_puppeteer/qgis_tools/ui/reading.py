@@ -7,6 +7,7 @@ from typing import Any
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import QAbstractItemView, QListView
 
+from qgis_puppeteer.errors import failure
 from qgis_puppeteer.qgis_tools.ui.convert import display_header, is_index, jsonable
 from qgis_puppeteer.qgis_tools.ui.failures import invalid_result
 from qgis_puppeteer.qgis_tools.ui.rows import check_state, fetch_children, resolve_row
@@ -55,7 +56,7 @@ def read_rows(params: dict, iface: Any = None) -> dict:
     if error is not None:
         return error
     if not isinstance(widget, QAbstractItemView) or widget.model() is None:
-        return {"success": False, "error": "not_an_item_view", "widget": widget_summary(widget)}
+        return failure("not_an_item_view", widget=widget_summary(widget))
     start = params.get("start", 0)
     max_rows = params.get("max_rows", _MAX_READ_ROWS)
     if not is_index(start) or start < 0:

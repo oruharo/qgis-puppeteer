@@ -142,9 +142,9 @@ def test_rows_a_person_cannot_check_are_refused(host: Any) -> None:
     no_box = set_value(_sel(), True, cell={"path": ["条件", "建物"]})
     assert no_box["success"] is False
     assert no_box["error"] == "cell_not_checkable"
-    assert no_box["cell"] == {"row": 1, "column": 0, "path": [0, 1]}
-    assert no_box["check_state"] is None
-    assert "column" in no_box["hint"]
+    assert no_box["details"]["cell"] == {"row": 1, "column": 0, "path": [0, 1]}
+    assert no_box["details"]["check_state"] is None
+    assert "column" in no_box["details"]["hint"]
 
     other_column = set_value(_sel(), True, cell={"path": ["条件-id"], "column": "ID"})
     assert other_column["error"] == "cell_not_checkable"
@@ -164,7 +164,7 @@ def test_rows_a_person_cannot_check_are_refused(host: Any) -> None:
     assert collapsed["error"] == "row_collapsed"
 
     missing = set_value(_sel(), True, cell={"path": ["条件", "鉄道"]})
-    assert (missing["error"], missing["depth"]) == ("row_not_found", 1)
+    assert (missing["error"], missing["details"]["depth"]) == ("row_not_found", 1)
 
 
 def test_a_cell_needs_an_item_view(host: Any) -> None:
@@ -208,8 +208,8 @@ def test_a_model_that_does_not_take_the_check_fails(host: Any, mode: str, error:
     assert result["success"] is False
     assert result["error"] == error
     if mode == "ignore":
-        assert result["value_after"] == "unchecked"
-        assert result["cell"] == {"row": 0, "column": 0}
+        assert result["details"]["value_after"] == "unchecked"
+        assert result["details"]["cell"] == {"row": 0, "column": 0}
         assert set_value(_sel(), True, cell=0, verify=False)["success"] is True
 
 
@@ -265,7 +265,10 @@ def test_read_rows_reads_one_cell(host: Any) -> None:
     )
     assert shown["value"] == "県道-id"
     mixed = read_rows({"selector": _sel(), "cell": 0, "path": ["条件"]})
-    assert (mixed["error"], mixed["expected_form"]) == ("invalid_value", "cell without path")
+    assert (mixed["error"], mixed["details"]["expected_form"]) == (
+        "invalid_value",
+        "cell without path",
+    )
     assert read_rows({"selector": _sel(), "cell": 0, "start": 0})["success"] is True
 
 

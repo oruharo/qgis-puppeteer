@@ -154,6 +154,8 @@ Hub・Worker・client の分かれ方も保たれている。
 - 実行した Python の例外は `error: "python_error"` にし、例外の文は `message` に入れる
 - pytest のメソッドは、1 か所で例外にする。メソッドごとの付け忘れがなくなる。`call()` は、今までどおり
   結果をそのまま返す
+- 知らない引数と、表で要るのに無い引数は、何もせずに `invalid_argument` で断る
+- QGIS の API が上げた想定外の例外は `command_failed` にする（`details.type` に例外の型）
 - ほかのプラグインが足した命令（ADR-0001 §12）の結果の形は決めない
 
 ### D4. 待ち方は 1 つにする

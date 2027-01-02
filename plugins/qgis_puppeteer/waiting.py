@@ -60,28 +60,6 @@ WaitUntil = Literal[
 UNKNOWN: Any = object()
 """決められない（:func:`read`）。"""
 
-RETRYABLE_ERRORS: frozenset[str] = frozenset(
-    {
-        "widget_not_visible",
-        "widget_covered",
-        "point_covered",
-        "widget_disabled",
-        "widget_readonly",
-        "row_hidden",
-        "cell_disabled",
-        "item_disabled",
-        "item_hidden",
-    }
-)
-"""操作が断られた理由のうち、待てば直るもの（ADR-0007 D2.5）。
-
-見えない・モーダルに覆われている・押す点に別の部品が重なっている・無効・読み取り専用、
-と、行が隠れている・セルが無効。ほとんどは操作の前に断るので、何も変わっていない。
-Locator はこの理由なら時間切れまで試し直す。ただし、打っている途中でモーダルが開いた
-（``keys_sent`` 付き）など、途中まで実行してから断られたものは試し直さない。
-ほかの理由（値の形・候補に無い・読み直して違う など）は待っても直らないので、すぐ失敗にする。
-"""
-
 WINDOW_CONDITIONS: frozenset[str] = frozenset({"modal", "modal_closed", "popup", "popup_closed"})
 """snapshot の ``active_modal`` / ``active_popup`` で決まる条件。selector は使わない。"""
 

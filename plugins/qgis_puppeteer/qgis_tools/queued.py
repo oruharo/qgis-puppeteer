@@ -21,6 +21,7 @@ from typing import Any
 
 from qgis.PyQt.QtCore import QObject, QTimer
 
+from qgis_puppeteer.errors import is_failure
 from qgis_puppeteer.masking import mask_secrets
 
 from . import exception_recorder
@@ -118,6 +119,6 @@ def _run(fn: Callable[[], Any], what: str) -> None:
             traceback.format_exc(),
         )
         return
-    if isinstance(result, dict) and result.get("success") is False:
+    if is_failure(result):
         logger.warning("queued %s failed: %s", what, mask_secrets(str(result)))
         exception_recorder.record(QUEUED_FAILURE_TYPE, f"queued {what} failed: {result}")

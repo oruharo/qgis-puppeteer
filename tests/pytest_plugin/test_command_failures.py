@@ -10,11 +10,13 @@ from typing import Any
 import pytest
 from pytest_qgis_puppeteer import QgisCommandError, WidgetOperationError
 from pytest_qgis_puppeteer._action_recorder import ActionRecorder
-from pytest_qgis_puppeteer.automation_client import E2EAutomationClient
+from pytest_qgis_puppeteer.automation_client import _WIDGET_COMMANDS, E2EAutomationClient
 from qgis_puppeteer.client import NotConnectedError, RequestError
+from qgis_puppeteer.commands import COMMANDS
+from qgis_puppeteer.errors import failure
 from qgis_puppeteer.protocol import Error, ErrorCode, InstanceInfo
 
-LAYER_FAILURE = {"success": False, "error": "Layer 'rodas' not found"}
+LAYER_FAILURE = failure("layer_not_found", "No layer is named 'rodas'")
 
 
 class _Inner:
@@ -74,14 +76,19 @@ def connect() -> Any:
 )
 def test_a_failure_of_qgis_raises(connect: Any, method: str, args: tuple[Any, ...]) -> None:
     qgis, _ = connect(LAYER_FAILURE)
-    with pytest.raises(QgisCommandError, match="Layer 'rodas' not found") as caught:
+    with pytest.raises(QgisCommandError, match="No layer is named 'rodas'") as caught:
         getattr(qgis, method)(*args)
     assert caught.value.command == f"qgis_{method}"
     assert caught.value.result == LAYER_FAILURE
+    assert (caught.value.error, caught.value.message, caught.value.details) == (
+        "layer_not_found",
+        "No layer is named 'rodas'",
+        {},
+    )
 
 
 def test_checking_a_mistaken_selector_raises(connect: Any) -> None:
-    refused = {"success": False, "error": "invalid_selector", "message": "m", "exists": False}
+    refused = failure("invalid_selector", "m")
     qgis, _ = connect(refused)
     with pytest.raises(QgisCommandError) as caught:
         qgis.inspect_widget({"object_name": "b"})
@@ -94,11 +101,16 @@ def test_call_still_returns_the_plain_dict(connect: Any) -> None:
 
 
 def test_a_failed_widget_operation_is_a_command_error_too(connect: Any) -> None:
-    qgis, _ = connect({"success": False, "error": "widget_disabled", "widget": {"class": "B"}})
+    qgis, _ = connect(failure("widget_disabled", widget={"class": "B"}))
     with pytest.raises(QgisCommandError) as caught:
         qgis.click_widget({"object_name": "b"})
     assert isinstance(caught.value, WidgetOperationError)
     assert caught.value.widget == {"class": "B"}
+
+
+def test_the_widget_commands_exist() -> None:
+    """書き間違えると、その操作の失敗だけ WidgetOperationError でなくなる。"""
+    assert set(COMMANDS) >= _WIDGET_COMMANDS
 
 
 def test_waiting_for_a_project_outlives_a_failed_layer_list(connect: Any) -> None:
@@ -206,7 +218,7 @@ def test_a_screenshot_that_was_not_taken_is_not_in_the_record(
     connect: Any, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """ようこそ画面が出ているあいだは撮れない。無い画像を指さず、操作のたびに警告もしない。"""
-    failed = {"success": False, "error": "nothing to capture"}
+    failed = failure("image_not_saved", "nothing to capture")
     qgis, _ = connect(lambda command: failed if command == "qgis_screenshot" else {"layers": []})
     recorder = ActionRecorder()
     recorder.set_screenshot_dir(tmp_path)

@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from pytest_qgis_puppeteer import QgisCommandError
 from pytest_qgis_puppeteer.automation_client import E2EAutomationClient
+from qgis_puppeteer.errors import is_failure
 from qgis_puppeteer.qgis_tools import signal_spy
 
 
@@ -67,12 +68,12 @@ class _Qgis(E2EAutomationClient):
             return signal_spy.get_emissions(p["spy_id"], since_index=p["since_index"])
         if command == "test.signal_spy_count":
             result = signal_spy.get_emissions(p["spy_id"])
-            return {"found": result["found"], "count": result["count"]}
+            return result if is_failure(result) else {"count": result["count"]}
         if command == "test.signal_spy_stop":
             return signal_spy.stop_spy(p["spy_id"])
         assert command == "test.wait_for_signal"
         _, diagnostics = self._find(p["selector"])
-        return {"fired": False, "matched": False, **signal_spy.selector_failure(diagnostics)}
+        return signal_spy.not_matched(diagnostics, fired=False)
 
 
 @pytest.fixture

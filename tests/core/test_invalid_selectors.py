@@ -31,8 +31,8 @@ def test_the_canvas_selector(diagnostics: dict[str, Any], expected: str) -> None
             tools.press_key({"key": "a", "canvas": {"titel": "a"}}),
         ):
             assert (result["success"], result["error"]) == (False, expected)
-            assert result["diagnostics"] == diagnostics
-            assert result.get("message") == diagnostics.get("message")
+            assert result["details"]["diagnostics"] == diagnostics
+            assert result["message"] == diagnostics.get("message", "there is no map canvas")
 
 
 @pytest.mark.parametrize("command", ["test.signal_spy_start", "test.wait_for_signal"])
@@ -40,7 +40,6 @@ def test_the_signal_selector(command: str) -> None:
     params = {"selector": {"titel": "a"}, "signal": "clicked"}
     with fake_qgis({"ui": _ui(MISTAKE)}):
         result = handlers.build_test_handlers()[command](params)
-    assert result["matched"] is False
     assert (result["success"], result["error"]) == (False, "invalid_selector")
     assert result["message"] == MISTAKE["message"]
 

@@ -29,6 +29,7 @@ from typing import Any
 
 from qgis_puppeteer._version import __version__
 from qgis_puppeteer.commands import COMMANDS
+from qgis_puppeteer.errors import failure, is_failure
 
 # Handler の型エイリアス（`qgis_puppeteer.worker_state.Handler` と同じ）。
 # 循環依存を避けるためここでは自前定義。
@@ -37,21 +38,30 @@ Handler = Callable[[dict[str, Any]], Any]
 logger = logging.getLogger(__name__)
 
 
-def _refuse_unknown_params(command: str, handler: Handler) -> Handler:
-    """知らない引数が来たら、実行せずに例外にする handler を返す。
+def _check_params(command: str, handler: Handler) -> Handler:
+    """知らない引数が来るか、要る引数が無ければ、実行せずに断る handler を返す。
 
     呼ぶ側のほうが新しい版だと、この版に無い引数が来うる。無視して実行すると、
     頼まれたのと違う動きをしたのに「成功」と返してしまう。
     """
     known = {param.name for param in COMMANDS[command].params}
+    required = [param.name for param in COMMANDS[command].params if param.required]
 
     def checked(params: dict[str, Any]) -> Any:
-        unknown = sorted(set(params or ()) - known)
+        params = params or {}
+        unknown = sorted(set(params) - known)
         if unknown:
-            raise ValueError(
+            return failure(
+                "invalid_argument",
                 f"{command} does not know the parameter(s) {', '.join(unknown)}; nothing was "
                 f"done. The plugin in this QGIS is qgis-puppeteer {__version__}. If the caller "
-                "is newer, install the same version in this QGIS"
+                "is newer, install the same version in this QGIS",
+            )
+        missing = [name for name in required if name not in params]
+        if missing:
+            return failure(
+                "invalid_argument",
+                f"{command} needs the parameter(s) {', '.join(missing)}; nothing was done",
             )
         return handler(params)
 
@@ -324,7 +334,7 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
                 limit=_opt_int(p.get("limit"), "limit"),
             )
         except ValueError as e:
-            return {"success": False, "error": str(e)}
+            return failure("invalid_argument", str(e))
         return {
             "messages": messages,
             "last_seq": message_recorder.last_seq(),
@@ -338,7 +348,7 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
     handlers["qgis_get_recent_messages"] = _get_recent_messages
     handlers["qgis_clear_recent_messages"] = _clear_recent_messages
 
-    return {name: _refuse_unknown_params(name, h) for name, h in handlers.items()}
+    return {name: _check_params(name, h) for name, h in handlers.items()}
 
 
 def _str_list(value: Any, name: str) -> list[str] | None:
@@ -412,7 +422,7 @@ def build_test_handlers(iface: Any | None = None) -> dict[str, Handler]:
 
     def _signal_spy_count(params: dict[str, Any]) -> dict[str, Any]:
         result = signal_spy.get_emissions(int(params["spy_id"]))
-        return {"found": result["found"], "count": result["count"]}
+        return result if is_failure(result) else {"count": result["count"]}
 
     def _signal_spy_stop(params: dict[str, Any]) -> dict[str, Any]:
         return signal_spy.stop_spy(int(params["spy_id"]))
@@ -423,14 +433,7 @@ def build_test_handlers(iface: Any | None = None) -> dict[str, Handler]:
 
         widget, diag = _resolve_widget(params["selector"])
         if widget is None:
-            return {
-                "fired": False,
-                "args": None,
-                "timed_out": False,
-                "matched": False,
-                "diagnostics": dict(diag) if diag is not None else None,
-                **signal_spy.selector_failure(diag),
-            }
+            return signal_spy.not_matched(diag, fired=False, args=None, timed_out=False)
         signal = getattr(widget, params["signal"], None)
         if signal is None or not hasattr(signal, "connect"):
             raise ValueError(f"widget does not expose connectable signal {params['signal']!r}")
@@ -467,4 +470,4 @@ def build_test_handlers(iface: Any | None = None) -> dict[str, Handler]:
     handlers["test.signal_spy_count"] = _signal_spy_count
     handlers["test.signal_spy_stop"] = _signal_spy_stop
     handlers["test.wait_for_signal"] = _wait_for_signal
-    return {name: _refuse_unknown_params(name, h) for name, h in handlers.items()}
+    return {name: _check_params(name, h) for name, h in handlers.items()}

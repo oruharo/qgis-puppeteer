@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from qgis_puppeteer.errors import failure
 from qgis_puppeteer.gateways import recording as rec
 from qgis_puppeteer.masking_params import redact_echoes
 from qgis_puppeteer.protocol import Request
@@ -119,7 +120,7 @@ def test_the_log_of_a_queued_failure_is_masked(
     def work() -> dict[str, Any]:
         if raises:
             raise ValueError(f"cannot open {URL}")
-        return {"success": False, "error": f"cannot open {URL}"}
+        return failure("image_not_saved", f"cannot open {URL}")
 
     with fake_qgis() as load, caplog.at_level(logging.WARNING):
         load("queued")._run(work, "qgis_click")

@@ -20,6 +20,7 @@ from qgis.PyQt.QtWidgets import (
     QTextEdit,
 )
 
+from qgis_puppeteer.errors import add_details, failure, is_failure
 from qgis_puppeteer.qgis_tools import queued
 from qgis_puppeteer.qgis_tools.qt_objects import real
 from qgis_puppeteer.qgis_tools.ui.by_hand import (
@@ -92,7 +93,7 @@ def blur(selector: dict, iface: Any = None) -> dict:
     del iface
     widget, error = resolve_actionable_widget(selector, operation="blur")
     if error is not None:
-        return {**error, "operation": "blur"}
+        return add_details(error, operation="blur")
     result: dict[str, Any] = {
         "success": True,
         "operation": "blur",
@@ -106,7 +107,8 @@ def blur(selector: dict, iface: Any = None) -> dict:
         refused = leave_field(widget, typing_field(widget))
     result.update(left=True, value_after=read_value(widget), **window_keys(info))
     if refused is not None:
-        result = {**result, **refused}
+        del result["success"]
+        result = add_details(refused, **result)
     return mask_result(widget, result)
 
 
@@ -251,7 +253,7 @@ def _value_operation(
         result = error
     else:
         prepared = _prepare(widget, value, cell, operation=operation, commit=commit)
-        if "error" in prepared:
+        if is_failure(prepared):
             result = mask_result(widget, prepared)
         elif wait:
             result = mask_result(widget, _set_and_verify(widget, value, prepared, verify=verify))
@@ -259,6 +261,8 @@ def _value_operation(
             result = _queue_widget_value(
                 widget, value, prepared, verify=verify, operation=operation
             )
+    if is_failure(result):
+        return add_details(result, operation=operation)
     return {**result, "operation": operation}
 
 
@@ -291,13 +295,12 @@ def _wrong_method(widget: Any, operation: str, cell: Any) -> dict | None:
     hint = f"use {_METHOD_FOR[kind]}"
     if isinstance(widget, QAbstractItemView):
         hint += " for a row, or pass cell= to check / uncheck a row's check box"
-    return {
-        "success": False,
-        "error": "wrong_method",
-        "message": f"{operation} does not fit a {type(widget).__name__}",
-        "hint": hint,
-        "widget": widget_summary(widget),
-    }
+    return failure(
+        "wrong_method",
+        f"{operation} does not fit a {type(widget).__name__}",
+        hint=hint,
+        widget=widget_summary(widget),
+    )
 
 
 def _queue_widget_value(
@@ -331,7 +334,7 @@ def _prepare(widget: Any, value: Any, cell: Any, *, operation: str, commit: bool
     """
     if cell is not None:
         prepared = prepare_cell_check(widget, cell, value)
-        if operation == "set_value" or "error" in prepared:
+        if operation == "set_value" or is_failure(prepared):
             return prepared
         return {**prepared, "apply": row_check_by_hand(widget, prepared)}
     if operation == "fill":
@@ -355,22 +358,14 @@ def _set_and_verify(widget: Any, value: Any, prepared: dict, *, verify: bool) ->
     try:
         outcome = prepared["apply"]()
     except Exception as exc:  # noqa: BLE001 - Qt / 利用側の slot の失敗を返す
-        return {
-            "success": False,
-            "error": "set_value_failed",
-            "message": str(exc),
-            "widget": widget_summary(widget),
-        }
+        return failure("set_value_failed", str(exc), widget=widget_summary(widget))
     after = read()
     # 人の道は、アクティブにした窓などを足す。途中の入力などは失敗の dict で返す
     extra = outcome if isinstance(outcome, dict) else {}
-    if extra.get("success") is False:
-        return {
-            **extra,
-            "prior_value": prior,
-            "value_after": after,
-            "widget": widget_summary(widget),
-        }
+    if is_failure(extra):
+        return add_details(
+            extra, prior_value=prior, value_after=after, widget=widget_summary(widget)
+        )
     result: dict[str, Any] = {
         "success": True,
         "widget": widget_summary(widget),
@@ -388,16 +383,14 @@ def _set_and_verify(widget: Any, value: Any, prepared: dict, *, verify: bool) ->
     expected = prepared["expected"]
     same = prepared.get("same", lambda a, b: a == b)
     if verify and not same(after, expected):
-        return {
-            "success": False,
-            "error": "value_not_applied",
-            "requested": value,
-            "expected": expected,
-            "value_after": after,
-            "prior_value": prior,
+        return failure(
+            "value_not_applied",
+            requested=value,
+            expected=expected,
+            value_after=after,
+            prior_value=prior,
             **({"cell": prepared["cell"]} if "cell" in prepared else {}),
-            # 番号で選んだコンボは、文字が同じでも違う項目のことがある
             **({"index_after": widget.currentIndex()} if isinstance(widget, QComboBox) else {}),
-            "widget": widget_summary(widget),
-        }
+            widget=widget_summary(widget),
+        )
     return result

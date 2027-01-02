@@ -17,10 +17,13 @@ import pytest
 from mcp.types import CallToolResult
 from qgis_puppeteer import waiting
 from qgis_puppeteer.client import RequestError
+from qgis_puppeteer.errors import failure
 from qgis_puppeteer.gateways import images
+from qgis_puppeteer.gateways._mcp_server import TextContent
 from qgis_puppeteer.gateways.connection import GatewayContext
 from qgis_puppeteer.gateways.mcp import build_gateway
 from qgis_puppeteer.gateways.recording import McpRecorder
+from qgis_puppeteer.gateways.results import failure_result
 from qgis_puppeteer.protocol import Error
 
 from tests.core._mcp_helpers import sdk_client
@@ -91,20 +94,40 @@ def _error(result: CallToolResult) -> dict[str, Any]:
     ],
 )
 def test_a_failure_of_qgis_is_a_tool_error(tool: str, args: dict[str, Any]) -> None:
-    result, _ = _call(tool, {"success": False, "error": "Layer 'rodas' not found"}, **args)
+    result, _ = _call(tool, failure("layer_not_found", "No layer is named 'rodas'"), **args)
     error = _error(result)
-    assert error["code"] == "command_failed"
-    assert error["message"] == "Layer 'rodas' not found"
+    assert error["code"] == "layer_not_found"
+    assert error["message"] == "No layer is named 'rodas'"
+
+
+@pytest.mark.parametrize(
+    ("failed", "expected"),
+    [
+        (
+            {"success": False, "error": "no such road", "road": "a1"},
+            ("command_failed", "no such road", {"road": "a1"}),
+        ),
+        (
+            {"success": False, "error": "no_such_road", "road": "a1", "details": {"n": 1}},
+            ("no_such_road", "my.tool failed: no_such_road", {"road": "a1", "n": 1}),
+        ),
+        ({"success": False}, ("command_failed", "my.tool failed: command_failed", {})),
+    ],
+)
+def test_a_command_of_another_plugin_may_fail_in_its_own_way(
+    failed: dict[str, Any], expected: tuple[str, str, dict[str, Any]]
+) -> None:
+    result = failure_result("my.tool", failed)
+    assert result is not None
+    [content] = result.content
+    assert isinstance(content, TextContent)
+    error = json.loads(content.text)["error"]
+    assert (error["code"], error["message"], error["details"]) == expected
 
 
 def test_an_error_code_and_its_details_are_kept() -> None:
     candidates = [{"layer_id": "a1", "layer_name": "roads"}]
-    failed = {
-        "success": False,
-        "error": "layer_ambiguous",
-        "message": "2 layers are named roads",
-        "candidates": candidates,
-    }
+    failed = failure("layer_ambiguous", "2 layers are named roads", candidates=candidates)
     result, _ = _call("qgis_get_layer_info", failed, layer_name="roads")
     assert _error(result) == {
         "code": "layer_ambiguous",
@@ -114,8 +137,7 @@ def test_an_error_code_and_its_details_are_kept() -> None:
 
 
 def test_an_exception_of_the_code_is_a_tool_error_with_the_traceback() -> None:
-    """例外の文が 1 語でも、エラーコードと取り違えない。"""
-    failed = {"success": False, "error": "nope", "traceback": "Traceback ...", "stdout": "x"}
+    failed = failure("python_error", "nope", traceback="Traceback ...", stdout="x")
     error = _error(_call("qgis_execute_python", failed, code="raise ValueError('nope')")[0])
     assert (error["code"], error["message"]) == ("python_error", "nope")
     assert error["details"] == {"traceback": "Traceback ...", "stdout": "x"}
@@ -134,21 +156,15 @@ def test_waiting_for_permission_and_cancelling_are_not_failures(answer: dict[str
     assert json.loads(_text(result)) == answer
 
 
-def test_removing_a_handler_that_is_not_there_says_so() -> None:
-    failed = {"success": False, "name": "h", "registered_count": 0}
-    error = _error(_call("qgis_unregister_dialog_handler", failed, name="h")[0])
-    assert error["code"] == "dialog_handler_not_found"
-
-
 def test_a_failure_is_an_error_in_the_recording(tmp_path: Path) -> None:
     recorder = McpRecorder(tmp_path)
     path = Path(recorder.start("r")["path"])
-    failed = {"success": False, "error": "Layer 'rodas' not found"}
+    failed = failure("layer_not_found", "No layer is named 'rodas'")
     _call("qgis_get_layer_info", failed, recorder=recorder, layer_name="rodas")
     recorder.stop()
     [line] = [json.loads(raw) for raw in path.read_text("utf-8").splitlines()]
     assert line["result"] is None
-    assert "Layer 'rodas' not found" in line["error"]["message"]
+    assert "No layer is named 'rodas'" in line["error"]["message"]
 
 
 def test_a_password_typed_by_key_is_not_in_the_recording(tmp_path: Path) -> None:
@@ -217,11 +233,7 @@ def test_a_bad_selector_in_wait_for_is_a_tool_error(monkeypatch: pytest.MonkeyPa
 
 
 # 書き間違いを QGIS が見つけたときの qgis_inspect_widget の結果
-REFUSED_CHECK = {
-    "success": False,
-    "error": "invalid_selector",
-    "message": "unknown selector keys ['objct_name']",
-}
+REFUSED_CHECK = failure("invalid_selector", "unknown selector keys ['objct_name']")
 
 
 @pytest.mark.parametrize(
@@ -281,7 +293,7 @@ def test_overwrite_is_sent_only_when_asked(tool: str) -> None:
 
 def test_a_relative_path_is_left_for_qgis_to_refuse() -> None:
     """gateway と QGIS の作業フォルダは違うので、直しても頼んだ人の思う場所にならない。"""
-    refused = {"success": False, "error": "invalid_argument", "message": "must be absolute"}
+    refused = failure("invalid_argument", "must be absolute")
     result, client = _call("qgis_screenshot", refused, output_path="a.png")
     assert client.calls[0][1]["output_path"] == "a.png"
     assert _error(result) == {

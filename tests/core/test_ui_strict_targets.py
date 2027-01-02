@@ -232,7 +232,10 @@ def test_duplicate_combo_items_are_ambiguous(dialog: Any, operation: Any) -> Non
 
     result = operation(_sel(object_name="w"), "roads")
     assert (result["success"], result["error"]) == (False, "item_ambiguous")
-    assert result["candidates"] == [{"index": 0, "text": "roads"}, {"index": 2, "text": "roads"}]
+    assert result["details"]["candidates"] == [
+        {"index": 0, "text": "roads"},
+        {"index": 2, "text": "roads"},
+    ]
     assert combo.currentIndex() == 1
 
     assert operation(_sel(object_name="w"), 2)["success"] is True
@@ -248,7 +251,7 @@ def test_a_combo_item_chosen_by_number_is_read_back_by_number(dialog: Any) -> No
 
     result = set_value(_sel(object_name="w"), 1)
     assert (result["success"], result["error"]) == (False, "value_not_applied")
-    assert result["index_after"] == 0
+    assert result["details"]["index_after"] == 0
 
 
 @pytest.mark.parametrize("operation", [select, set_value])
@@ -261,7 +264,7 @@ def test_duplicate_tabs_are_ambiguous(dialog: Any, operation: Any) -> None:
 
     result = operation(_sel(object_name="w"), "Style")
     assert (result["success"], result["error"]) == (False, "item_ambiguous")
-    assert [c["index"] for c in result["candidates"]] == [0, 2]
+    assert [c["index"] for c in result["details"]["candidates"]] == [0, 2]
     assert tabs.currentIndex() == 1
     assert operation(_sel(object_name="w"), 2)["success"] is True
     assert tabs.currentIndex() == 2

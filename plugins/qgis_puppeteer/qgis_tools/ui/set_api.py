@@ -24,6 +24,7 @@ from qgis.PyQt.QtWidgets import (
     QTreeView,
 )
 
+from qgis_puppeteer.errors import add_details, failure
 from qgis_puppeteer.qgis_tools.ui.convert import (
     DATE_FORMAT,
     DATETIME_FORMAT,
@@ -134,14 +135,13 @@ def prepare_widget_value(widget: Any, value: Any) -> dict:  # noqa: C901 - widge
             texts = [item.text() for item in items if item is not None]
             return not_found_result("list_item_not_found", widget, value, texts)
         if len(items) > 1:
-            return {
-                "success": False,
-                "error": "row_ambiguous",
-                "text": value,
-                "rows": sorted(widget.row(i) for i in items),
-                "hint": "use the row number",
-                "widget": widget_summary(widget),
-            }
+            return failure(
+                "row_ambiguous",
+                text=value,
+                rows=sorted(widget.row(i) for i in items),
+                hint="use the row number",
+                widget=widget_summary(widget),
+            )
         row = widget.row(items[0])
         refused = disabled_row(widget, widget.model().index(row, 0))
         if refused is not None:
@@ -189,11 +189,7 @@ def prepare_widget_value(widget: Any, value: Any) -> dict:  # noqa: C901 - widge
         if collapsed:
             prepared["expanded"] = collapsed
         return prepared
-    return {
-        "success": False,
-        "error": "unsupported_widget_type",
-        "widget": widget_summary(widget),
-    }
+    return failure("unsupported_widget_type", widget=widget_summary(widget))
 
 
 def prepare_cell_check(widget: Any, cell: Any, value: Any) -> dict:
@@ -207,7 +203,7 @@ def prepare_cell_check(widget: Any, cell: Any, value: Any) -> dict:
     ``check`` / ``uncheck`` は :func:`row_check_by_hand` で印の位置へのマウスに替える。
     """
     if not isinstance(widget, QAbstractItemView) or widget.model() is None:
-        return {"success": False, "error": "cell_needs_a_view", "widget": widget_summary(widget)}
+        return failure("cell_needs_a_view", widget=widget_summary(widget))
     checked = as_bool(value)
     if checked is None:
         return invalid_result(widget, value, "true / false")
@@ -218,33 +214,20 @@ def prepare_cell_check(widget: Any, cell: Any, value: Any) -> dict:
     if isinstance(widget, (QTableView, QTreeView)) and not column_shown(
         widget, column_header(widget), index.column()
     ):
-        return {
-            "success": False,
-            "error": "column_hidden",
-            "cell": summary,
-            "widget": widget_summary(widget),
-        }
+        return failure("column_hidden", cell=summary, widget=widget_summary(widget))
     flags = index.flags()
     if not flags & Qt.ItemFlag.ItemIsEnabled:
-        return {
-            "success": False,
-            "error": "cell_disabled",
-            "cell": summary,
-            "widget": widget_summary(widget),
-        }
+        return failure("cell_disabled", cell=summary, widget=widget_summary(widget))
     state_now = check_state(index.data(Qt.ItemDataRole.CheckStateRole))
     # チェックの欄は、CheckStateRole に値のあるセルにだけ描かれる（QTreeWidgetItem は
     # 既定で ItemIsUserCheckable を持つが、欄が無ければ人には押せない）
     if not flags & Qt.ItemFlag.ItemIsUserCheckable or state_now is None:
-        error = {
-            "success": False,
-            "error": "cell_not_checkable",
-            "cell": summary,
-            "check_state": state_now,
-            "widget": widget_summary(widget),
-        }
+        error = failure(
+            "cell_not_checkable", cell=summary, check_state=state_now, widget=widget_summary(widget)
+        )
         if not isinstance(widget, QListView):
-            error["hint"] = "point at the column that has the check box with column"
+            hint = "point at the column that has the check box with column"
+            return add_details(error, hint=hint)
         return error
     collapsed, error = collapsed_ancestors(widget, index)
     if error is not None:

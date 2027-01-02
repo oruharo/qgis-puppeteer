@@ -19,7 +19,7 @@ from qgis.core import QgsProject
 from qgis.gui import QgisInterface, QgsMapCanvas
 from qgis.PyQt.QtCore import QEventLoop, QTimer
 
-from qgis_puppeteer.masking import mask_secrets
+from qgis_puppeteer.errors import failure, unexpected
 
 from . import image_output, queued
 from .render_tools import skipped_layers
@@ -95,13 +95,11 @@ def take_screenshot(
         if not canvas.isVisible():
             # プロジェクトもレイヤも開いていない QGIS は、キャンバスの代わりに
             # ようこそ画面を出している。隠れたキャンバスの大きさは意味が無い
-            return {
-                "success": False,
-                "error": (
-                    "the map canvas is not shown (QGIS shows its welcome page "
-                    "until a project or a layer is opened)"
-                ),
-            }
+            return failure(
+                "canvas_not_ready",
+                "the map canvas is not shown (QGIS shows its welcome page "
+                "until a project or a layer is opened)",
+            )
 
         complete = _wait_until_drawn(canvas, DRAW_TIMEOUT_SECONDS)
         # saveAsImage は失敗しても何も言わない。別の場所に書かせて、画像ができていたら
@@ -116,10 +114,9 @@ def take_screenshot(
                 _save_blank_canvas(canvas, scratch)
             size = _saved_image_size(scratch)
             if size is None:
-                return {
-                    "success": False,
-                    "error": f"the canvas image was not written to {output_path}",
-                }
+                return failure(
+                    "image_not_saved", f"the canvas image was not written to {output_path}"
+                )
             # 待っている間にできたファイルも上書きしない
             refused = image_output.check_output_path(output_path, overwrite, world_file=True)
             if refused is not None:
@@ -142,10 +139,7 @@ def take_screenshot(
         return result
 
     except Exception as e:
-        return {
-            "success": False,
-            "error": mask_secrets(str(e)),
-        }
+        return unexpected(e)
 
 
 def _wait_until_drawn(canvas: QgsMapCanvas, timeout_s: float) -> bool:
@@ -267,10 +261,7 @@ def get_canvas_extent(iface: QgisInterface | None = None) -> dict:
             layers = [layer for layer in project.mapLayers().values()]
 
             if not layers:
-                return {
-                    "success": False,
-                    "error": "No layers in project",
-                }
+                return failure("no_layers")
 
             extent = layers[0].extent()
             for layer in layers[1:]:
@@ -292,10 +283,7 @@ def get_canvas_extent(iface: QgisInterface | None = None) -> dict:
         }
 
     except Exception as e:
-        return {
-            "success": False,
-            "error": mask_secrets(str(e)),
-        }
+        return unexpected(e)
 
 
 def set_canvas_extent(
@@ -329,10 +317,9 @@ def set_canvas_extent(
     """
     try:
         if iface is None:
-            return {
-                "success": False,
-                "error": "Cannot set extent in headless mode (no canvas available)",
-            }
+            return failure(
+                "canvas_not_found", "Cannot set extent in headless mode (no canvas available)"
+            )
 
         numbers = (xmin, ymin, xmax, ymax)
         if not all(
@@ -379,10 +366,7 @@ def set_canvas_extent(
         return result
 
     except Exception as e:
-        return {
-            "success": False,
-            "error": mask_secrets(str(e)),
-        }
+        return unexpected(e)
 
 
 def _crs_name(canvas: QgsMapCanvas) -> str:
@@ -392,4 +376,4 @@ def _crs_name(canvas: QgsMapCanvas) -> str:
 
 
 def _invalid_extent(message: str) -> dict:
-    return {"success": False, "error": "invalid_argument", "message": message}
+    return failure("invalid_argument", message)

@@ -51,7 +51,7 @@ class TestCheck:
         path = str(tmp_path / "shot.png")
         assert image_output.check_output_path(path, False) is None
         refused = image_output.check_output_path(path, False, world_file=True)
-        assert refused is not None and refused["path"].endswith("shot.pgw")
+        assert refused is not None and refused["details"]["path"].endswith("shot.pgw")
 
     def test_overwrite_must_be_a_bool(self, tmp_path: Path) -> None:
         refused = image_output.check_output_path(str(tmp_path / "a.png"), "false")

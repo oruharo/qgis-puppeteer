@@ -179,7 +179,6 @@ class TestHighLevelApi:
         clicked.emit()
         clicked.emit("payload")
         emissions = signal_spy.get_emissions(spy_id)
-        assert emissions["found"] is True
         assert emissions["count"] == 2
         assert emissions["emissions"][0] == {"args": []}
         assert emissions["emissions"][1] == {"args": ["payload"]}
@@ -242,13 +241,13 @@ class TestHighLevelApi:
         # 解除後の emit は記録されない
         sig.emit(1)
         emissions = signal_spy.get_emissions(spy_id)
-        assert emissions["found"] is False
+        assert emissions["error"] == "spy_not_found"
 
     def test_stop_unknown_spy_returns_ok_false(self) -> None:
         assert signal_spy.stop_spy(999) == {"ok": False}
 
     def test_get_emissions_unknown_spy(self) -> None:
-        assert signal_spy.get_emissions(999) == {"found": False, "emissions": [], "count": 0}
+        assert signal_spy.get_emissions(999)["error"] == "spy_not_found"
 
 
 def test_the_arguments_of_a_password_field_are_hidden() -> None:

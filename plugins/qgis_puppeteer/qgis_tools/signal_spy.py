@@ -35,6 +35,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
+from qgis_puppeteer.errors import failure
 from qgis_puppeteer.masking import MASK
 
 logger = logging.getLogger("qgis_puppeteer.signal_spy")
@@ -205,18 +206,18 @@ def get_registry() -> SpyRegistry:
 # ============================================================
 
 
-def selector_failure(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
-    """部品が見つからなかった結果に足す項目。
+def not_matched(diagnostics: dict[str, Any] | None, **empty: Any) -> dict[str, Any]:
+    """部品が見つからなかった結果。
 
-    selector の書き間違いなら失敗の印（``success`` / ``error`` / ``message``）。「今は無い」
-    だけなら何も足さない（``matched: False`` で分かる）。
+    selector の書き間違いなら失敗。「今は無い」だけなら失敗ではなく、``matched: False`` と
+    ``empty``（見つからなかったときの、ほかの項目の値）。
     """
-    if diagnostics is None or diagnostics.get("reason") != "invalid_selector":
-        return {}
+    if diagnostics is not None and diagnostics.get("reason") == "invalid_selector":
+        return failure("invalid_selector", diagnostics.get("message"), diagnostics=diagnostics)
     return {
-        "success": False,
-        "error": "invalid_selector",
-        "message": diagnostics.get("message"),
+        **empty,
+        "matched": False,
+        "diagnostics": dict(diagnostics) if diagnostics is not None else None,
     }
 
 
@@ -237,17 +238,12 @@ def start_spy(
     Returns:
         ``{"spy_id": int, "matched": bool, "diagnostics": dict | None}``
         widget 解決失敗時は ``matched=False`` で diagnostics を返す（spy_id は -1）。
-        selector の書き間違いなら ``success: False`` と ``error: "invalid_selector"`` も。
+        selector の書き間違いなら ``invalid_selector`` の失敗。
         signal 属性が無い場合は ``ValueError`` を raise する。
     """
     widget, diag = widget_resolver(selector)
     if widget is None:
-        return {
-            "spy_id": -1,
-            "matched": False,
-            "diagnostics": dict(diag) if diag is not None else None,
-            **selector_failure(diag),
-        }
+        return not_matched(diag, spy_id=-1)
     signal = getattr(widget, signal_name, None)
     if signal is None or not hasattr(signal, "connect"):
         raise ValueError(
@@ -269,13 +265,17 @@ def get_emissions(spy_id: int, *, since_index: int = 0) -> dict[str, Any]:
     ``since_index`` に前回の ``next_index`` を渡すと、それ以降の差分だけを取れる。番号は
     spy を始めてからの通し番号で、``max_emissions`` で古いものを捨てても変わらない。
     ``count`` は捨てた分も入れた発火の回数、``dropped`` は捨てた数（``since_index`` より
-    大きければ、その差だけ読めなかった）。
+    大きければ、その差だけ読めなかった）。spy が無ければ ``spy_not_found`` の失敗。
     """
     spy = _REGISTRY.get(spy_id)
     if spy is None:
-        return {"found": False, "emissions": [], "count": 0}
+        # 無い記録を「0 回」と読むと、「発火しないこと」を確かめるテストが必ず通る
+        return failure(
+            "spy_not_found",
+            f"no signal spy with spy_id={spy_id}: it was stopped, or signal_spy_start() found "
+            "no widget (matched=False)",
+        )
     return {
-        "found": True,
         "count": spy.count,
         "emissions": spy.emissions[max(int(since_index) - spy.dropped, 0) :],
         "next_index": spy.count,

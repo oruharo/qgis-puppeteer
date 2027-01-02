@@ -17,6 +17,8 @@ from typing import Any
 
 from qgis.gui import QgisInterface
 
+from qgis_puppeteer.errors import add_details, failure, is_failure
+
 from .code_analyzer import CodeAnalyzer
 from .code_result import run_code
 from .kept_contexts import keep_if_referenced
@@ -65,7 +67,8 @@ def execute_python(code: str, iface: QgisInterface | None = None) -> dict:
           the value could not be JSON-serialized (see ``result_repr``).
         - result_repr / result_type: repr and type name of the value, only when
           not serializable (diagnostics; ``result`` stays None in that case).
-        - error: Error message (if failed)
+        On failure: :mod:`qgis_puppeteer.errors` (``python_error``; ``details`` holds
+        traceback, stdout and stderr).
         - permission_level: Permission level used
     """
     # Get permission manager
@@ -134,18 +137,16 @@ def execute_with_permission(
     elif permission_choice == "once":
         permission_level = "once"
     else:
-        return {
-            "success": False,
-            "error": f"Invalid permission choice: {permission_choice}",
-        }
+        return failure("invalid_argument", f"Invalid permission choice: {permission_choice}")
 
     # Analyze and execute
     analysis = CodeAnalyzer.analyze(code)
     result = _execute_code_internal(code, iface, permission_level, analysis)
     if whitelist_error is not None:
-        result["whitelist_error"] = (
-            f"the permission was not saved and ends with this QGIS: {whitelist_error}"
-        )
+        note = f"the permission was not saved and ends with this QGIS: {whitelist_error}"
+        if is_failure(result):
+            return add_details(result, whitelist_error=note)
+        result["whitelist_error"] = note
     return result
 
 
@@ -205,15 +206,15 @@ def _run_in_context(
     except BaseException as e:
         # SystemExit（sys.exit()）や KeyboardInterrupt も、そのコードの失敗にする。外へ
         # 抜けると、QGIS が終わるか、呼び出し側が答えの無いまま時間切れまで待つ
-        return {
-            "success": False,
-            "error": _error_text(e),
-            "traceback": traceback.format_exc(),
-            "stdout": stdout_buffer.getvalue(),
-            "stderr": stderr_buffer.getvalue(),
-            "permission_level": permission_level,
-            "risk_level": analysis["risk_level"],
-        }
+        return failure(
+            "python_error",
+            _error_text(e),
+            traceback=traceback.format_exc(),
+            stdout=stdout_buffer.getvalue(),
+            stderr=stderr_buffer.getvalue(),
+            permission_level=permission_level,
+            risk_level=analysis["risk_level"],
+        )
 
 
 def _error_text(error: BaseException) -> str:

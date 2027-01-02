@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from pytest_qgis_puppeteer._action_recorder import ActionRecorder
 from qgis_puppeteer.client import RequestError
+from qgis_puppeteer.errors import failure
 from qgis_puppeteer.masking_params import redact_secret_value
 from qgis_puppeteer.protocol import Error, ErrorCode
 
@@ -20,13 +21,8 @@ MASKED = {"success": True, "target": {"class": "QLineEdit", "masked": True}}
 ORDINARY = {"success": True, "target": {"class": "QLineEdit", "object_name": "field"}}
 CANVAS = {"success": True, "target": {"class": "QgsMapCanvas"}, "map_tool": "T"}
 # 途中で送れなくなった失敗。widget は止まったときの部品で、それまでの欄ではない
-STOPPED = {
-    "success": False,
-    "error": "widget_covered",
-    "widget": {"class": "QPushButton"},
-    "keys_sent": 3,
-}
-NOT_FOUND = {"success": False, "error": "widget_not_found"}
+STOPPED = failure("widget_covered", widget={"class": "QPushButton"}, keys_sent=3)
+NOT_FOUND = failure("widget_not_found")
 TIMED_OUT = {"error": {"code": "instance_timeout", "details": {}}}
 
 
@@ -46,7 +42,7 @@ TIMED_OUT = {"error": {"code": "instance_timeout", "details": {}}}
         ({"text": "alice\ts3cret", "target": FIELD}, ORDINARY, {"text": "***"}),
         ({"text": "alice\ns3cret", "target": FIELD}, ORDINARY, {"text": "***"}),
         ({"text": "s3cret", "target": "focus"}, STOPPED, {"text": "***"}),
-        ({"text": "s3cret", "target": "focus"}, {"error": {"details": STOPPED}}, {"text": "***"}),
+        ({"text": "s3cret", "target": "focus"}, {"error": STOPPED}, {"text": "***"}),
         # 積んだだけなら、送る時点のフォーカスがどの欄か分からない
         ({"text": "s3cret", "target": "focus", "wait": False}, ORDINARY, {"text": "***"}),
         # Worker が、途中でパスワード欄が受けたと言った
@@ -67,7 +63,7 @@ def test_typed_text(params: dict[str, Any], result: Any, expected: dict[str, Any
 
 def test_a_failed_field_that_is_known_is_kept() -> None:
     """無効な欄など、相手がパスワード欄でないと分かる失敗は、調べられるように残す。"""
-    failed = {"success": False, "error": "widget_disabled", "widget": {"class": "QLineEdit"}}
+    failed = failure("widget_disabled", widget={"class": "QLineEdit"})
     params = {"text": "alice", "target": FIELD}
     assert redact_secret_value(params, failed) == params
 

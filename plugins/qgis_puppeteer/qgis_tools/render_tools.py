@@ -42,6 +42,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from qgis_puppeteer.errors import failure, unexpected
 from qgis_puppeteer.masking import mask_secrets
 
 from . import image_output
@@ -170,7 +171,7 @@ def render_map(
         ``extent``（実際に描画した範囲）, ``layers``（描くように頼んだレイヤ ID）,
         ``render_ms``, ``render_errors``（レイヤごとの描画エラー）,
         ``skipped_layers``（そのうち描かれなかったレイヤと理由。:func:`skipped_layers`）。
-        失敗時は ``success: False`` と ``error``。
+        失敗時は :mod:`qgis_puppeteer.errors` の形。
     """
     refused = image_output.check_output_path(output_path, overwrite)
     if refused is not None:
@@ -192,9 +193,9 @@ def render_map(
             draw_selection=draw_selection,
         )
     except RenderParamError as e:
-        return {"success": False, "error": mask_secrets(str(e))}
+        return failure("invalid_argument", mask_secrets(str(e)))
     except Exception as e:  # noqa: BLE001 - handler の戻り値で返す
-        return {"success": False, "error": f"{type(e).__name__}: {e}"}
+        return unexpected(e)
 
     return _render_and_save(settings, output_path, out_dpi, overwrite, requested=layers)
 
@@ -459,14 +460,14 @@ def _render_and_save(
     try:
         with image_output.scratch_image(output_path) as scratch:
             if not image.save(scratch, "PNG"):
-                return {"success": False, "error": f"could not save the image to {output_path}"}
+                return failure("image_not_saved", f"could not save the image to {output_path}")
             # 描いている間にできたファイルも上書きしない
             refused = image_output.check_output_path(output_path, overwrite)
             if refused is not None:
                 return refused
             image_output.put_in_place(scratch, output_path)
     except OSError as e:
-        return {"success": False, "error": f"could not save the image to {output_path}: {e}"}
+        return failure("image_not_saved", f"could not save the image to {output_path}: {e}")
 
     visible = settings.visibleExtent()
     crs = settings.destinationCrs()

@@ -25,6 +25,7 @@ from pytest_qgis_puppeteer.automation_client import (
     E2EAutomationClient,
     ModalBlockedError,
     NonSerializableResultError,
+    QgisCommandError,
     QgisUnusedDialogHandlerWarning,
     RequestError,
     WidgetOperationError,
@@ -32,6 +33,7 @@ from pytest_qgis_puppeteer.automation_client import (
     _raise_for_execute_result,
 )
 from qgis_puppeteer.client import RegistrationRejectedError
+from qgis_puppeteer.errors import failure
 from qgis_puppeteer.protocol import Error, ErrorCode, InstanceInfo, RejectedRegistration
 
 # ============================================================
@@ -227,19 +229,18 @@ class TestCommandWiring:
 
     def test_a_failed_widget_operation_raises(self) -> None:
         """#23: success: false を黙って返さず、WidgetOperationError にする。"""
-        failure = {
-            "success": False,
-            "error": "value_not_applied",
-            "requested": 150,
-            "value_after": 99,
-            "widget": {"class": "QSpinBox", "object_name": "n"},
-        }
-        e2e, _inner = _make_client([failure, {"success": False, "error": "widget_disabled"}])
+        failed = failure(
+            "value_not_applied",
+            requested=150,
+            value_after=99,
+            widget={"class": "QSpinBox", "object_name": "n"},
+        )
+        e2e, _inner = _make_client([failed, failure("widget_disabled")])
         with pytest.raises(WidgetOperationError) as info:
             e2e.set_value({"object_name": "n"}, 150)
         assert info.value.error == "value_not_applied"
         assert info.value.widget == {"class": "QSpinBox", "object_name": "n"}
-        assert info.value.result["value_after"] == 99
+        assert info.value.details["value_after"] == 99
         assert "value_not_applied" in str(info.value)
         with pytest.raises(WidgetOperationError, match="widget_disabled"):
             e2e.click_widget({"object_name": "b"})
@@ -335,12 +336,12 @@ class TestCommandWiring:
             "qgis_close_widget",
             {"selector": {"title": "属性"}, "wait": False},
         )
-        e2e, _ = _make_client([{"success": False, "error": "widget_not_closable"}])
+        e2e, _ = _make_client([failure("widget_not_closable")])
         with pytest.raises(WidgetOperationError, match="widget_not_closable"):
             e2e.close_widget({"title": "QGIS"})
 
     def test_a_failed_canvas_operation_raises(self) -> None:
-        e2e, _inner = _make_client([{"success": False, "error": "point_outside_canvas"}])
+        e2e, _inner = _make_client([failure("point_outside_canvas")])
         with pytest.raises(WidgetOperationError, match="point_outside_canvas"):
             e2e.canvas().click((1e9, 0))
 
@@ -1099,15 +1100,15 @@ class TestPerActionScreenshotCapture:
 class TestExecutePythonValueMode:
     """``execute_python`` は値を返し、失敗は必ず例外にする（silent-wrong 排除）。"""
 
-    _ERR_RESULT = {
-        "success": False,
-        "error": 'relation "foo" does not exist',
-        "traceback": "Traceback ...\npsycopg2.errors.UndefinedTable: ...",
-        "stdout": "before\n",
-        "stderr": "",
-        "permission_level": "whitelist",
-        "risk_level": "low",
-    }
+    _ERR_RESULT = failure(
+        "python_error",
+        'relation "foo" does not exist',
+        traceback="Traceback ...\npsycopg2.errors.UndefinedTable: ...",
+        stdout="before\n",
+        stderr="",
+        permission_level="whitelist",
+        risk_level="low",
+    )
 
     def test_returns_captured_value_typed(self) -> None:
         ok = {"success": True, "result_set": True, "result": 0, "result_serializable": True}
@@ -1178,12 +1179,13 @@ class TestExecutePythonDetailed:
         assert r.stdout == "hi\n"
 
     def test_code_failure_does_not_raise(self) -> None:
-        err = {"success": False, "error": "boom", "traceback": "tb", "stdout": "", "stderr": ""}
+        err = failure("python_error", "boom", traceback="tb", stdout="before", stderr="")
         e2e, _inner = _make_client(call_results=[err])
         r = e2e.execute_python_detailed("1/0")  # 例外を投げない
         assert r.success is False
-        assert r.error == "boom"
-        assert r.traceback == "tb"
+        assert (r.error, r.message) == ("python_error", "boom")
+        assert (r.traceback, r.stdout) == ("tb", "before")
+        assert r.raw == err
 
     def test_non_serializable_inspectable_without_raise(self) -> None:
         res = {
@@ -1224,7 +1226,7 @@ class TestRaiseForExecuteResultHelper:
 
     def test_success_false_raises_worker_code_error(self) -> None:
         with pytest.raises(WorkerCodeError):
-            _raise_for_execute_result({"success": False, "error": "boom"})
+            _raise_for_execute_result(failure("python_error", "boom"))
 
 
 # ============================================================
@@ -1243,9 +1245,9 @@ class TestRecentMessages:
             instance=None,
         )
 
-    def test_worker_rejection_is_a_value_error(self) -> None:
-        e2e, _ = _make_client(call_results=[{"success": False, "error": "min_level must be"}])
-        with pytest.raises(ValueError, match="min_level must be"):
+    def test_worker_rejection_raises(self) -> None:
+        e2e, _ = _make_client(call_results=[failure("invalid_argument", "min_level must be")])
+        with pytest.raises(QgisCommandError, match="min_level must be"):
             e2e.get_recent_messages(min_level="error")
 
     def test_clear(self) -> None:
@@ -1283,8 +1285,8 @@ class TestDialogHandlers:
         ]
 
     def test_a_refused_registration_raises(self) -> None:
-        e2e, _ = _make_client([{"success": False, "error": "invalid_argument", "message": "x"}])
-        with pytest.raises(ValueError, match="invalid_argument"):
+        e2e, _ = _make_client([failure("invalid_argument", "x")])
+        with pytest.raises(QgisCommandError, match="invalid_argument: x"):
             e2e.register_dialog_handler({"class": "QMessageBox"})  # button が無い
 
     def test_release_unregisters_and_returns_unused_once_handlers(self) -> None:
@@ -1294,7 +1296,7 @@ class TestDialogHandlers:
                 self._OK,  # register b (once)
                 self._OK,  # register c (once=False)
                 self._OK,  # register d (persist)
-                {"success": False},  # unregister a: もう無い（答えて外れた）
+                failure("dialog_handler_not_found"),  # unregister a: もう無い（答えて外れた）
                 {"success": True},  # unregister b: 残っていた → 使われなかった
                 {"success": True},  # unregister c: once でないので知らせない
             ]
@@ -1326,7 +1328,9 @@ class TestDialogHandlers:
         assert e2e._release_dialog_handlers() == []
 
     def test_the_with_block_unregisters_and_warns_when_unused(self) -> None:
-        e2e, inner = _make_client([self._OK, {"success": True}, self._OK, {"success": False}])
+        e2e, inner = _make_client(
+            [self._OK, {"success": True}, self._OK, failure("dialog_handler_not_found")]
+        )
         with (
             pytest.warns(QgisUnusedDialogHandlerWarning, match="the with block"),
             e2e.dialog_handler({"class": "QMessageBox"}, button="Yes") as name,
@@ -1365,7 +1369,7 @@ class TestReleaseDialogHandlersAtTheEndOfATest:
 
     def _client(self) -> E2EAutomationClient:
         ok = {"success": True}
-        e2e, _ = _make_client([ok, ok, {"success": True}, {"success": False}])
+        e2e, _ = _make_client([ok, ok, {"success": True}, failure("dialog_handler_not_found")])
         e2e.register_dialog_handler({"class": "QMessageBox"}, button="No", name="unused")
         e2e.register_dialog_handler({"class": "QMessageBox"}, button="Yes", name="used")
         return e2e

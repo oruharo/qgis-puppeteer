@@ -123,7 +123,7 @@ def test_gui_reports_the_size_of_the_saved_image_not_the_arguments(
 def test_gui_says_so_when_nothing_was_written(shots: dict[str, Any]) -> None:
     res = shots["gui_not_written"]
     assert res["success"] is False
-    assert "was not written" in res["error"]
+    assert "was not written" in res["message"]
 
 
 def test_a_stale_file_is_not_reported_as_the_new_image(shots: dict[str, Any]) -> None:
@@ -217,7 +217,7 @@ def test_a_hidden_canvas_is_an_error_that_says_why(canvas_shots: dict[str, Any])
     """起動直後の QGIS はようこそ画面を出していて、キャンバスは隠れている。"""
     res = canvas_shots["hidden"]
     assert res["success"] is False
-    assert "not shown" in res["error"]
+    assert "not shown" in res["message"]
     assert res["files"] == []
 
 

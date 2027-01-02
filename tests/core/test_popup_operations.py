@@ -211,7 +211,7 @@ def test_a_popup_item_is_actionable_and_a_disabled_one_is_not(env: dict[str, Any
 def test_popup_scope_without_a_popup(env: dict[str, Any]) -> None:
     result = click_widget({"scope": "popup", "text": "Copy"})
     assert result["success"] is False
-    assert result["diagnostics"]["reason"] == "no_popup"
+    assert result["details"]["diagnostics"]["reason"] == "no_popup"
 
 
 def test_a_popup_handler_chooses_an_item_and_a_dialog_handler_answers_what_follows(

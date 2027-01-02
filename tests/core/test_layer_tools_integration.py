@@ -86,7 +86,7 @@ RESULT = {
 """,
     )
     assert result["ambiguous"]["error"] == "layer_ambiguous"
-    assert len(result["ambiguous"]["candidates"]) == 2
+    assert len(result["ambiguous"]["details"]["candidates"]) == 2
     assert result["by_id"]["selected_count"] == 1
     assert result["by_id"]["layer_id"] == result["first"]
     assert result["errors"] == ["invalid_expression"] * 4

@@ -21,6 +21,7 @@ from pytest_qgis_puppeteer.locator import (
     Locator,
     WidgetNotActionableError,
 )
+from qgis_puppeteer.errors import failure
 
 # ============================================================
 # フェイク E2EAutomationClient
@@ -402,7 +403,7 @@ class TestRetryOnRefusal:
 
     @staticmethod
     def _refused(error: str) -> WidgetOperationError:
-        return WidgetOperationError("qgis_click_widget", {"success": False, "error": error})
+        return WidgetOperationError("qgis_click_widget", failure(error))
 
     def test_a_retryable_refusal_waits_and_tries_again(
         self, monkeypatch: pytest.MonkeyPatch
@@ -429,9 +430,7 @@ class TestRetryOnRefusal:
         client = _FakeClient(
             {
                 "qgis_inspect_widget": [self._READY],
-                "qgis_fill": [
-                    WidgetOperationError("qgis_fill", {"success": False, "error": "invalid_value"})
-                ],
+                "qgis_fill": [WidgetOperationError("qgis_fill", failure("invalid_value"))],
             }
         )
         loc = Locator(client, {"object_name": "ok"})
@@ -457,7 +456,7 @@ class TestRetryOnRefusal:
         self, command: str, act: Any, done: dict[str, Any]
     ) -> None:
         """打ち終えた文字・変わった値の上に、もう一度同じ操作を重ねない。"""
-        refused = {"success": False, "error": "widget_covered", **done}
+        refused = failure("widget_covered", **done)
         client = _FakeClient(
             {
                 "qgis_inspect_widget": [self._READY],
@@ -471,12 +470,7 @@ class TestRetryOnRefusal:
 
     def test_nothing_done_yet_is_tried_again(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
-        unchanged = {
-            "success": False,
-            "error": "point_covered",
-            "prior_value": "unchecked",
-            "value_after": "unchecked",
-        }
+        unchanged = failure("point_covered", prior_value="unchecked", value_after="unchecked")
         client = _FakeClient(
             {
                 "qgis_inspect_widget": [self._READY] * 2,
