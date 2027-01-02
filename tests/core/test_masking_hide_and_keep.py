@@ -8,7 +8,7 @@ from __future__ import annotations
 import time
 
 import pytest
-from qgis_puppeteer.qgis_tools.source_secrets import mask_secrets
+from qgis_puppeteer.masking import mask_secrets
 
 HIDDEN = [
     # 名前がメールアドレス

@@ -333,7 +333,7 @@ def press_key(params: dict, iface: Any = None) -> dict:
         return result
     failed = send()
     if secret_field[0]:
-        # 打った文字を、操作の記録が伏せる（action_log.redact_secret_value）
+        # 打った文字を、操作の記録が伏せる（masking_params.redact_secret_value）
         (result if failed is None else failed)["masked"] = True
     if failed is not None:
         return failed

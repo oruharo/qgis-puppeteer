@@ -15,8 +15,8 @@ from typing import Any
 
 from qgis.PyQt.QtWidgets import QApplication, QDialog
 
+from qgis_puppeteer.masking import mask_secrets
 from qgis_puppeteer.qgis_tools.qt_objects import real
-from qgis_puppeteer.qgis_tools.source_secrets import mask_secrets
 
 ITEMS = (
     "dialogs",

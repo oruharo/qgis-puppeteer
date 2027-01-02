@@ -41,8 +41,8 @@ from qgis.PyQt.QtCore import (
 from qgis.PyQt.QtWidgets import QAction, QApplication
 
 from qgis_puppeteer.hub_file import resolve_hub_file_path
+from qgis_puppeteer.masking import mask_secrets
 from qgis_puppeteer.qgis_tools import queued
-from qgis_puppeteer.qgis_tools.source_secrets import mask_secrets
 from qgis_puppeteer.worker import Worker
 
 from . import mcp_launcher

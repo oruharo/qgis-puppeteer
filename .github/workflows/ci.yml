@@ -81,7 +81,7 @@ jobs:
           uv run --no-project
           --with pytest --with pytest-asyncio --with websockets --with pyqt5
           python -m pytest -p pytest_asyncio.plugin tests/core tests/plugin -q
-          --ignore=tests/core/test_action_log_typed_text.py
+          --ignore=tests/core/test_masking_params_typed_text.py
           --ignore=tests/core/test_call_timeout_integration.py
           --ignore=tests/core/test_handshake.py
           --ignore=tests/core/test_mcp_failures.py

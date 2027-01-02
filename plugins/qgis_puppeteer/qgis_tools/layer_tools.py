@@ -18,8 +18,9 @@ from qgis.core import (
 )
 from qgis.gui import QgisInterface
 
+from qgis_puppeteer.masking import mask_secrets
+
 from . import queued
-from .source_secrets import mask_secrets
 
 # QVariant（NULL フィールド）や QDate / QByteArray 等の Qt 型は
 # `protocol._coerce_leaf` が JSON 化直前にまとめて coerce する。

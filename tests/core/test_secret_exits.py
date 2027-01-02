@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from qgis_puppeteer.action_log import redact_echoes
 from qgis_puppeteer.gateways import recording as rec
+from qgis_puppeteer.masking_params import redact_echoes
 from qgis_puppeteer.protocol import Request
 from qgis_puppeteer.worker_state import WorkerConfig, WorkerState
 

@@ -202,7 +202,8 @@ pytest_qgis_puppeteer/_plugin/   ← plugin.py
 gateways/               ← mcp.py
   mcp.py（入口） connection.py tools.py（表から作る） tools_special.py waiting.py images.py
 
-masking.py              ← qgis_tools/source_secrets.py と、action_log.py の伏せる部分
+masking.py              ← qgis_tools/source_secrets.py（文の中の秘密を探す）
+masking_params.py       ← action_log.py の伏せる部分（操作の記録の引数と結果）
 ```
 
 - 分けたあとは、一番大きいもので 600 行台になる見込み

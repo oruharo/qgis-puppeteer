@@ -12,7 +12,7 @@ from collections.abc import Callable
 from urllib.parse import quote
 
 import pytest
-from qgis_puppeteer.qgis_tools.source_secrets import is_secret_name, mask_secrets, mask_traceback
+from qgis_puppeteer.masking import is_secret_name, mask_secrets, mask_traceback
 
 # 秘密の 3 つの切れ端。1 つでも残れば漏れ
 PARTS = ("Kx7Qz", "Wv9Rt", "Zp4Hj")

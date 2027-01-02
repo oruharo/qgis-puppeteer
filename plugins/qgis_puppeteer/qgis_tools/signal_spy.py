@@ -35,7 +35,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from qgis_puppeteer.action_log import REDACTED
+from qgis_puppeteer.masking import MASK
 
 logger = logging.getLogger("qgis_puppeteer.signal_spy")
 
@@ -63,7 +63,7 @@ def serialize_args(args: tuple[Any, ...]) -> list[Any]:
 def emission_record(args: tuple[Any, ...], *, secret: bool) -> dict[str, Any]:
     """発火 1 回の記録。パスワード欄の信号なら、引数（入れた文字など）を伏せる。"""
     if secret:
-        return {"args": [REDACTED] * len(args), "masked": True}
+        return {"args": [MASK] * len(args), "masked": True}
     return {"args": serialize_args(args)}
 
 
@@ -120,7 +120,7 @@ class Spy:
         record = emission_record(args, secret=secret)
         if kwargs:
             record["kwargs"] = {
-                str(k): REDACTED if secret else _safe_repr(v) for k, v in kwargs.items()
+                str(k): MASK if secret else _safe_repr(v) for k, v in kwargs.items()
             }
         self.emissions.append(record)
         self.count += 1

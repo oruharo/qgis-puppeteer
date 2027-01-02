@@ -44,13 +44,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from qgis_puppeteer.action_log import (
-    ActionRecord,
-    now_iso,
-    redact_echoes,
-    redact_secret_value,
-    safe_jsonify,
-)
+from qgis_puppeteer.action_log import ActionRecord, now_iso, safe_jsonify
+from qgis_puppeteer.masking_params import redact_echoes, redact_secret_value
 
 logger = logging.getLogger(__name__)
 

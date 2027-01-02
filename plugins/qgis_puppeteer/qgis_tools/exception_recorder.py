@@ -58,7 +58,7 @@ from datetime import datetime
 from types import TracebackType
 from typing import Any
 
-from .source_secrets import mask_secrets, mask_traceback
+from qgis_puppeteer.masking import mask_secrets, mask_traceback
 
 _MAXLEN = 200
 

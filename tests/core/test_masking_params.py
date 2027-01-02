@@ -1,4 +1,4 @@
-"""操作の引数ごとに、記録に伏せるか残すか（`action_log.redact_secret_value`）。
+"""操作の引数ごとに、記録に伏せるか残すか（`masking_params.redact_secret_value`）。
 
 伏せるのは、利用者の秘密かもしれない値だけ。手順を読み返すための引数は残す。
 """
@@ -9,7 +9,7 @@ import json
 from typing import Any
 
 import pytest
-from qgis_puppeteer.action_log import redact_echoes, redact_secret_value
+from qgis_puppeteer.masking_params import redact_echoes, redact_secret_value
 
 SECRET = "S3cret'x"
 FIELD = {"object_name": "field"}

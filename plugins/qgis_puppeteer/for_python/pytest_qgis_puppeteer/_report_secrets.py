@@ -3,7 +3,7 @@
 ``fill("...")`` が時間切れや切断で終わると、pytest は途中の関数の引数（``--tb=long``）や
 ローカル変数（``--showlocals``）を表示するので、入れた値がそのまま端末・JUnit XML・
 ``traceback.txt`` に出る。操作記録（``actions.jsonl``）は値を伏せているので、同じ規則
-（`qgis_puppeteer.action_log.redact_secret_value`：パスワード欄だったか、相手が分からない
+（`qgis_puppeteer.masking_params.redact_secret_value`：パスワード欄だったか、相手が分からない
 失敗なら伏せる）で値を選び、できあがった報告の文字から消す（`Secrets`）。
 
 値は例外のトレースバックのフレームから拾う。操作記録に残さない呼び出し（
@@ -20,7 +20,8 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from qgis_puppeteer.action_log import REDACTED, _reports_masked, redact_secret_value
+from qgis_puppeteer.masking import MASK
+from qgis_puppeteer.masking_params import redact_secret_value, reports_masked
 
 # 値を拾うフレームのモジュール（この名前か、その下）
 _OUR_PACKAGES = ("qgis_puppeteer", "pytest_qgis_puppeteer")
@@ -141,10 +142,10 @@ def hidden_values(params: Any, outcome: Any) -> Secrets:
     if not isinstance(params, Mapping):
         return found
     redacted = redact_secret_value(params, outcome)
-    masked = _reports_masked(outcome)
+    masked = reports_masked(outcome)
     for name, value in params.items():
         after = redacted.get(name)
-        if name in _INPUT_NAMES and after == REDACTED and not masked:
+        if name in _INPUT_NAMES and after == MASK and not masked:
             found.unsure.update(_texts(value))
         else:
             found.known.update(_hidden_inside(value, after))
@@ -159,7 +160,7 @@ def _hidden_inside(before: Any, after: Any) -> Iterator[str]:
     elif isinstance(before, (list, tuple)) and isinstance(after, (list, tuple)):
         for i, value in enumerate(after):
             yield from _hidden_inside(before[i], value)
-    elif after == REDACTED and before != REDACTED:
+    elif after == MASK and before != MASK:
         yield from _texts(before)
 
 
@@ -222,9 +223,9 @@ def mask_text(text: str, secrets: Iterable[str]) -> str:
     for form in _forms_of(secrets):
         pattern = _pattern(form)
         # \\* は、JSON を repr した文字などで引用符の前に付く円記号
-        text = re.sub(rf"(\\*['\"]){pattern}(?=\\*['\"])", rf"\g<1>{REDACTED}", text)
+        text = re.sub(rf"(\\*['\"]){pattern}(?=\\*['\"])", rf"\g<1>{MASK}", text)
         if len(form) >= _MIN_BARE_LENGTH:
-            text = re.sub(rf"(?<!\w){pattern}(?!\w)", REDACTED, text)
+            text = re.sub(rf"(?<!\w){pattern}(?!\w)", MASK, text)
         if "..." in text:
             text = _mask_cut_ends(text, form)
     return text
@@ -260,9 +261,9 @@ def _mask_whole_values(text: str, secrets: Iterable[str]) -> str:
     """値の全体が ``secrets`` と同じものだけを消す（引用符の中の全体、切られた残り、数）。"""
     for form in _forms_of(secrets):
         pattern = _pattern(form)
-        text = re.sub(rf"(\\*['\"]){pattern}(?=\\*['\"])", rf"\g<1>{REDACTED}", text)
+        text = re.sub(rf"(\\*['\"]){pattern}(?=\\*['\"])", rf"\g<1>{MASK}", text)
         if _NUMBER.fullmatch(form):
-            text = re.sub(rf"(?<![\w.]){pattern}(?![\w.])", REDACTED, text)
+            text = re.sub(rf"(?<![\w.]){pattern}(?![\w.])", MASK, text)
         if "..." in text:
             text = _mask_cut_ends(text, form)
     return text
@@ -274,7 +275,7 @@ def _mask_sent_values(text: str, secrets: Iterable[str]) -> str:
     for form in _forms_of(secrets):
         text = re.sub(
             rf"(\\*['\"](?:{names})\\*['\"]\s*:\s*\\*['\"]){_pattern(form)}(?=\\*['\"])",
-            rf"\g<1>{REDACTED}",
+            rf"\g<1>{MASK}",
             text,
         )
     return text
@@ -292,14 +293,14 @@ def _mask_cut_ends(text: str, form: str) -> str:
             for quote in re.finditer(r"['\"]", end):
                 left = end[quote.end() :]
                 if left and form.startswith(left):
-                    part = part[: -len(left)] + REDACTED
+                    part = part[: -len(left)] + MASK
                     break
         if i > 0:
             start = part[: len(form)]
             for quote in reversed(list(re.finditer(r"['\"\\]", start))):
                 left = start[: quote.start()]
                 if left and form.endswith(left):
-                    part = REDACTED + part[len(left) :]
+                    part = MASK + part[len(left) :]
                     break
         parts[i] = part
     return "...".join(parts)

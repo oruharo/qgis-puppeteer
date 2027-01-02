@@ -13,12 +13,8 @@ CORE, PYTEST = "qgis_puppeteer", "pytest_qgis_puppeteer"
 
 # Qt か QGIS を使ってよい所。ほかは、どちらも無い Python で動く
 USES_QT = ("_qt", "hub", "worker", "qgis_plugin", "qgis_tools")
-# いま残っている例外。減らすだけで、足さない
+# いま残っている循環。減らすだけで、足さない
 KNOWN_CYCLES = [{f"{PYTEST}.automation_client", f"{PYTEST}.locator"}]
-KNOWN_EXCEPTIONS = {
-    (f"{CORE}.{user}", f"{CORE}.qgis_tools.source_secrets")
-    for user in ("action_log", "hub_state", "worker_state")
-}
 
 
 def _modules() -> dict[str, Path]:
@@ -92,7 +88,7 @@ def test_only_the_qgis_side_uses_qt() -> None:
 
 
 def test_each_area_is_used_only_from_above() -> None:
-    assert _users_outside("qgis_tools", ("qgis_plugin",)) == KNOWN_EXCEPTIONS
+    assert _users_outside("qgis_tools", ("qgis_plugin",)) == set()
     assert _users_outside("qgis_plugin", ("",)) == set()  # "" は classFactory のある __init__
     assert _users_outside("worker", ("qgis_plugin",)) == set()
     assert _users_outside("hub", ("_hub_bootstrap",)) == set()

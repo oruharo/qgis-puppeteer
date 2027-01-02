@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from qgis_puppeteer.qgis_tools.source_secrets import mask_secrets
+from qgis_puppeteer.masking import mask_secrets
 
 
 @pytest.mark.parametrize(

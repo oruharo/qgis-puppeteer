@@ -35,6 +35,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from qgis_puppeteer._version import __version__
+from qgis_puppeteer.masking import mask_secrets
 from qgis_puppeteer.protocol import (
     PROTOCOL_VERSION,
     SUPPORTED_FEATURES,
@@ -50,7 +51,6 @@ from qgis_puppeteer.protocol import (
     UpdateInfo,
     error_code_value,
 )
-from qgis_puppeteer.qgis_tools.source_secrets import mask_secrets
 
 logger = logging.getLogger("qgis_puppeteer.worker_state")
 

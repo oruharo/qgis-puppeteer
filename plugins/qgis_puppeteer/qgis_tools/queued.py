@@ -21,8 +21,9 @@ from typing import Any
 
 from qgis.PyQt.QtCore import QObject, QTimer
 
+from qgis_puppeteer.masking import mask_secrets
+
 from . import exception_recorder
-from .source_secrets import mask_secrets
 
 logger = logging.getLogger("qgis_puppeteer.qgis_tools.queued")
 

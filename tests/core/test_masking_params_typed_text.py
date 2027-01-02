@@ -1,4 +1,4 @@
-"""操作記録で、キーで打った文字を伏せる（`action_log.redact_secret_value`）。
+"""操作記録で、キーで打った文字を伏せる（`masking_params.redact_secret_value`）。
 
 MCP の JSONL と pytest の ``actions.jsonl`` は同じ関数を通る。``value`` を伏せるほうは
 ``test_mcp_recording.py`` と ``test_action_recorder.py``。
@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 from pytest_qgis_puppeteer._action_recorder import ActionRecorder
-from qgis_puppeteer.action_log import redact_secret_value
 from qgis_puppeteer.client import RequestError
+from qgis_puppeteer.masking_params import redact_secret_value
 from qgis_puppeteer.protocol import Error, ErrorCode
 
 FIELD = {"object_name": "field"}

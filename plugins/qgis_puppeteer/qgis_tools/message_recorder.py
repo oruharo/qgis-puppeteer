@@ -45,7 +45,7 @@ QGIS では "Messages" ではない。``install()`` 時に翻訳後のタグを�
 ## 秘密
 
 地図の取得に失敗すると、QGIS は URL をそのままログに書く（``?key=...`` も）。記録は MCP の
-応答と診断に出るので、溜める前に ``source_secrets.mask_secrets`` で伏せる。QGIS の
+応答と診断に出るので、溜める前に ``masking.mask_secrets`` で伏せる。QGIS の
 「ログメッセージ」パネルの文は変えない。
 
 ## 取れないもの
@@ -76,7 +76,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
-from .source_secrets import mask_secrets
+from qgis_puppeteer.masking import mask_secrets
 
 _MAXLEN = 1000
 

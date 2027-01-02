@@ -19,9 +19,10 @@ from qgis.core import QgsProject
 from qgis.gui import QgisInterface, QgsMapCanvas
 from qgis.PyQt.QtCore import QEventLoop, QTimer
 
+from qgis_puppeteer.masking import mask_secrets
+
 from . import image_output, queued
 from .render_tools import skipped_layers
-from .source_secrets import mask_secrets
 
 # 地図が描き終わるのを待つ上限。Hub が「応答なし」とみなす 20 秒と、クライアントが
 # 応答を待つ 30 秒より短くする

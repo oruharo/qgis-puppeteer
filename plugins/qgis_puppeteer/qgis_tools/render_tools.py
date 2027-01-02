@@ -42,8 +42,9 @@ import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from qgis_puppeteer.masking import mask_secrets
+
 from . import image_output
-from .source_secrets import mask_secrets
 
 logger = logging.getLogger("qgis_puppeteer.qgis_tools.render_tools")
 

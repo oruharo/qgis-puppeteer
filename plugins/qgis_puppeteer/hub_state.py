@@ -27,6 +27,7 @@ from datetime import datetime
 from pathlib import PureWindowsPath
 from urllib.parse import unquote, urlparse
 
+from qgis_puppeteer.masking import mask_secrets
 from qgis_puppeteer.protocol import (
     Error,
     ErrorCode,
@@ -36,7 +37,6 @@ from qgis_puppeteer.protocol import (
     clip,
     error_code_value,
 )
-from qgis_puppeteer.qgis_tools.source_secrets import mask_secrets
 
 # ============================================================
 # 定数

@@ -46,15 +46,11 @@ from pathlib import Path
 from typing import Any
 
 # 1 行の形と直列化は MCP gateway の操作記録と共有する（qgis_puppeteer.action_log）
-from qgis_puppeteer.action_log import (
-    ActionRecord,
-    _reports_masked,
-    redact_echoes,
-    redact_secret_value,
-)
+from qgis_puppeteer.action_log import ActionRecord
 from qgis_puppeteer.action_log import format_error as _format_error
 from qgis_puppeteer.action_log import now_iso as _now_iso
 from qgis_puppeteer.action_log import safe_jsonify as _safe_jsonify
+from qgis_puppeteer.masking_params import redact_echoes, redact_secret_value, reports_masked
 
 from pytest_qgis_puppeteer._report_secrets import Secrets, hidden_values
 
@@ -196,7 +192,7 @@ class ActionRecorder:
         max_actions を超えたら oldest を 1 件捨てて新規を append。
 
         パスワード欄に入れた値は、結果の ``masked`` を見て ``"***"`` に置き換える
-        （`qgis_puppeteer.action_log.redact_secret_value`）。例外で終わったときも、
+        （`qgis_puppeteer.masking_params.redact_secret_value`）。例外で終わったときも、
         相手がパスワード欄でないと分からなければ置き換える。
         """
         outcome = result
@@ -205,7 +201,7 @@ class ActionRecorder:
         redacted = redact_secret_value(params, outcome)
         hidden = hidden_values(params, outcome)
         selector = params.get("selector") if isinstance(params, dict) else None
-        if selector is not None and _reports_masked(outcome):
+        if selector is not None and reports_masked(outcome):
             self._password_fields.append(selector)
         elif selector is not None and selector in self._password_fields:
             # 押せるかを見たときはパスワード欄だった。入れる途中の時間切れでも、そう扱う
