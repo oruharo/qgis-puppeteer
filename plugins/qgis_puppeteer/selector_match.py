@@ -1,23 +1,15 @@
-"""Selector matching の共通ロジック（Qt 非依存・snapshot/live tree 共通）。
+"""selector の書き方と、部品が当たるかの判定（Qt 非依存）。
 
-ADR-0002 §8.1 / Roadmap "Selector resolver の統合" を実装する。
-qgis_tools.ui.find_widget（live Qt tree 走査）と
-:func:`find_in_snapshot`（snapshot DFS）が同じ selector 仕様を採用できるよう、
-純粋関数として切り出す。
+画面を探すのは ``qgis_tools.ui.find_widget`` だけ（ADR-0009 D1）。ここは、その判定と、
+書き間違いを探す前に見つけるところ。
 
 ## 公開 API
 
 - ``record_matches_selector(record, selector)`` — 1 件の record を判定
-- ``resolve_with_index(records, selector)`` — match list から `index` /
-  strict mode の解釈を含めて確定 record を返す
 - ``label_forms(text)`` — ボタン・メニュー項目の文言を、指定と比べる形にする
 - ``selector_problem(selector)`` / ``predicate_problem(predicate)`` — 知らないキー・
   型の違う値・``scope`` の書き間違い・不正な正規表現を、探す前に見つける。
   ``record_matches_selector`` は知らないキーを無視するので、探す入口は必ず先に呼ぶ
-- ``live_only_keys(selector)`` — snapshot では判定できないキー（``window`` /
-  ``class_inherits``）のうち、selector が使っているもの
-- ``find_in_snapshot(snapshot, selector)`` — ``qgis_snapshot_ui`` の結果から
-  selector に当たる node を 1 つ返す（``snapshot_roots`` が探す起点）
 
 ## record の形
 
@@ -37,11 +29,6 @@ dict で以下のキーを持つ（無いものは None / 欠落で OK）:
 - ``class_lineage``: Qt のメタオブジェクトのクラス名を、自分から基底へ並べたもの
   （selector の ``class_inherits``。``QObject.inherits()`` と同じ判定、#38）
 
-``is_window`` と ``class_lineage`` は snapshot の node には無い（その場の widget
-から作る record だけが持つ）。
-
-live tree 側では QWidget から record を抽出し、snapshot 側ではノード辞書を
-そのまま record として扱う。
 """
 
 from __future__ import annotations
@@ -52,8 +39,7 @@ from typing import Any
 # 日本語などの Qt が付ける「いいえ(&N)」のようなニーモニックの括弧
 _MNEMONIC_SUFFIX_RE = re.compile(r"\s*\(&.\)$")
 
-# その場の Qt の widget からしか判定できない selector のキー（#38）。snapshot の
-# node には型の系譜も isWindow も入っていない
+# Qt のオブジェクトそのものを見て決める selector のキー（#38）
 LIVE_ONLY_KEYS = ("window", "class_inherits")
 
 # scope="modal_stack[N]"（ADR-0002 §8.4 入れ子 modal）。N は負も可
@@ -118,23 +104,6 @@ class InvalidSelectorError(ValueError):
     """
 
 
-class LiveOnlySelectorError(InvalidSelectorError):
-    """snapshot で探す API に、snapshot では判定できないキーを渡した（#38）。
-
-    黙って「当たらない」にすると、``wait_for_widget`` は時間切れまで待ち、値の
-    ``expect`` は値が無いと言うだけで、原因が分からない。
-    """
-
-
-def live_only_keys(selector: dict[str, Any]) -> list[str]:
-    """selector（``_scope_chain`` の各段も含む）が使っている :data:`LIVE_ONLY_KEYS`。"""
-    found = [key for key in LIVE_ONLY_KEYS if key in selector]
-    for step in selector.get("_scope_chain") or ():
-        if isinstance(step, dict):
-            found.extend(key for key in live_only_keys(step) if key not in found)
-    return found
-
-
 def _keys_problem(given: Any, known: dict[str, type], what: str) -> str | None:
     """``given`` のキーと値の型、正規表現を確かめる。通れば None。"""
     if not isinstance(given, dict):
@@ -191,24 +160,6 @@ def predicate_problem(predicate: Any) -> str | None:
     空の ``{}`` は「どの窓にも当たる」として認める。
     """
     return _keys_problem(predicate, _PREDICATE_KEYS, "predicate")
-
-
-def check_snapshot_selector(selector: dict[str, Any]) -> None:
-    """snapshot で探す前に呼ぶ。:data:`LIVE_ONLY_KEYS` があれば :class:`LiveOnlySelectorError`。
-
-    ほかの書き間違いは :class:`InvalidSelectorError`（:func:`check_selector`）。
-    """
-    keys = live_only_keys(selector)
-    if keys:
-        raise LiveOnlySelectorError(
-            f"selector keys {keys} are not in snapshots and work only where the widget is "
-            "looked up in QGIS: actions, close(), exists() / is_visible() / is_enabled() / "
-            "count(), and expect's to_be_visible / to_be_hidden / "
-            "to_be_enabled / to_be_disabled / to_have_count. They cannot be used with "
-            "snapshot(), get_text(), get_value(), wait_for_widget, or expect's to_have_text / "
-            f"to_contain_text / to_have_value / to_be_checked / to_have_row_count: {selector!r}"
-        )
-    check_selector(selector)
 
 
 def label_forms(text: str) -> tuple[str, ...]:
@@ -316,132 +267,3 @@ def record_matches_selector(record: dict[str, Any], selector: dict[str, Any]) ->
             if record.get(k) != v:
                 return False
     return True
-
-
-def resolve_with_index(
-    records: list[dict[str, Any]], selector: dict[str, Any]
-) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    """既にフィルタ済みの match list から、`index` / strict mode を解釈して 1 件確定する。
-
-    呼び出し側は ``record_matches_selector`` で絞った後の list をそのまま渡す。
-
-    Strict mode (ADR-0002 §8.1):
-        - `index` が selector に **明示** されていない & len(records) > 1 →
-          `(None, {"reason": "selector_ambiguous", ...})` を返す
-        - `index` が指定されていれば該当 N 番目を返す（範囲外なら
-          `(None, {"reason": "index_out_of_range", ...})`）
-        - 単一マッチなら index 未指定でもそれを返す（旧挙動と互換）
-
-    Returns:
-        (確定 record or None, diagnostics dict)
-    """
-    if not records:
-        return None, {"reason": "no_match"}
-
-    explicit_index = "index" in selector
-    if not explicit_index and len(records) > 1:
-        return None, {
-            "reason": "selector_ambiguous",
-            "match_count": len(records),
-            # 上位 10 件を返す（呼び出し側で widget summary 化済の想定だが、
-            # snapshot 側ではそのまま node が記録される）
-            "candidates": records[:10],
-            "hint": (
-                "Add 'index' to disambiguate, or refine selector with "
-                "'object_name' / 'root_object_name' / 'scope'."
-            ),
-        }
-
-    index = selector.get("index", 0)
-    if index >= len(records):
-        return None, {"reason": "index_out_of_range", "match_count": len(records)}
-
-    return records[index], {"match_count": len(records)}
-
-
-# ============================================================
-# snapshot tree の探索
-# ============================================================
-
-
-def snapshot_roots(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
-    """snapshot 辞書から探索対象の root node 群を抽出する。
-
-    `active_popup`（開いているメニューなど。モーダルより上にある、#22）を最優先、
-    次に `active_modal`（モーダルがあればフォーカスはそこに集中している）、
-    続いて `visible_dialogs`（モードレスダイアログ）、最後に `main_window`
-    （`include_main_window=True` のときのみ存在）。
-    """
-    roots: list[dict[str, Any]] = []
-    popup = snapshot.get("active_popup")
-    if isinstance(popup, dict):
-        roots.append(popup)
-    modal = snapshot.get("active_modal")
-    if isinstance(modal, dict):
-        roots.append(modal)
-    for d in snapshot.get("visible_dialogs") or ():
-        if isinstance(d, dict):
-            roots.append(d)
-    main = snapshot.get("main_window")
-    if isinstance(main, dict):
-        roots.append(main)
-    return roots
-
-
-def find_in_snapshot(snapshot: dict[str, Any], selector: dict[str, Any]) -> dict[str, Any] | None:
-    """snapshot tree を DFS で歩き、selector の解決結果を返す。
-
-    selector 仕様（match キー / `index` / strict mode）は live tree 側
-    `find_widget` と揃える。snapshot node はそのまま record として
-    :func:`record_matches_selector` に渡せる。pytest の ``wait_for_widget`` /
-    ``Locator.snapshot()`` と MCP の ``qgis_wait_for`` が使う。
-
-    Strict mode: 複数マッチ + `index` 未指定 → None を返す（ambiguous は
-    「見つからなかった」として扱う。曖昧さは呼び出し側が ``check_actionability``
-    で別に見る）。
-
-    Locator chain（``_scope_chain`` キー）: ネスト selector を順に解決し、
-    最深 node の subtree 内で leaf selector を適用する（live tree 側
-    `find_widget` と semantics 一致）。
-
-    Raises:
-        LiveOnlySelectorError: snapshot に無い ``window`` / ``class_inherits`` を
-            使っている（#38）。
-        InvalidSelectorError: selector の書き間違い（:func:`selector_problem`）。
-    """
-    check_snapshot_selector(selector)
-    chain = selector.get("_scope_chain") or []
-    if chain:
-        leaf = {k: v for k, v in selector.items() if k != "_scope_chain"}
-        # 各 step を順に解決し、結果 node を次の探索 root にする
-        roots: list[dict[str, Any]] = snapshot_roots(snapshot)
-        for step in chain:
-            node = _find_first_in_subtree(roots, step)
-            if node is None:
-                return None
-            roots = [node]
-        return _find_first_in_subtree(roots, leaf)
-
-    return _find_first_in_subtree(snapshot_roots(snapshot), selector)
-
-
-def _find_first_in_subtree(
-    roots: list[dict[str, Any]], selector: dict[str, Any]
-) -> dict[str, Any] | None:
-    """roots の subtree を DFS して selector を解決する（chain の各段と leaf で共通）。"""
-    matches: list[dict[str, Any]] = []
-    # 探索は DFS stack。stack の `pop()` で natural な兄弟順序を保つため、
-    # 子要素は逆順で push する（push: [c, b, a] → pop: a → b → c）。
-    # `index=N` 指定時のユーザー期待（snapshot に出ている順）に合わせる。
-    stack: list[dict[str, Any]] = list(reversed(roots))
-    while stack:
-        node = stack.pop()
-        if record_matches_selector(node, selector):
-            matches.append(node)
-        # メニューの項目（`menu_items`、#22）も子としてたどる
-        children = [*(node.get("children") or ()), *(node.get("menu_items") or ())]
-        for child in reversed(children):
-            if isinstance(child, dict) and not child.get("_truncated"):
-                stack.append(child)
-    chosen, _diag = resolve_with_index(matches, selector)
-    return chosen

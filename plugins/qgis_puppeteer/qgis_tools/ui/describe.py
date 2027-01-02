@@ -83,21 +83,25 @@ def menu_items(menu: QMenu) -> list[dict]:
         if action.isSeparator():
             items.append({"class": "QAction", "separator": True})
             continue
-        node: dict[str, Any] = {
-            "class": "QAction",
-            "object_name": action.objectName(),
-            "text": action.text(),
-            "enabled": action.isEnabled(),
-            # 文言を `&` や `(&N)` 抜きでも当てる印（実ツリー側と同じ比べ方）
-            "menu_item": True,
-        }
-        if action.isCheckable():
-            node["checkable"] = True
-            node["checked"] = action.isChecked()
-        if action.menu() is not None:
-            node["submenu"] = True
-        items.append(node)
+        items.append(action_node(action))
     return items
+
+
+def action_node(action: Any) -> dict[str, Any]:
+    """snapshot 用：メニューやツールバーの項目 1 つ。"""
+    node: dict[str, Any] = {
+        "class": "QAction",
+        "object_name": action.objectName(),
+        "text": action.text(),
+        "enabled": action.isEnabled(),
+        "menu_item": True,
+    }
+    if action.isCheckable():
+        node["checkable"] = True
+        node["checked"] = action.isChecked()
+    if action.menu() is not None:
+        node["submenu"] = True
+    return node
 
 
 def build_buddy_label_map(roots: list[QWidget]) -> dict[int, tuple[QWidget, str]]:

@@ -18,8 +18,6 @@ from qgis_puppeteer.dialog_handlers import (
 )
 from qgis_puppeteer.selector_match import (
     InvalidSelectorError,
-    LiveOnlySelectorError,
-    find_in_snapshot,
     predicate_problem,
     selector_problem,
 )
@@ -84,16 +82,6 @@ class TestSelectorProblem:
         assert problem is not None
         assert fragment in problem
 
-    def test_a_snapshot_lookup_raises(self) -> None:
-        """以前は知らないキーが消えて、残りの条件だけで別の部品に当たっていた。"""
-        snapshot = {"active_modal": {"class": "QDialog", "object_name": "dlg"}}
-        with pytest.raises(InvalidSelectorError, match="objectName"):
-            find_in_snapshot(snapshot, {"objectName": "ok", "index": 0})
-
-    def test_live_only_keys_are_still_their_own_error(self) -> None:
-        with pytest.raises(LiveOnlySelectorError):
-            find_in_snapshot({}, {"window": True})
-
 
 class TestPredicate:
     def test_window_keys_popup_and_the_catch_all_are_accepted(self) -> None:
@@ -130,15 +118,6 @@ class TestPredicate:
         assert len(registry) == 0
 
 
-def _not_found(reason: str, **diagnostics: Any) -> dict[str, Any]:
-    return {
-        "exists": False,
-        "visible": False,
-        "enabled": False,
-        "diagnostics": {"reason": reason, **diagnostics},
-    }
-
-
 class TestWaiting:
     @pytest.mark.parametrize("until", ["hidden", "visible", "count", "text", "unchecked"])
     def test_validate_refuses_a_mistake_without_waiting(self, until: str) -> None:
@@ -148,46 +127,10 @@ class TestWaiting:
         assert "modl" in problem
 
     def test_a_refusal_from_qgis_is_not_read_as_gone(self) -> None:
-        check = _not_found("invalid_selector", message="unknown scope 'modl'")
-        with pytest.raises(InvalidSelectorError, match="modl"):
-            waiting.evaluate_check("hidden", check)
-        with pytest.raises(InvalidSelectorError, match="modl"):
-            waiting.count_from_check(check)
-
-    def test_no_place_to_search_is_gone_only_if_nothing_is_visible(self) -> None:
-        """モーダルが閉じて QGIS が後ろにあるなら「消えた」。まだ見えていれば違う。"""
-        closed = _not_found("no_root_widget", scope="modal", matches_elsewhere=0)
-        still_there = _not_found("no_root_widget", scope="modal", matches_elsewhere=2)
-        assert waiting.evaluate_check("hidden", closed) is True
-        assert waiting.count_from_check(closed) == 0
-        assert waiting.evaluate_check("hidden", still_there) is False
-        assert waiting.evaluate_check("visible", still_there) is False
-        assert waiting.count_from_check(still_there) == 2
-
-    @pytest.mark.parametrize("reason", ["no_match", "no_popup", "no_modals_in_stack"])
-    def test_not_there_now_is_still_gone(self, reason: str) -> None:
-        assert waiting.evaluate_check("hidden", _not_found(reason)) is True
-        assert waiting.count_from_check(_not_found(reason)) == 0
-
-    @pytest.mark.parametrize(
-        ("node", "checked", "unchecked"),
-        [
-            ({"class": "QCheckBox", "text": "Snap", "checked": True}, True, False),
-            ({"class": "QGroupBox", "title": "Options", "checked": False}, False, True),
-            ({"class": "QLabel", "text": "Remember me"}, False, False),
-            ({"class": "QPushButton", "text": "OK"}, False, False),
-            ({"class": "QSpinBox", "value": 1}, False, False),
-            ({"class": "QLineEdit", "text": ""}, False, False),
-        ],
-    )
-    def test_only_a_check_state_meets_checked_and_unchecked(
-        self, node: dict[str, Any], checked: bool, unchecked: bool
-    ) -> None:
-        snapshot = {"active_modal": {**node, "object_name": "w"}}
-        for until, met in (("checked", checked), ("unchecked", unchecked)):
-            found, value = waiting.read_node(until, snapshot, {"object_name": "w"})
-            assert found is True
-            assert waiting.evaluate_node(until, value, None, found=found) is met
+        refused = {"success": False, "error": "invalid_selector", "message": "unknown scope 'modl'"}
+        for until in ("hidden", "count", "text"):
+            with pytest.raises(InvalidSelectorError, match="modl"):
+                waiting.evaluate(until, refused, 0)
 
 
 _EDIT = {"class": "QDialog", "title": "Edit"}

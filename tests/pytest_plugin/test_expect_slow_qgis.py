@@ -14,8 +14,7 @@ from pytest_qgis_puppeteer.locator import Locator
 from qgis_puppeteer.client import NotConnectedError, RequestError
 from qgis_puppeteer.protocol import Error
 
-CHECK: dict[str, Any] = {"exists": True, "visible": True, "enabled": True, "actionable": True}
-NODE = {"class": "QLabel", "object_name": "status", "visible": True, "text": "Loading"}
+STATE = {"status": "found", "count": 1, "visible": True, "text": "Loading"}
 
 
 def _refused(code: str) -> RequestError:
@@ -39,11 +38,8 @@ class _Client:
             self._now[0] += timeout_s
         raise exc
 
-    def check_actionability(self, _selector: Any, *, timeout_s: float, **_: Any) -> Any:
-        return self._answer("check", timeout_s, CHECK)
-
-    def snapshot_ui(self, *, timeout_s: float, **_: Any) -> Any:
-        return self._answer("snapshot", timeout_s, {"active_modal": NODE})
+    def inspect_widget(self, _selector: Any, *, timeout_s: float, **_: Any) -> Any:
+        return self._answer("inspect", timeout_s, STATE)
 
     def read_cell(self, *_: Any, timeout_s: float, **__: Any) -> Any:
         return self._answer("cell", timeout_s, {"success": True, "value": "unchecked"})
@@ -68,13 +64,11 @@ def _assertions(client: _Client, timeout_s: float = 5.0) -> Any:
 @pytest.mark.parametrize(
     ("failing", "check"),
     [
-        ("check", lambda e: e.to_be_visible()),
-        ("check", lambda e: e.not_.to_be_visible()),
-        ("check", lambda e: e.to_have_count(1)),
-        ("check", lambda e: e.to_have_text("Done")),
-        ("snapshot", lambda e: e.to_have_text("Done")),
-        ("snapshot", lambda e: e.not_.to_have_text("Loading")),
-        ("check", lambda e: e.to_be_checked(cell=0)),
+        ("inspect", lambda e: e.to_be_visible()),
+        ("inspect", lambda e: e.not_.to_be_visible()),
+        ("inspect", lambda e: e.to_have_count(1)),
+        ("inspect", lambda e: e.to_have_text("Done")),
+        ("inspect", lambda e: e.not_.to_have_text("Loading")),
         ("cell", lambda e: e.to_be_checked(cell=0)),
     ],
 )
@@ -97,21 +91,21 @@ def test_each_request_waits_only_for_the_time_left(now: list[float]) -> None:
     assert min(client.waits) == 5.0  # 残りがわずかでも、忙しいだけの QGIS の答えは待つ
 
 
-@pytest.mark.parametrize("failing", ["check", "snapshot"])
 @pytest.mark.parametrize(
     "exc",
     [_refused("instance_disconnected"), _refused("instance_lost"), NotConnectedError("closed")],
     ids=["disconnected", "lost", "no_hub"],
 )
-def test_a_lost_qgis_is_reported_as_it_is(now: list[float], failing: str, exc: Exception) -> None:
-    client = _Client(now, **{failing: exc})
+def test_a_lost_qgis_is_reported_as_it_is(now: list[float], exc: Exception) -> None:
+    client = _Client(now, inspect=exc)
     with pytest.raises(type(exc)) as excinfo:
         _assertions(client).to_have_text("Done")
     assert excinfo.value is exc
     assert now[0] == 0.0  # 待っても戻らない
 
 
-def test_a_snapshot_that_fails_is_named_as_the_reason(now: list[float]) -> None:
-    client = _Client(now, snapshot=_refused("handler_error"))
-    with pytest.raises(AssertionError, match="the UI snapshot failed: handler_error"):
+def test_a_read_that_fails_in_qgis_is_tried_again_and_named(now: list[float]) -> None:
+    client = _Client(now, inspect=_refused("worker_execution_error"))
+    with pytest.raises(AssertionError, match="could not be read: worker_execution_error"):
         _assertions(client, timeout_s=1.0).to_have_text("Done")
+    assert len(client.waits) > 1

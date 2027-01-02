@@ -254,8 +254,11 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
         params["selector"], iface, wait=params.get("wait", True)
     )
 
-    handlers["qgis_check_actionability"] = lambda params: ui.check_actionability(
-        params["selector"], iface, operation=params.get("operation")
+    handlers["qgis_inspect_widget"] = lambda params: ui.inspect_widget(
+        params["selector"],
+        iface,
+        operation=params.get("operation"),
+        snapshot=params.get("snapshot", False),
     )
 
     # ------------------------------------------------------------

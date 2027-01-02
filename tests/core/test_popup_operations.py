@@ -24,7 +24,7 @@ QtWidgets = pytest.importorskip("qgis.PyQt.QtWidgets")
 QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 
 from qgis_puppeteer.qgis_tools import dialog_handler_tools, exception_recorder  # noqa: E402
-from qgis_puppeteer.qgis_tools.ui import check_actionability, click_widget, snapshot_ui  # noqa: E402
+from qgis_puppeteer.qgis_tools.ui import click_widget, inspect_widget, snapshot_ui  # noqa: E402
 
 QApplication = QtWidgets.QApplication
 QMessageBox = QtWidgets.QMessageBox
@@ -178,7 +178,7 @@ def test_items_of_a_closed_submenu_are_not_candidates(env: dict[str, Any]) -> No
     checks: list[dict] = []
 
     def probe() -> None:
-        checks.append(check_actionability({"scope": "popup", "text": "Copy"}))
+        checks.append(inspect_widget({"scope": "popup", "text": "Copy"}))
         menu.close()
 
     _open(menu, chosen)
@@ -195,8 +195,8 @@ def test_a_popup_item_is_actionable_and_a_disabled_one_is_not(env: dict[str, Any
     checks: list[dict] = []
 
     def probe() -> None:
-        checks.append(check_actionability({"scope": "popup", "text": "Copy"}))
-        checks.append(check_actionability({"scope": "popup", "text": "Delete"}))
+        checks.append(inspect_widget({"scope": "popup", "text": "Copy"}))
+        checks.append(inspect_widget({"scope": "popup", "text": "Delete"}))
         menu.close()
 
     _open(menu, chosen)
@@ -204,7 +204,7 @@ def test_a_popup_item_is_actionable_and_a_disabled_one_is_not(env: dict[str, Any
 
     assert _pump_until(env["app"], lambda: bool(chosen))
     assert checks[0]["actionable"] is True
-    assert checks[1]["exists"] is True
+    assert checks[1]["status"] == "found"
     assert checks[1]["actionable"] is False
 
 
@@ -259,14 +259,14 @@ def test_a_popup_title_selector_matches_the_menu_title(env: dict[str, Any]) -> N
     checks: list[dict] = []
 
     def probe() -> None:
-        checks.append(check_actionability({"scope": "popup", "title": "Layer", "class": "QMenu"}))
+        checks.append(inspect_widget({"scope": "popup", "title": "Layer", "class": "QMenu"}))
         menu.close()
 
     _open(menu, chosen)
     _while_open(probe)
 
     assert _pump_until(env["app"], lambda: bool(chosen))
-    assert checks[0]["exists"] is True
+    assert checks[0]["status"] == "found"
 
 
 def test_a_hidden_menu_item_is_not_a_candidate(env: dict[str, Any]) -> None:

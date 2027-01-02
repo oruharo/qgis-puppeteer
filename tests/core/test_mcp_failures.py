@@ -204,10 +204,10 @@ def test_a_bad_selector_in_wait_for_is_a_tool_error(monkeypatch: pytest.MonkeyPa
     def refuse(*_args: Any) -> bool:
         raise ValueError("unknown scope: 'modl'")
 
-    monkeypatch.setattr(waiting, "evaluate_check", refuse)
+    monkeypatch.setattr(waiting, "evaluate", refuse)
     result, _ = _call(
         "qgis_wait_for",
-        {"exists": False, "diagnostics": {"reason": "invalid_scope"}},
+        {"status": "not_found"},
         until="hidden",
         selector={"object_name": "b", "scope": "modl"},
     )
@@ -216,17 +216,11 @@ def test_a_bad_selector_in_wait_for_is_a_tool_error(monkeypatch: pytest.MonkeyPa
     assert "modl" in error["message"]
 
 
-# 書き間違いを QGIS が見つけたときの qgis_check_actionability の結果
+# 書き間違いを QGIS が見つけたときの qgis_inspect_widget の結果
 REFUSED_CHECK = {
     "success": False,
     "error": "invalid_selector",
     "message": "unknown selector keys ['objct_name']",
-    "exists": False,
-    "visible": False,
-    "diagnostics": {
-        "reason": "invalid_selector",
-        "message": "unknown selector keys ['objct_name']",
-    },
 }
 
 
@@ -239,7 +233,7 @@ REFUSED_CHECK = {
     ],
 )
 def test_a_selector_refused_by_qgis_does_not_count_as_gone(args: dict[str, Any]) -> None:
-    """exists が False なので、そのまま読むと「消えた」「0 件」で満たしてしまう。"""
+    """そのまま読むと「消えた」「0 件」で満たしてしまう。"""
     result, _ = _call("qgis_wait_for", REFUSED_CHECK, selector={"object_name": "b"}, **args)
     assert _error(result) == {
         "code": "invalid_selector",
@@ -248,7 +242,7 @@ def test_a_selector_refused_by_qgis_does_not_count_as_gone(args: dict[str, Any])
 
 
 def test_checking_a_refused_selector_is_a_tool_error() -> None:
-    result, _ = _call("qgis_check_actionability", REFUSED_CHECK, selector={"object_name": "b"})
+    result, _ = _call("qgis_inspect_widget", REFUSED_CHECK, selector={"object_name": "b"})
     assert _error(result)["code"] == "invalid_selector"
 
 

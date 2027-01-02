@@ -7,8 +7,6 @@ Public API:
       上げる例外
     - ``InvalidSelectorError`` — selector の書き間違い（知らないキー、値の型、
       ``scope``、正規表現）。``ValueError`` の子
-    - ``LiveOnlySelectorError`` — その子。snapshot で探す API に、snapshot では判定
-      できない selector のキー（``window`` / ``class_inherits``）を渡した
     - ``QgisCommandError`` — QGIS がコマンドに ``success: false`` で答えた
       （レイヤが無い、画像を保存できない、など）ときに上がる例外
     - ``WidgetOperationError`` — その子。click / 値の設定が失敗した（入った値が
@@ -35,8 +33,9 @@ from qgis_puppeteer.client import (
     NonSerializableResultError,
     WorkerCodeError,
 )
-from qgis_puppeteer.selector_match import InvalidSelectorError, LiveOnlySelectorError
+from qgis_puppeteer.selector_match import InvalidSelectorError
 
+from pytest_qgis_puppeteer._asking import SelectorAmbiguousError
 from pytest_qgis_puppeteer._expect import expect
 from pytest_qgis_puppeteer._leftover import QgisLeftoverWarning
 from pytest_qgis_puppeteer._message_check import unexpected_messages
@@ -49,7 +48,6 @@ from pytest_qgis_puppeteer.automation_client import (
 )
 from pytest_qgis_puppeteer.locator import (
     Locator,
-    SelectorAmbiguousError,
     WidgetNotActionableError,
 )
 from pytest_qgis_puppeteer.plugin import QgisCheckSkippedWarning, QgisPluginMismatchWarning
@@ -67,7 +65,6 @@ __all__ = [
     "E2EAutomationClient",
     "ExecResult",
     "InvalidSelectorError",
-    "LiveOnlySelectorError",
     "Locator",
     "NonSerializableResultError",
     "QgisCommandError",

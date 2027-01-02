@@ -16,7 +16,7 @@ pytest.ini の `-p no:qgis` / `-p no:qt` 設定下で動く想定。
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, ClassVar
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -29,7 +29,6 @@ from pytest_qgis_puppeteer.automation_client import (
     RequestError,
     WidgetOperationError,
     WorkerCodeError,
-    _find_in_snapshot,
     _raise_for_execute_result,
 )
 from qgis_puppeteer.client import RegistrationRejectedError
@@ -216,10 +215,10 @@ class TestCommandWiring:
             ("qgis_blur", {"selector": sel}),
         ]
 
-    def test_check_actionability_sends_the_operation_only_when_given(self) -> None:
+    def test_inspect_widget_sends_the_operation_only_when_given(self) -> None:
         e2e, inner = _make_client([{"actionable": True}] * 2)
-        e2e.check_actionability({"object_name": "n"})
-        e2e.check_actionability({"object_name": "n"}, operation="set_value")
+        e2e.inspect_widget({"object_name": "n"})
+        e2e.inspect_widget({"object_name": "n"}, operation="set_value")
         sent = [c.args[1] for c in inner.call.await_args_list]
         assert sent == [
             {"selector": {"object_name": "n"}},
@@ -769,449 +768,37 @@ class TestWaitForModalClosed:
 
 
 class TestWaitForWidget:
-    def _snapshot_with_button(self, *, visible: bool) -> dict[str, Any]:
-        return {
-            "active_modal": {
-                "class": "QDialog",
-                "object_name": "dlg",
-                "title": "Test",
-                "visible": True,
-                "children": [
-                    {
-                        "class": "QPushButton",
-                        "object_name": "btnOk",
-                        "text": "OK",
-                        "visible": visible,
-                    }
-                ],
-            },
-            "visible_dialogs": [],
-            "active_window": None,
-        }
+    """見つけ方と範囲は ``tests/core/test_one_search.py``。"""
 
-    def test_returns_visible_widget(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        snapshots = [
-            # 1 回目: button 不在
-            {
-                "active_modal": {
-                    "class": "QDialog",
-                    "object_name": "dlg",
-                    "visible": True,
-                    "children": [],
-                },
-                "visible_dialogs": [],
-                "active_window": None,
-            },
-            # 2 回目: button 出現
-            self._snapshot_with_button(visible=True),
-        ]
-        e2e, _ = _make_client(call_results=snapshots)
-        monkeypatch.setattr(time, "sleep", lambda *_: None)
+    _NODE: ClassVar[dict[str, Any]] = {"class": "QPushButton", "object_name": "btnOk"}
+    _MISSING: ClassVar[dict[str, Any]] = {"status": "not_found", "count": 0}
 
-        result = e2e.wait_for_widget(
-            {"class": "QPushButton", "object_name": "btnOk"},
-            timeout_s=1.0,
-            poll_interval_s=0.01,
-        )
-        assert result["object_name"] == "btnOk"
+    def _found(self, *, visible: bool) -> dict[str, Any]:
+        facts = {"visible": visible, "snapshot": self._NODE}
+        return {"status": "found", "count": int(visible), **facts}
 
-    def test_returns_when_widget_hidden(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        snapshots = [
-            self._snapshot_with_button(visible=True),
-            self._snapshot_with_button(visible=False),
-        ]
-        e2e, _ = _make_client(call_results=snapshots)
-        monkeypatch.setattr(time, "sleep", lambda *_: None)
+    def test_returns_visible_widget(self) -> None:
+        states = [self._MISSING, self._found(visible=False), self._found(visible=True)]
+        e2e, inner = _make_client(call_results=states)
+        found = e2e.wait_for_widget({"object_name": "btnOk"}, timeout_s=1.0, poll_interval_s=0)
+        assert found == self._NODE
+        selector = {"object_name": "btnOk", "scope": "any"}  # 見えている窓の全部から探す
+        assert inner.call.await_args_list[0].args[1] == {"selector": selector, "snapshot": True}
 
-        result = e2e.wait_for_widget(
-            {"class": "QPushButton", "object_name": "btnOk"},
-            visible=False,
-            timeout_s=1.0,
-            poll_interval_s=0.01,
-        )
-        # visible=False 時は dict が返る（空 or 該当 node）
-        assert isinstance(result, dict)
+    @pytest.mark.parametrize("gone", [{"status": "not_found", "count": 0}, None])
+    def test_returns_when_widget_hidden(self, gone: dict[str, Any] | None) -> None:
+        states = [self._found(visible=True), gone or self._found(visible=False)]
+        e2e, inner = _make_client(call_results=states)
+        selector = {"object_name": "btnOk", "root_object_name": "dlg"}
+        result = e2e.wait_for_widget(selector, visible=False, timeout_s=1.0, poll_interval_s=0)
+        assert result == {}
+        assert inner.call.await_args_list[0].args[1] == {"selector": selector}
 
-    def test_timeout_when_never_appears(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_timeout_when_never_appears(self) -> None:
         e2e, inner = _make_client()
-        inner.call = AsyncMock(
-            return_value={
-                "active_modal": None,
-                "visible_dialogs": [],
-                "active_window": None,
-            }
-        )
-        monkeypatch.setattr(time, "sleep", lambda *_: None)
-
+        inner.call = AsyncMock(return_value=self._MISSING)
         with pytest.raises(TimeoutError):
-            e2e.wait_for_widget(
-                {"class": "QPushButton"},
-                timeout_s=0.05,
-                poll_interval_s=0.01,
-            )
-
-
-# ============================================================
-# _find_in_snapshot helper
-# ============================================================
-
-
-class TestFindInSnapshot:
-    def test_finds_in_active_modal_children(self) -> None:
-        snap = {
-            "active_modal": {
-                "class": "QDialog",
-                "object_name": "dlg",
-                "children": [
-                    {"class": "QLabel", "object_name": "lbl", "text": "Hi"},
-                    {"class": "QPushButton", "object_name": "ok", "text": "OK"},
-                ],
-            },
-            "visible_dialogs": [],
-            "active_window": None,
-        }
-        node = _find_in_snapshot(snap, {"class": "QPushButton"})
-        assert node is not None
-        assert node["object_name"] == "ok"
-
-    def test_finds_a_menu_item_of_the_active_popup(self) -> None:
-        """#22: 開いているメニューの項目（menu_items）も、`&` 抜きの文言で探す。"""
-        snap = {
-            "active_modal": None,
-            "active_popup": {
-                "class": "QMenu",
-                "object_name": "layerMenu",
-                "menu_items": [
-                    {"class": "QAction", "separator": True},
-                    {
-                        "class": "QAction",
-                        "object_name": "",
-                        "text": "&Copy",
-                        "enabled": True,
-                        "menu_item": True,
-                    },
-                ],
-            },
-            "visible_dialogs": [],
-            "active_window": None,
-        }
-        node = _find_in_snapshot(snap, {"class": "QAction", "text": "Copy"})
-        assert node is not None
-        assert node["enabled"] is True
-
-    def test_returns_none_when_no_match(self) -> None:
-        snap = {
-            "active_modal": None,
-            "visible_dialogs": [],
-            "active_window": None,
-        }
-        assert _find_in_snapshot(snap, {"class": "QPushButton"}) is None
-
-    def test_skips_truncated_subtree(self) -> None:
-        snap = {
-            "active_modal": {
-                "class": "QDialog",
-                "object_name": "dlg",
-                "children": [{"_truncated": True, "remaining": "?"}],
-            },
-            "visible_dialogs": [],
-            "active_window": None,
-        }
-        # _truncated ノードは selector keys を持たないので素のマッチでは
-        # 当たらない（class None != "QPushButton"）。クラッシュしないことの確認。
-        assert _find_in_snapshot(snap, {"class": "QPushButton"}) is None
-
-    def test_searches_main_window(self) -> None:
-        snap = {
-            "active_modal": None,
-            "visible_dialogs": [],
-            "active_window": None,
-            "main_window": {
-                "class": "QgisApp",
-                "object_name": "QgisApp",
-                "children": [
-                    {"class": "QToolButton", "object_name": "tb", "text": "Tool"},
-                ],
-            },
-        }
-        node = _find_in_snapshot(snap, {"object_name": "tb"})
-        assert node is not None
-        assert node["class"] == "QToolButton"
-
-
-class TestFindInSnapshotLabelPlaceholder:
-    """ADR-0002 Roadmap "getByLabel / getByPlaceholder" の snapshot 側パリティ。
-
-    live tree 側 `_find_widget` でも同じ key を扱えるが、こちらは snapshot ノード
-    に `label` / `placeholder` フィールドが populate されていることが前提
-    （Worker 側 ``_describe_widget`` が ``QLabel.buddy()`` 経由で付与する）。
-    """
-
-    def test_match_by_label(self) -> None:
-        # snapshot に `label` が populate されているケース（Worker が buddy 経由で
-        # 付与した想定）
-        snap = {
-            "active_modal": {
-                "class": "QDialog",
-                "children": [
-                    {
-                        "class": "QLineEdit",
-                        "object_name": "",
-                        "label": "Username",
-                    },
-                    {
-                        "class": "QLineEdit",
-                        "object_name": "",
-                        "label": "Password",
-                    },
-                ],
-            },
-            "visible_dialogs": [],
-            "active_window": None,
-        }
-        node = _find_in_snapshot(snap, {"label": "Password"})
-        assert node is not None
-        assert node["label"] == "Password"
-
-    def test_match_by_placeholder(self) -> None:
-        snap = {
-            "active_modal": {
-                "class": "QDialog",
-                "children": [
-                    {
-                        "class": "QLineEdit",
-                        "object_name": "name",
-                        "placeholder": "Enter your name",
-                    },
-                    {
-                        "class": "QLineEdit",
-                        "object_name": "email",
-                        "placeholder": "user@example.com",
-                    },
-                ],
-            },
-            "visible_dialogs": [],
-            "active_window": None,
-        }
-        node = _find_in_snapshot(snap, {"placeholder": "user@example.com"})
-        assert node is not None
-        assert node["object_name"] == "email"
-
-    def test_label_combines_with_class(self) -> None:
-        snap = {
-            "active_modal": {
-                "class": "QDialog",
-                "children": [
-                    {"class": "QLabel", "label": "Username", "text": "Username"},
-                    {
-                        "class": "QLineEdit",
-                        "object_name": "",
-                        "label": "Username",
-                    },
-                ],
-            },
-            "visible_dialogs": [],
-            "active_window": None,
-        }
-        # AND セマンティクスで input だけ取れる
-        node = _find_in_snapshot(snap, {"label": "Username", "class": "QLineEdit"})
-        assert node is not None
-        assert node["class"] == "QLineEdit"
-
-
-class TestFindInSnapshotChain:
-    """ADR-0002 Roadmap "Locator chain": ``_scope_chain`` の snapshot 側パリティ。
-
-    `_find_in_snapshot` が selector の ``_scope_chain`` キーを順に解決し、
-    最深 node の subtree に leaf を適用することを検証する。
-    """
-
-    def _nested_snapshot(self) -> dict[str, Any]:
-        return {
-            "active_modal": {
-                "class": "QDialog",
-                "object_name": "wizard",
-                "children": [
-                    {
-                        "class": "QGroupBox",
-                        "object_name": "step1",
-                        "children": [
-                            {
-                                "class": "QLineEdit",
-                                "object_name": "name",
-                                "text": "alice",
-                            },
-                        ],
-                    },
-                    {
-                        "class": "QGroupBox",
-                        "object_name": "step2",
-                        "children": [
-                            {
-                                "class": "QLineEdit",
-                                "object_name": "name",
-                                "text": "bob",
-                            },
-                        ],
-                    },
-                ],
-            },
-            "visible_dialogs": [],
-            "active_window": None,
-        }
-
-    def test_chain_resolves_step_then_leaf(self) -> None:
-        # step1 配下の name input を取る
-        result = _find_in_snapshot(
-            self._nested_snapshot(),
-            {
-                "object_name": "name",
-                "_scope_chain": [{"object_name": "step1"}],
-            },
-        )
-        assert result is not None
-        assert result["text"] == "alice"
-
-        # step2 配下の name input を取る
-        result = _find_in_snapshot(
-            self._nested_snapshot(),
-            {
-                "object_name": "name",
-                "_scope_chain": [{"object_name": "step2"}],
-            },
-        )
-        assert result is not None
-        assert result["text"] == "bob"
-
-    def test_chain_step_not_found_returns_none(self) -> None:
-        result = _find_in_snapshot(
-            self._nested_snapshot(),
-            {
-                "object_name": "name",
-                "_scope_chain": [{"object_name": "nonexistent"}],
-            },
-        )
-        assert result is None
-
-    def test_chain_leaf_not_found_returns_none(self) -> None:
-        result = _find_in_snapshot(
-            self._nested_snapshot(),
-            {
-                "object_name": "absent_field",
-                "_scope_chain": [{"object_name": "step1"}],
-            },
-        )
-        assert result is None
-
-    def test_deep_chain(self) -> None:
-        # wizard > step1 > name を 2 段ネストで取る
-        result = _find_in_snapshot(
-            self._nested_snapshot(),
-            {
-                "object_name": "name",
-                "_scope_chain": [
-                    {"object_name": "wizard"},
-                    {"object_name": "step1"},
-                ],
-            },
-        )
-        assert result is not None
-        assert result["text"] == "alice"
-
-    def test_chain_isolates_strict_mode(self) -> None:
-        """chain 経由なら同名 widget が複数 subtree にあっても OK
-        （各 subtree で 1 件ずつなので ambiguous にならない）。"""
-        # snapshot には name input が 2 つあるが、step1 配下では 1 つだけ
-        result = _find_in_snapshot(
-            self._nested_snapshot(),
-            {
-                "object_name": "name",
-                "_scope_chain": [{"object_name": "step1"}],
-            },
-        )
-        assert result is not None
-        assert result["text"] == "alice"
-
-
-class TestFindInSnapshotStrictMode:
-    """ADR-0002 §8.1 strict mode の snapshot 側パリティ。
-
-    live tree 側 `_find_widget` と同じ semantics で `index` 未指定 + 複数マッチ
-    を扱う（snapshot 側は None を返す = 「見つからなかった」扱い、live tree 側は
-    diagnostics 付きで selector_ambiguous）。共通ロジックは
-    `qgis_puppeteer.selector_match.resolve_with_index`。
-    """
-
-    def _multi_match_snapshot(self) -> dict[str, Any]:
-        return {
-            "active_modal": {
-                "class": "QDialog",
-                "object_name": "dlg",
-                "children": [
-                    {"class": "QPushButton", "object_name": "ok", "text": "OK"},
-                    {
-                        "class": "QPushButton",
-                        "object_name": "cancel",
-                        "text": "Cancel",
-                    },
-                    {"class": "QPushButton", "object_name": "apply", "text": "Apply"},
-                ],
-            },
-            "visible_dialogs": [],
-            "active_window": None,
-        }
-
-    def test_multi_match_without_index_returns_none(self) -> None:
-        # strict mode: 複数マッチ + index 未指定 → None
-        result = _find_in_snapshot(self._multi_match_snapshot(), {"class": "QPushButton"})
-        assert result is None
-
-    def test_multi_match_with_explicit_index_picks_nth(self) -> None:
-        # index=1 → 2 番目の QPushButton (cancel) が返る
-        result = _find_in_snapshot(
-            self._multi_match_snapshot(),
-            {"class": "QPushButton", "index": 1},
-        )
-        assert result is not None
-        assert result["object_name"] == "cancel"
-
-    def test_multi_match_with_index_zero_opts_out_of_strict(self) -> None:
-        # index=0 を明示すれば旧挙動互換（先頭採用）
-        result = _find_in_snapshot(
-            self._multi_match_snapshot(),
-            {"class": "QPushButton", "index": 0},
-        )
-        assert result is not None
-        assert result["object_name"] == "ok"
-
-    def test_single_match_works_without_index(self) -> None:
-        # 1 件しかなければ index 未指定でも返る
-        snap = {
-            "active_modal": {
-                "class": "QDialog",
-                "children": [
-                    {"class": "QPushButton", "object_name": "ok", "text": "OK"},
-                    {"class": "QLabel", "text": "hello"},
-                ],
-            },
-            "visible_dialogs": [],
-            "active_window": None,
-        }
-        result = _find_in_snapshot(snap, {"class": "QPushButton"})
-        assert result is not None
-        assert result["object_name"] == "ok"
-
-    def test_index_out_of_range_returns_none(self) -> None:
-        result = _find_in_snapshot(
-            self._multi_match_snapshot(),
-            {"class": "QPushButton", "index": 99},
-        )
-        assert result is None
-
-
-# ============================================================
-# wait_for_project_loaded（モーダル検知付き）
-# ============================================================
+            e2e.wait_for_widget({"class": "QPushButton"}, timeout_s=0.05, poll_interval_s=0.01)
 
 
 class TestWaitForProjectLoaded:

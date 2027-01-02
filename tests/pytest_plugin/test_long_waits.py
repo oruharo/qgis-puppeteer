@@ -51,8 +51,9 @@ class _BusyQgis(E2EAutomationClient):
             self._now[0] += wait
             raise RequestError(Error(code="instance_timeout", message="QGIS did not reply"))
         self._now[0] = max(self._now[0], self._free_at)
-        if command == "qgis_check_actionability":
-            return dict.fromkeys(("exists", "visible", "enabled", "actionable"), True)
+        if command == "qgis_inspect_widget":
+            facts = dict.fromkeys(("visible", "enabled", "actionable"), True)
+            return {"success": True, "status": "found", "count": 1, **facts, "snapshot": WIDGET}
         return self._snapshot if command == "qgis_snapshot_ui" else ANSWERS[command]
 
 

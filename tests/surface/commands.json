@@ -79,9 +79,10 @@
     "include_main_window",
     "max_depth"
   ],
-  "qgis_check_actionability": [
+  "qgis_inspect_widget": [
     "operation",
-    "selector"
+    "selector",
+    "snapshot"
   ],
   "qgis_click_widget": [
     "cell",

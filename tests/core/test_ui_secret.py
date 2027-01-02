@@ -17,7 +17,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 QtWidgets = pytest.importorskip("qgis.PyQt.QtWidgets")
 
-from qgis_puppeteer.qgis_tools.ui import check_actionability, click_widget, set_value, snapshot_ui  # noqa: E402
+from qgis_puppeteer.qgis_tools.ui import click_widget, inspect_widget, set_value, snapshot_ui  # noqa: E402
 from qgis_puppeteer.qgis_tools.ui.find import collect_candidates  # noqa: E402
 
 QApplication = QtWidgets.QApplication
@@ -118,7 +118,7 @@ def test_ordinary_field_reports_its_prior_value(dialog: Any) -> None:
 
 def test_summaries_in_other_results_hide_the_text(dialog: Any) -> None:
     for result in (
-        check_actionability({"object_name": "password"}),
+        inspect_widget({"object_name": "password"}),
         click_widget({"object_name": "password"}),
     ):
         assert result["widget"]["masked"] is True

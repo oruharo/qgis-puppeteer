@@ -1,38 +1,27 @@
-"""待ち合わせの条件の判定（Qt 非依存の純粋関数）。
+"""待ち合わせの条件の判定（Qt 非依存の純粋関数、ADR-0009 D1）。
 
-MCP の ``qgis_wait_for`` が、QGIS 側のコマンドの結果（``qgis_check_actionability`` /
-``qgis_snapshot_ui``）を受け取って「条件を満たしたか」を決めるのに使う。判定は
-pytest の ``expect(locator).to_*`` と ``wait_for_modal`` / ``wait_for_popup`` に
-合わせてある。くり返して呼ぶ側（待つ間隔・時間切れ）はここに持たない。
+``qgis_inspect_widget`` の結果（state）から、知りたいことを :func:`read` で読む。MCP の
+``qgis_wait_for`` と pytest の ``expect`` / Locator が、同じ読み方をする。くり返して
+呼ぶ側（待つ間隔・時間切れ）はここに持たない。
 
-## 条件（``until``）
+:func:`read` は、決められないときに :data:`UNKNOWN` を返す。「決められない」を「無い」と
+みなさないため、その間は条件もその否定形も満たさない：
 
-読むものは ``qgis_check_actionability`` の結果（check）か ``qgis_snapshot_ui`` の
-結果（snapshot）。右は同じ意味の pytest の書き方。
+| ``status`` | ``visible`` | ``count`` | ほか |
+|---|---|---|---|
+| ``found`` | 見えているか | 見えている数 | 部品にある値。無ければ UNKNOWN |
+| ``not_found`` | False | 0 | UNKNOWN |
+| ``elsewhere`` | UNKNOWN | ほかの窓の数 | UNKNOWN |
+| ``ambiguous`` | UNKNOWN（見えているものが 0 なら False） | 数。親が曖昧なら UNKNOWN | UNKNOWN |
 
-- visible / hidden（check の ``visible``）: ``to_be_visible`` / ``to_be_hidden``
-- enabled / disabled（check の ``enabled``）: ``to_be_enabled`` / ``to_be_disabled``。
-  disabled は widget があることも要る（見つからない結果も ``enabled`` が False なので、
-  selector の書き間違いで満たさないように）。hidden は無くても満たす
-- actionable（check の ``actionable``）: Locator の操作の自動の待ち
-- editable（check の ``actionable`` と ``editable``）: ``fill()`` の自動の待ち
-- count（見えている widget の数）: ``to_have_count``
-- hidden と count は、既定の ``scope`` で探した窓（前に出ているモーダルかアクティブな窓）に
-  見えている widget が無いとき、check の ``diagnostics.matches_elsewhere``（ほかの見えて
-  いる窓で当たった数）で決める。モーダルが閉じて QGIS が後ろにあるときは満たし、別の窓が
-  前に出ただけで部品がまだ見えているときは満たさない（``diagnostics.hint`` に理由）。
-  ``scope`` か ``root_object_name`` を書けば、その範囲だけで決める
-- text / text_contains（snapshot の ``text``）: ``to_have_text`` / ``to_contain_text``
-- value（snapshot の :func:`node_value`）: ``to_have_value``
-- checked / unchecked（snapshot の :func:`node_checked`）: ``to_be_checked`` /
-  ``not_.to_be_checked``。チェックの状態を持たない部品は、どちらも満たさない
-- row_count（snapshot の ``row_count``）: ``to_have_row_count``
-- text / text_contains / value / checked / unchecked / row_count は、node が見つからな
-  ければ満たさない（無い widget を「値が違う」「チェックされていない」とみなさない）
-- modal / modal_closed（snapshot の ``active_modal``）: ``wait_for_modal`` /
-  ``wait_for_modal_closed``
-- popup / popup_closed（snapshot の ``active_popup``）: ``wait_for_popup`` /
-  ``wait_for_popup_closed``
+``found`` でも、見えていないうえに、ほかの見えている窓にもあるなら ``visible`` は UNKNOWN。
+
+条件（``until``）と pytest の書き方：visible / hidden は ``to_be_visible`` /
+``to_be_hidden``、enabled / disabled は ``to_be_enabled`` / ``to_be_disabled``、actionable と
+editable は操作の自動の待ち、count は ``to_have_count``、text / text_contains / value /
+checked / unchecked / row_count は ``to_have_text`` など。modal / modal_closed / popup /
+popup_closed は snapshot の ``active_modal`` / ``active_popup`` で決める（``wait_for_modal``
+など）。
 
 selector の書き間違いは、どの条件も待たずに断る（:func:`validate`、QGIS 側が見つけた
 ものは :func:`raise_if_invalid`）。
@@ -44,7 +33,6 @@ from typing import Any, Literal
 
 from qgis_puppeteer.selector_match import (
     InvalidSelectorError,
-    find_in_snapshot,
     label_forms,
     selector_problem,
 )
@@ -69,18 +57,8 @@ WaitUntil = Literal[
     "popup_closed",
 ]
 
-CHECK_CONDITIONS: frozenset[str] = frozenset(
-    {"visible", "hidden", "enabled", "disabled", "actionable", "editable"}
-)
-"""``qgis_check_actionability`` の結果 1 つで決まる条件。"""
-
-COUNT_CONDITIONS: frozenset[str] = frozenset({"count"})
-"""selector に当たる数で決まる条件。複数に当たってよい。"""
-
-NODE_CONDITIONS: frozenset[str] = frozenset(
-    {"text", "text_contains", "value", "checked", "unchecked", "row_count"}
-)
-"""snapshot の中の 1 つの node の値で決まる条件。"""
+UNKNOWN: Any = object()
+"""決められない（:func:`read`）。"""
 
 RETRYABLE_ERRORS: frozenset[str] = frozenset(
     {
@@ -143,146 +121,100 @@ def validate(
     return None
 
 
-def count_selector(selector: dict[str, Any]) -> dict[str, Any]:
-    """数えるための selector。``index`` を外し、見えている widget だけにする。
-
-    pytest の ``Locator.count()`` と同じ。見えていない widget を数えるなら
-    ``attr={"visible": False}`` を明示する。
-    """
-    counted = {k: v for k, v in selector.items() if k != "index"}
-    attr = dict(counted.get("attr") or {})
-    attr.setdefault("visible", True)
-    counted["attr"] = attr
-    return counted
+def raise_if_invalid(state: dict[str, Any]) -> None:
+    """QGIS 側が selector の書き間違いで断った結果なら :class:`InvalidSelectorError`。"""
+    if state.get("error") == "invalid_selector":
+        raise InvalidSelectorError(str(state.get("message") or "invalid selector"))
 
 
-def raise_if_invalid(check: dict[str, Any]) -> None:
-    """QGIS 側が selector の書き間違いで断った結果なら :class:`InvalidSelectorError`。
+def read(state: dict[str, Any], what: str) -> Any:
+    """``qgis_inspect_widget`` の結果から 1 つ読む。決められなければ :data:`UNKNOWN`。
 
-    その結果も ``exists`` / ``visible`` は False なので、そのまま読むと「消えた」
-    「0 件」とみなしてしまう。
-    """
-    diagnostics = check.get("diagnostics") or {}
-    if diagnostics.get("reason") == "invalid_selector":
-        raise InvalidSelectorError(str(diagnostics.get("message") or "invalid selector"))
-
-
-def count_from_check(check: dict[str, Any]) -> int:
-    """``count_selector`` で取った ``qgis_check_actionability`` の結果から数を読む。
-
-    既定の ``scope`` で探した窓に無かったときは、ほかの見えている窓で当たった数
-    （``matches_elsewhere``）。
+    Args:
+        what: ``visible`` / ``count`` / ``enabled`` / ``actionable`` / ``editable`` /
+            ``value`` / ``text`` / ``checked`` / ``row_count``
 
     Raises:
         InvalidSelectorError: QGIS 側が selector の書き間違いで断った。
     """
-    raise_if_invalid(check)
-    diagnostics = check.get("diagnostics") or {}
-    if isinstance(diagnostics.get("matches_elsewhere"), int):
-        return diagnostics["matches_elsewhere"]
-    match_count = diagnostics.get("match_count")
-    if isinstance(match_count, int):
-        return match_count
-    return 1 if check.get("exists") else 0
+    raise_if_invalid(state)
+    status = state.get("status")
+    if what == "count":
+        count = state.get("count")
+        return UNKNOWN if count is None else count
+    if status != "found":
+        return False if what == "visible" and state.get("count") == 0 else UNKNOWN
+    if what == "visible" and not state.get("visible") and "elsewhere" in _diagnostics(state):
+        return UNKNOWN
+    return state.get(what, UNKNOWN)
 
 
-def is_ambiguous(check: dict[str, Any]) -> bool:
-    """selector が複数に当たって 1 つに決まらなかった結果か。"""
-    diagnostics = check.get("diagnostics") or {}
-    return isinstance(diagnostics, dict) and diagnostics.get("reason") == "selector_ambiguous"
+def undecided_by_ambiguity(state: dict[str, Any], what: str) -> bool:
+    """selector が複数に当たったせいで、``what`` を決められないか。"""
+    return state.get("status") == "ambiguous" and read(state, what) is UNKNOWN
 
 
-def evaluate_check(until: str, check: dict[str, Any]) -> bool:
-    """:data:`CHECK_CONDITIONS` の条件を ``qgis_check_actionability`` の結果で決める。
-
-    見つからない widget の結果は ``visible`` も ``enabled`` も False。hidden はそれで
-    満たすが、disabled は ``exists`` も要る（Playwright の ``toBeDisabled`` と同じ）。
-    既定の ``scope`` で探した窓に無いだけで、ほかの見えている窓に当たるなら、hidden も
-    満たさない（``diagnostics.matches_elsewhere``）。
-
-    Raises:
-        InvalidSelectorError: QGIS 側が selector の書き間違いで断った。
-    """
-    raise_if_invalid(check)
-    if until == "visible":
-        return bool(check.get("visible"))
-    if until == "hidden":
-        diagnostics = check.get("diagnostics") or {}
-        return not check.get("visible") and not diagnostics.get("matches_elsewhere")
-    if until == "enabled":
-        return bool(check.get("enabled"))
-    if until == "disabled":
-        return bool(check.get("exists")) and not check.get("enabled")
-    if until == "actionable":
-        return bool(check.get("actionable"))
-    if until == "editable":
-        return bool(check.get("actionable")) and bool(check.get("editable", True))
-    raise ValueError(f"not a check condition: {until!r}")
+def _diagnostics(state: dict[str, Any]) -> dict[str, Any]:
+    diagnostics = state.get("diagnostics")
+    return diagnostics if isinstance(diagnostics, dict) else {}
 
 
-def node_value(node: dict[str, Any] | None) -> Any:
-    """snapshot の node から、widget の種類ごとの「今の値」を読む。
-
-    pytest の ``Locator.get_value()`` と同じ順（``value`` / ``current_text`` /
-    ``checked`` / ``current_index`` / ``text``）で、最初にあるものを返す。
-    """
-    if node is None:
+def why_unknown(state: dict[str, Any], what: str) -> str | None:
+    """``what`` を決められない理由の文。決められれば None。"""
+    if read(state, what) is not UNKNOWN:
         return None
-    for key in ("value", "current_text", "checked", "current_index", "text"):
-        if key in node:
-            return node[key]
-    return None
+    status = state.get("status")
+    if status == "not_found":
+        return "no widget matched the selector"
+    if status == "ambiguous":
+        return "the selector, or the parent or window it names, matched several widgets"
+    if status == "elsewhere" or what == "visible":
+        return (
+            "only the front window is searched by default, and another visible window has a "
+            "match (see diagnostics.elsewhere); add scope or root_object_name"
+        )
+    if state.get("masked"):
+        return f"the widget hides what it holds (a password field), so its {what} is not read"
+    return f"the widget has no {what}"
 
 
-def node_checked(node: dict[str, Any]) -> bool | None:
-    """snapshot の node の、チェックの状態。チェックの無い部品は None。
-
-    :func:`node_value` は使わない。文字や数だけの部品でも「値がある」ので、チェックが
-    付いているとみなしてしまう。
-    """
-    checked = node.get("checked")
-    return checked if isinstance(checked, bool) else None
+def ambiguity(state: dict[str, Any]) -> dict[str, Any]:
+    """曖昧だった selector（親や窓の指定なら、その段）の数と候補。"""
+    place = _diagnostics(state)
+    while isinstance(place.get("step_diagnostics"), dict):
+        place = place["step_diagnostics"]
+    return {"match_count": place.get("match_count"), "candidates": place.get("candidates") or []}
 
 
-def read_node(until: str, snapshot: dict[str, Any], selector: dict[str, Any]) -> tuple[bool, Any]:
-    """:data:`NODE_CONDITIONS` の条件が比べる値を snapshot から読む。
-
-    Returns:
-        (node が見つかったか, 値)。見つからなければ ``(False, None)``。見つかっても
-        値が無ければ値は None（「無い」と「値が無い」を分けるため、見つかったかを返す）。
-
-    Raises:
-        LiveOnlySelectorError: snapshot に無いキー（``window`` など）を使っている。
-        InvalidSelectorError: selector の書き間違い。
-    """
-    node = find_in_snapshot(snapshot, selector)
-    if node is None:
-        return False, None
-    if until in ("text", "text_contains"):
-        text = node.get("text")
-        return True, text if isinstance(text, str) else None
-    if until == "row_count":
-        return True, node.get("row_count")
-    if until in ("checked", "unchecked"):
-        return True, node_checked(node)
-    return True, node_value(node)
+_FACTS = {
+    "hidden": "visible",
+    "disabled": "enabled",
+    "unchecked": "checked",
+    "text_contains": "text",
+}
 
 
-def evaluate_node(until: str, observed: Any, expected: Any, *, found: bool = True) -> bool:
-    """:data:`NODE_CONDITIONS` の条件を、:func:`read_node` で読んだ値で決める。
+def fact_of(until: str) -> str:
+    """selector を使う条件 ``until`` が、:func:`read` で読むもの。"""
+    return _FACTS.get(until, until)
 
-    ``found`` が False（node が見つからない）なら、どの条件も満たさない。
-    """
-    if until not in NODE_CONDITIONS:
-        raise ValueError(f"not a node condition: {until!r}")
-    if not found:
+
+def evaluate(until: str, state: dict[str, Any], expected: Any = None) -> bool:
+    """selector を使う条件を、``qgis_inspect_widget`` の結果で決める。"""
+    if until in WINDOW_CONDITIONS:
+        raise ValueError(f"not a widget condition: {until!r}")
+    seen = read(state, fact_of(until))
+    if seen is UNKNOWN:
         return False
-    if until in ("text", "value", "row_count"):
-        return observed is not None and observed == expected
+    if until in ("hidden", "disabled", "unchecked"):
+        return seen is False
     if until == "text_contains":
-        return isinstance(observed, str) and expected in observed
-    # チェックの状態が無い部品（None）は、どちらも満たさない
-    return observed is (until == "checked")
+        return expected in seen
+    if until in NEEDS_EXPECTED:
+        return bool(seen == expected)
+    if until == "editable":
+        return bool(seen and state.get("actionable"))
+    return seen is True
 
 
 def read_window(until: str, snapshot: dict[str, Any]) -> dict[str, Any] | None:

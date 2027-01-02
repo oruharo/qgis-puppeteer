@@ -1,19 +1,10 @@
-"""selector_match.py の単体テスト。
-
-純粋関数なので Qt 不要。snapshot 側 (`_find_in_snapshot`) と live tree 側
-(`_find_widget`) の両方から使われる共通ロジックの挙動を網羅する。
-"""
+"""selector_match.py の単体テスト（純粋関数なので Qt 不要）。"""
 
 from __future__ import annotations
 
-import pytest
 from qgis_puppeteer.selector_match import (
-    LiveOnlySelectorError,
-    check_snapshot_selector,
     label_forms,
-    live_only_keys,
     record_matches_selector,
-    resolve_with_index,
 )
 
 # ============================================================
@@ -64,76 +55,6 @@ class TestRecordMatchesSelector:
             record_matches_selector(rec, {"class": "QPushButton", "index": 5, "scope": "modal"})
             is True
         )
-
-
-# ============================================================
-# resolve_with_index
-# ============================================================
-
-
-class TestResolveWithIndex:
-    def test_no_match_returns_none(self) -> None:
-        result, diag = resolve_with_index([], {"class": "QPushButton"})
-        assert result is None
-        assert diag["reason"] == "no_match"
-
-    def test_single_match_without_index_returns_it(self) -> None:
-        rec = {"class": "QPushButton", "object_name": "ok"}
-        result, diag = resolve_with_index([rec], {"class": "QPushButton"})
-        assert result == rec
-        assert diag["match_count"] == 1
-
-    def test_multiple_matches_without_index_is_ambiguous(self) -> None:
-        records = [
-            {"class": "QPushButton", "object_name": "ok"},
-            {"class": "QPushButton", "object_name": "cancel"},
-        ]
-        result, diag = resolve_with_index(records, {"class": "QPushButton"})
-        assert result is None
-        assert diag["reason"] == "selector_ambiguous"
-        assert diag["match_count"] == 2
-        assert len(diag["candidates"]) == 2
-        assert "hint" in diag
-
-    def test_multiple_matches_with_explicit_index_picks_nth(self) -> None:
-        records = [
-            {"class": "QPushButton", "object_name": "ok"},
-            {"class": "QPushButton", "object_name": "cancel"},
-            {"class": "QPushButton", "object_name": "apply"},
-        ]
-        result, diag = resolve_with_index(records, {"class": "QPushButton", "index": 1})
-        assert result == records[1]
-        assert diag["match_count"] == 3
-
-    def test_explicit_index_zero_opts_out_of_strict(self) -> None:
-        # `index=0` を明示すれば旧挙動（先頭採用）に戻る
-        records = [
-            {"class": "QPushButton", "object_name": "ok"},
-            {"class": "QPushButton", "object_name": "cancel"},
-        ]
-        result, diag = resolve_with_index(records, {"class": "QPushButton", "index": 0})
-        assert result == records[0]
-
-    def test_index_out_of_range(self) -> None:
-        records = [{"class": "QPushButton"}]
-        result, diag = resolve_with_index(records, {"class": "QPushButton", "index": 5})
-        assert result is None
-        assert diag["reason"] == "index_out_of_range"
-        assert diag["match_count"] == 1
-
-    def test_candidates_capped_at_10(self) -> None:
-        # 候補が 30 件あっても diagnostics には上位 10 件のみ
-        records = [{"class": "QPushButton", "object_name": f"btn_{i}"} for i in range(30)]
-        result, diag = resolve_with_index(records, {"class": "QPushButton"})
-        assert result is None
-        assert diag["reason"] == "selector_ambiguous"
-        assert diag["match_count"] == 30
-        assert len(diag["candidates"]) == 10
-
-
-# ============================================================
-# ADR-0002 §8.2: text_re / text_contains / attr
-# ============================================================
 
 
 class TestTextContains:
@@ -290,30 +211,10 @@ class TestWindowAndClassInherits:
         assert record_matches_selector(form, {"class_inherits": "QMessageBox"}) is False
 
     def test_a_record_without_the_fields_does_not_match(self) -> None:
-        # snapshot の node には無い（呼び出し側が check_snapshot_selector で止める）
         node = {"class": "QDialog"}
         assert record_matches_selector(node, {"window": True}) is False
         assert record_matches_selector(node, {"window": False}) is False
         assert record_matches_selector(node, {"class_inherits": "QDialog"}) is False
-
-
-class TestCheckSnapshotSelector:
-    """#38"""
-
-    def test_live_only_keys_are_refused(self) -> None:
-        with pytest.raises(LiveOnlySelectorError, match="class_inherits"):
-            check_snapshot_selector({"scope": "any", "class_inherits": "QDialog"})
-        with pytest.raises(LiveOnlySelectorError, match="window"):
-            check_snapshot_selector({"window": True})
-
-    def test_chain_steps_are_checked(self) -> None:
-        selector = {"object_name": "ok", "_scope_chain": [{"class_inherits": "QgsAttributeDialog"}]}
-        assert live_only_keys(selector) == ["class_inherits"]
-        with pytest.raises(LiveOnlySelectorError):
-            check_snapshot_selector(selector)
-
-    def test_other_keys_pass(self) -> None:
-        check_snapshot_selector({"class": "QDialog", "title_contains": "属性"})
 
 
 def test_object_name_re_searches_the_object_name() -> None:

@@ -18,7 +18,7 @@ QtWidgets = pytest.importorskip("qgis.PyQt.QtWidgets")
 QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 
 from qgis_puppeteer import waiting  # noqa: E402
-from qgis_puppeteer.qgis_tools.ui import check_actionability  # noqa: E402
+from qgis_puppeteer.qgis_tools.ui import inspect_widget  # noqa: E402
 
 QApplication = QtWidgets.QApplication
 
@@ -48,11 +48,11 @@ def windows() -> Iterator[tuple[Any, Any]]:
 
 
 def _hidden(selector: dict) -> bool:
-    return waiting.evaluate_check("hidden", check_actionability(selector))
+    return waiting.evaluate("hidden", inspect_widget(selector))
 
 
 def _count(selector: dict) -> int:
-    return waiting.count_from_check(check_actionability(waiting.count_selector(selector)))
+    return waiting.read(inspect_widget(selector), "count")
 
 
 SPINNER = {"object_name": "front_window_spinner"}
@@ -60,8 +60,8 @@ SPINNER = {"object_name": "front_window_spinner"}
 
 def test_a_modal_in_front_does_not_hide_what_is_behind(windows: tuple[Any, Any]) -> None:
     spinner, _front = windows
-    check = check_actionability(SPINNER)
-    assert waiting.evaluate_check("hidden", check) is False
+    check = inspect_widget(SPINNER)
+    assert waiting.evaluate("hidden", check) is False
     assert [w["object_name"] for w in check["diagnostics"]["elsewhere"]] == ["back"]
     assert _count(SPINNER) == 1
 

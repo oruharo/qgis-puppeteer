@@ -27,8 +27,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `menu_opened` when they apply. New error codes: `menu_not_opened` and
   `no_item_at_point`.
 
-- `check_actionability` reports `elsewhere` and `hint` in `diagnostics` when
-  only another visible window has a match.
+- **`qgis_inspect_widget`** (MCP) and **`inspect_widget()`** (pytest) read one
+  widget once: `status` (`found`, `not_found`, `ambiguous`, or `elsewhere` when
+  only another visible window has it), the number of visible matches, whether it
+  can be acted on, and its `value`, `text`, `checked` and `row_count`. All waits,
+  checks and reads now use it.
+
+- Snapshots have `other_windows`: visible windows that are neither dialogs nor
+  the main window.
 
 - Cancelling a call (for example with `asyncio.wait_for`) drops the request if
   QGIS has not started it yet. A request that is already running is not stopped.
@@ -57,7 +63,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`timeout_s` for long work.** `qgis_execute_python`,
   `qgis_execute_with_permission` and `qgis_render_map` (MCP, up to 300 s) and
   pytest's `call()`, `execute_python()`, `execute_python_detailed()`,
-  `render_map()`, `snapshot_ui()`, `check_actionability()` and `read_cell()` can
+  `render_map()`, `snapshot_ui()`, `inspect_widget()` and `read_cell()` can
   wait longer, or shorter, than 30 s for QGIS.
 
 - **`QgisCommandError`** in `pytest_qgis_puppeteer`, the parent of
@@ -202,18 +208,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `wait_for_modal()` / `wait_for_popup()`, which now share the judgment with
   it, so a recorded wait turns into the matching pytest line.
 
-- **`qgis_check_actionability` is an MCP tool.** The pytest `Locator` reads
-  whether a widget exists, is visible, enabled, not covered by a modal and
-  editable through this QGIS command, but an MCP client could not, so an
-  agent whose click failed had to guess why from a full UI snapshot. The
-  tool reads it once, without waiting, and returns the same result as the
-  command, including the number of matches and the candidates when the
-  selector matches several widgets.
-
 - **`Locator.count()`** (#41). `expect(locator).to_have_count(n)` waits
   until the count is `n`, so there was no way to read how many widgets match
-  right now; tests read `diagnostics.match_count` from `check_actionability`,
-  which breaks when the diagnostics change shape. `count()` counts once,
+  right now. `count()` counts once,
   without waiting, and returns 0 when nothing matches; several matches are not
   an ambiguity error. It counts as `to_have_count` does (visible widgets only,
   `index` ignored), and `to_have_count` now polls it.
@@ -244,12 +241,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`QgsAttributeDialog`), which sip wraps as a `QDialog`, could not be
   told apart. `window: true` matches windows (`isWindow()`), and
   `class_inherits` matches by the Qt class lineage (`QObject.inherits()`),
-  which also sees Python subclasses. Snapshots do not carry either, so
-  they work where a widget is looked up in QGIS (actions, `close()`,
-  `to_be_visible` / `to_be_hidden` / `to_be_enabled` / `to_be_disabled`,
-  `to_have_count`) and in
-  dialog handler predicates; the snapshot-based lookups raise
-  `LiveOnlySelectorError` instead of matching nothing.
+  which also sees Python subclasses. They also work in dialog handler
+  predicates.
 
 - **All rows of a table, tree or list can be read** (#36). Snapshots stop
   at 100 rows so that a large table does not swell every response, which
@@ -737,6 +730,27 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed (breaking)
 
+- **Actions, checks and reads find widgets in the same way**, so a test reads the
+  widget that it clicks.
+  - `get_text()`, `get_value()`, `snapshot()` and the value checks of `expect`
+    search the front window only, as actions do. For a widget in another window,
+    add `scope` or `root_object_name`. `wait_for_widget()` still searches all
+    visible windows.
+  - `index` counts hidden widgets too, everywhere. Without `index`, only visible
+    matches count: one visible match is chosen even if hidden ones exist.
+  - Reads (`is_visible()`, `is_enabled()`, `get_text()`, `get_value()`,
+    `snapshot()`) raise `SelectorAmbiguousError` when several visible widgets
+    match, instead of returning `False` or `None`. `exists()` returns `True`.
+  - `expect`, `wait_for_widget()` and `qgis_wait_for` wait while several match, and
+    fail with the ambiguity only when the time is up.
+  - `get_value()` returns the current row of lists, tables and trees instead of
+    `None`, and hidden widgets can be read.
+
+- `qgis_check_actionability` and `check_actionability()` are replaced by
+  `qgis_inspect_widget` and `inspect_widget()`, with `status` instead of `exists`.
+
+- `wait_for_widget(visible=False)` returns an empty dict.
+
 - **A wait asks QGIS only for the time that is left** (at least 5 seconds), not
   for 30 seconds each time. With a short `timeout_s`, a QGIS that is busy for
   longer now makes the wait fail earlier than before; raise `timeout_s` if it only
@@ -1181,6 +1195,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Removed
 
+- `LiveOnlySelectorError`. `window` and `class_inherits` work in every selector.
+
 - **The environment variables `QPUPPETEER_HUB_URL`, `QPUPPETEER_HUB_HOST`,
   `QPUPPETEER_HUB_PORT`, `QPUPPETEER_HUB_ORIGIN`, `QPUPPETEER_E2E_HUB_URL` and
   `QPUPPETEER_HUB_LOCK_PATH`.** The Hub file says where the Hub is (see
@@ -1191,6 +1207,18 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Hub's `pid`.
 
 ### Fixed
+
+- `expect(...).to_be_hidden()` and `to_have_count(0)` no longer pass when the
+  parent or the window in the selector matches several widgets.
+
+- Negated checks such as `not_.to_have_value()` and `not_.to_have_row_count()` no
+  longer pass for a widget that has no such value.
+
+- Widgets deep inside a window, in windows that are not dialogs, and file fields
+  (`QgsFileWidget`) can be read and checked.
+
+- `root_object_name` in a check or read is no longer ignored, and a closed window
+  with the same name as a visible one is no longer used.
 
 - A wait with a long `timeout_s` no longer fails when QGIS is busy for more than
   30 seconds.

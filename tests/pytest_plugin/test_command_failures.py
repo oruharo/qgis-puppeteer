@@ -84,7 +84,7 @@ def test_checking_a_mistaken_selector_raises(connect: Any) -> None:
     refused = {"success": False, "error": "invalid_selector", "message": "m", "exists": False}
     qgis, _ = connect(refused)
     with pytest.raises(QgisCommandError) as caught:
-        qgis.check_actionability({"object_name": "b"})
+        qgis.inspect_widget({"object_name": "b"})
     assert caught.value.error == "invalid_selector"
 
 
@@ -119,7 +119,7 @@ def test_timeout_s_is_sent_in_milliseconds(connect: Any) -> None:
     qgis.execute_python_detailed("x", timeout_s=90)
     qgis.render_map(timeout_s=90)
     qgis.snapshot_ui(timeout_s=0.5)
-    qgis.check_actionability({"object_name": "b"}, timeout_s=0.5)
+    qgis.inspect_widget({"object_name": "b"}, timeout_s=0.5)
     qgis.call("x", timeout_s=90)
     assert [ms for _, _, ms in inner.calls] == [None, 90_000, 90_000, 90_000, 500, 500, 90_000]
 

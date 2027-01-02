@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import QApplication, QDialog, QMenu, QWidget
 
 from qgis_puppeteer.qgis_tools.qt_objects import real
@@ -12,6 +13,16 @@ from qgis_puppeteer.qgis_tools.ui.describe import (
     build_buddy_label_map,
     describe_widget,
     menu_items,
+)
+
+_MAIN_WINDOW = "QgisApp"
+
+# 人が窓とは思わない、一時的な窓（メニュー、コンボの一覧、吹き出し）
+_PASSING_WINDOWS = (
+    Qt.WindowType.Popup,
+    Qt.WindowType.ToolTip,
+    Qt.WindowType.SplashScreen,
+    Qt.WindowType.Desktop,
 )
 
 
@@ -41,17 +52,14 @@ def snapshot_ui(
             - active_window: The currently focused top-level widget class/title.
             - main_window: QGIS main window tree (only if include_main_window).
 
-    The returned roots form a **disjoint forest**: a widget reported as its own
-    root (``active_modal`` / a ``visible_dialogs`` entry / ``main_window``) is
-    excluded from every other root's subtree. A modeless ``QDialog`` shown with
-    ``parent=mainWindow`` is a top-level window *and* a ``QObject`` child of the
-    main window, so without this it would appear in both ``visible_dialogs`` and
-    the ``main_window`` subtree — the duplicate then trips the selector resolver's
-    strict mode (``selector_ambiguous``) and ``wait_for_widget`` times out
-    (ADR-0002 §8.1). Consequence: such a dialog is reported under
-    ``visible_dialogs`` only, *not* under ``main_window`` (the live-tree
-    ``find_widget`` with ``root_object_name="QgisApp"`` still reaches it via
-    ``findChildren``, which crosses window boundaries — see that selector's note).
+            - other_windows: Other visible top-level windows that are not a
+              ``QDialog`` (floating docks, plugin windows, ...; not the QGIS main
+              window, menus or tool tips).
+
+    A widget reported as its own root (``active_modal`` / a ``visible_dialogs`` entry /
+    ``main_window``) is left out of every other root, so a modeless dialog whose parent
+    is the main window appears only once. An ``other_windows`` entry may also appear
+    under its parent.
     """
     app = QApplication.instance()
     result: dict[str, Any] = {
@@ -59,6 +67,7 @@ def snapshot_ui(
         "active_popup": None,
         "visible_dialogs": [],
         "active_window": None,
+        "other_windows": [],
     }
 
     if app is None:
@@ -67,18 +76,7 @@ def snapshot_ui(
     active_modal = real(QApplication.activeModalWidget())
     active_popup = real(QApplication.activePopupWidget())
 
-    # snapshot を「互いに素な root の森」にするため、個別 root として報告する
-    # live widget を先に確定する。各 root の subtree からは「他の root」を除外し、
-    # 同一 widget が 2 か所に出る二重カウントを防ぐ。
-    #
-    # 典型例: parent=mainWindow で show() した modeless dialog は
-    #   - visible_dialogs（top-level QDialog なので topLevelWidgets に出る）
-    #   - main_window subtree（QObject 親子で main の children に出る）
-    # の両方に現れる。selector resolver の strict mode は「同じ widget の二重
-    # カウント」を ambiguous と誤判定するため、wait_for_widget / Locator.snapshot()
-    # が「見つからない」と判断して timeout する（ADR-0002 §8.1 の回帰）。
-    # dialog-on-dialog（dialog を別 dialog に parent 付け）でも同じ重複が起きる
-    # ので、active_modal / visible_dialogs / main_window すべてを互いに除外する。
+    # 別の root として出す部品は、ほかの root の中には出さない（同じ部品を 2 度出さない）
     dialog_widgets = [
         top
         for top in map(real, QApplication.topLevelWidgets())
@@ -86,12 +84,7 @@ def snapshot_ui(
         and isinstance(top, QDialog)
         and (include_invisible or top.isVisible())
     ]
-    main_widget: QWidget | None = None
-    if include_main_window:
-        for top in map(real, QApplication.topLevelWidgets()):
-            if top.objectName() == "QgisApp":
-                main_widget = top
-                break
+    main_widget = _main_window() if include_main_window else None
 
     exclude_ids: set[int] = {id(w) for w in dialog_widgets}
     if active_modal is not None:
@@ -153,4 +146,42 @@ def snapshot_ui(
             exclude_ids=exclude_ids,
         )
 
+    for top in map(real, QApplication.topLevelWidgets()):
+        if (
+            not isinstance(top, QDialog)
+            and top.objectName() != _MAIN_WINDOW
+            and top.windowType() not in _PASSING_WINDOWS
+            and (include_invisible or top.isVisible())
+        ):
+            result["other_windows"].append(
+                describe_widget(
+                    top,
+                    max_depth,
+                    include_invisible,
+                    buddy_map=build_buddy_label_map([top]),
+                    exclude_ids=exclude_ids,
+                )
+            )
+
     return result
+
+
+def _main_window() -> QWidget | None:
+    tops = map(real, QApplication.topLevelWidgets())
+    return next((top for top in tops if top.objectName() == _MAIN_WINDOW), None)
+
+
+def describe_alone(widget: QWidget) -> dict:
+    """``widget`` 1 つの写し。中に親子でつながった別のダイアログは入れない。"""
+    exclude_ids = {
+        id(top)
+        for top in map(real, QApplication.topLevelWidgets())
+        if top is not widget and isinstance(top, QDialog)
+    }
+    return describe_widget(
+        widget,
+        DEFAULT_MAX_DEPTH,
+        False,
+        buddy_map=build_buddy_label_map([widget.window()]),
+        exclude_ids=exclude_ids,
+    )

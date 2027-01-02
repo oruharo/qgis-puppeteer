@@ -452,7 +452,7 @@ UI ウィジェットツリーの JSON スナップショットを返す。
 """,
     ),
     Command(
-        "qgis_check_actionability",
+        "qgis_inspect_widget",
         (
             SELECTOR,
             Param(
@@ -467,22 +467,26 @@ UI ウィジェットツリーの JSON スナップショットを返す。
                     "set_value",
                     "blur",
                     "press",
+                    "read",
                 ],
                 "click",
             ),
+            Param("snapshot", bool, False, "部品の写し（qgis_snapshot_ui の 1 つ分）も返す"),
         ),
-        title="操作できるかを読む",
+        title="部品の状態と値を読む",
         effect=QUERY,
         description="""\
-selector の widget が今、操作できる状態かを 1 回だけ読む（待たない）。
+selector の部品を 1 つ探し、今の状態と値を 1 回だけ読む（待たない）。
 
-exists（在るか）/ visible / enabled / not_covered（モーダルに隠れていないか）/
-editable（値を入れられるか。読み取り専用でないか）/ actionable（operation の
-ツールが今それを受け付けるか。click は visible と enabled と not_covered、値の操作は
-editable も、set_value は visible と not_covered を要らない）を返す。widget は
-当たった widget の要約、diagnostics は探し方の結果で、当たった数（match_count）や、複数に
-当たったときの候補（candidates）が入る。押せない・入れられない理由を
-調べるのに使う。状態が変わるのを待つなら qgis_wait_for。
+status は found / not_found / ambiguous（複数に当たった。親や窓の指定も） /
+elsewhere（前の窓には無いが、ほかの見えている窓にある。scope か root_object_name を
+足す）。count は当たった見えている部品の数。found なら visible / enabled /
+not_covered（モーダルに隠れていないか）/ editable（読み取り専用でないか）/
+actionable（operation のツールが今それを受け付けるか。click は visible と enabled と
+not_covered、値の操作は editable も、set_value は visible と not_covered を要らない）と、
+部品にあれば value / text / checked / row_count を返す。パスワード欄は値を返さない
+（masked）。見つからない・複数に当たった理由と候補は diagnostics。
+状態が変わるのを待つなら qgis_wait_for。
 """,
     ),
     Command(

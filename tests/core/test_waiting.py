@@ -10,34 +10,38 @@ from typing import Any, get_args
 
 import pytest
 from qgis_puppeteer import waiting
-from qgis_puppeteer.selector_match import LiveOnlySelectorError
 
 
-def _check(**overrides: Any) -> dict[str, Any]:
-    base: dict[str, Any] = {
-        "exists": True,
-        "visible": True,
-        "enabled": True,
-        "not_covered": True,
-        "editable": True,
-        "actionable": True,
-        "diagnostics": {"match_count": 1},
+def _found(**facts: Any) -> dict[str, Any]:
+    state = dict.fromkeys(("visible", "enabled", "not_covered", "editable", "actionable"), True)
+    return {"success": True, "status": "found", "count": 1, **state, **facts}
+
+
+def _state(status: str, count: int | None = 0, **diagnostics: Any) -> dict[str, Any]:
+    return {
+        "success": True,
+        "status": status,
+        "count": count,
+        "actionable": False,
+        "diagnostics": diagnostics,
     }
-    base.update(overrides)
-    return base
 
 
-class TestConditionSets:
-    def test_every_condition_belongs_to_exactly_one_set(self) -> None:
-        sets = (
-            waiting.CHECK_CONDITIONS,
-            waiting.COUNT_CONDITIONS,
-            waiting.NODE_CONDITIONS,
-            waiting.WINDOW_CONDITIONS,
-        )
-        for until in get_args(waiting.WaitUntil):
-            assert sum(until in s for s in sets) == 1, until
-        assert set().union(*sets) == set(get_args(waiting.WaitUntil))
+_ELSEWHERE = {"elsewhere": [{"object_name": "main"}]}
+_NOT_FOUND = _state("not_found", reason="no_match")
+_AMBIGUOUS = _state("ambiguous", 2, reason="selector_ambiguous", match_count=2)
+_ALL_HIDDEN = _state("ambiguous", 0, reason="selector_ambiguous", match_count=2)
+_AMBIGUOUS_PARENT = _state(
+    "ambiguous",
+    None,
+    reason="chain_step_not_found",
+    step_diagnostics={
+        "reason": "selector_ambiguous",
+        "match_count": 3,
+        "candidates": [{"class": "QFrame"}],
+    },
+)
+_IN_ANOTHER_WINDOW = _state("elsewhere", 1, reason="no_match", **_ELSEWHERE)
 
 
 class TestValidate:
@@ -90,147 +94,112 @@ class TestValidate:
         assert fragment in problem
 
 
-class TestCount:
-    def test_selector_drops_index_and_counts_visible_widgets(self) -> None:
-        selector = {"class": "QDialog", "index": 2}
-        assert waiting.count_selector(selector) == {"class": "QDialog", "attr": {"visible": True}}
-        assert selector == {"class": "QDialog", "index": 2}  # 元は変えない
-
-    def test_explicit_visibility_is_kept(self) -> None:
-        counted = waiting.count_selector({"class": "QDialog", "attr": {"visible": False}})
-        assert counted["attr"] == {"visible": False}
-
-    def test_count_reads_match_count(self) -> None:
-        assert waiting.count_from_check(_check(diagnostics={"match_count": 3})) == 3
-        assert waiting.count_from_check(_check(exists=False, diagnostics={"match_count": 0})) == 0
-
-    def test_count_falls_back_to_exists(self) -> None:
-        assert waiting.count_from_check(_check(diagnostics={})) == 1
-        assert waiting.count_from_check(_check(exists=False, diagnostics=None)) == 0
-
-
-class TestCheckConditions:
-    def test_ambiguous(self) -> None:
-        assert waiting.is_ambiguous(
-            _check(exists=False, diagnostics={"reason": "selector_ambiguous", "match_count": 2})
-        )
-        assert not waiting.is_ambiguous(_check())
-        assert not waiting.is_ambiguous(_check(diagnostics=None))
+class TestRead:
+    """無い・決まらない・ほかの窓にある、を取り違えない。"""
 
     @pytest.mark.parametrize(
-        ("until", "check", "met"),
+        ("state", "visible", "count"),
         [
-            ("visible", _check(), True),
-            ("visible", _check(visible=False), False),
-            ("hidden", _check(visible=False), True),
-            ("hidden", _check(exists=False, visible=False), True),
-            ("hidden", _check(), False),
-            ("enabled", _check(), True),
-            ("disabled", _check(enabled=False), True),
-            ("disabled", _check(), False),
-            # 見つからない結果も enabled=False。selector の書き間違いで満たさない
-            ("disabled", _check(exists=False, visible=False, enabled=False), False),
-            ("actionable", _check(), True),
-            ("actionable", _check(not_covered=False, actionable=False), False),
-            ("editable", _check(), True),
-            ("editable", _check(editable=False), False),
-            ("editable", _check(actionable=False), False),
+            (_found(), True, 1),
+            (_found(visible=False, count=0), False, 0),
+            (_found(visible=False, diagnostics=_ELSEWHERE), waiting.UNKNOWN, 1),
+            (_NOT_FOUND, False, 0),
+            (_AMBIGUOUS, waiting.UNKNOWN, 2),
+            (_ALL_HIDDEN, False, 0),
+            (_AMBIGUOUS_PARENT, waiting.UNKNOWN, waiting.UNKNOWN),
+            (_IN_ANOTHER_WINDOW, waiting.UNKNOWN, 1),
         ],
     )
-    def test_evaluate(self, until: str, check: dict[str, Any], met: bool) -> None:
-        assert waiting.evaluate_check(until, check) is met
-
-    def test_other_conditions_are_rejected(self) -> None:
-        with pytest.raises(ValueError):
-            waiting.evaluate_check("text", _check())
-
-
-_SNAPSHOT: dict[str, Any] = {
-    "active_modal": None,
-    "visible_dialogs": [],
-    "main_window": {
-        "class": "QMainWindow",
-        "children": [
-            {"class": "QLabel", "object_name": "status", "text": "Loading 3 layers"},
-            {"class": "QSpinBox", "object_name": "spin", "value": 4, "text": "4"},
-            {"class": "QComboBox", "object_name": "crs", "current_text": "EPSG:4326"},
-            {"class": "QCheckBox", "object_name": "check", "checked": True, "text": "Snap"},
-            {"class": "QTableWidget", "object_name": "table", "row_count": 2},
-            {"class": "QPushButton", "text": "OK"},
-            {"class": "QPushButton", "text": "OK"},
-        ],
-    },
-}
-
-
-class TestNodeConditions:
-    @pytest.mark.parametrize(
-        ("until", "selector", "found", "value"),
-        [
-            ("text", {"object_name": "status"}, True, "Loading 3 layers"),
-            ("text_contains", {"object_name": "status"}, True, "Loading 3 layers"),
-            ("value", {"object_name": "spin"}, True, 4),
-            ("value", {"object_name": "crs"}, True, "EPSG:4326"),
-            ("checked", {"object_name": "check"}, True, True),
-            ("row_count", {"object_name": "table"}, True, 2),
-            ("text", {"object_name": "table"}, True, None),  # 文字を持たない
-            ("value", {"object_name": "missing"}, False, None),
-            ("text", {"text": "OK", "class": "QPushButton"}, False, None),  # 2 つに当たる
-        ],
-    )
-    def test_read_node(self, until: str, selector: dict[str, Any], found: bool, value: Any) -> None:
-        assert waiting.read_node(until, _SNAPSHOT, selector) == (found, value)
-
-    def test_read_node_rejects_live_only_keys(self) -> None:
-        with pytest.raises(LiveOnlySelectorError):
-            waiting.read_node("text", _SNAPSHOT, {"object_name": "status", "window": "Main"})
+    def test_visible_and_count(self, state: dict[str, Any], visible: Any, count: Any) -> None:
+        assert waiting.read(state, "visible") is visible
+        assert waiting.read(state, "count") == count
 
     @pytest.mark.parametrize(
-        ("until", "observed", "expected", "met"),
-        [
-            ("text", "done", "done", True),
-            ("text", "done!", "done", False),
-            ("text", None, "", False),
-            ("text_contains", "Loading 3 layers", "3 layers", True),
-            ("text_contains", None, "3", False),
-            ("value", 4, 4, True),
-            ("value", None, None, False),
-            ("row_count", 0, 0, True),
-            ("row_count", None, 0, False),
-            ("checked", True, None, True),
-            ("checked", None, None, False),
-            ("unchecked", False, None, True),
-            ("unchecked", None, None, False),  # チェックの状態を持たない部品
-            ("unchecked", True, None, False),
-        ],
+        "state", [_NOT_FOUND, _AMBIGUOUS, _ALL_HIDDEN, _AMBIGUOUS_PARENT, _IN_ANOTHER_WINDOW]
     )
-    def test_evaluate(self, until: str, observed: Any, expected: Any, met: bool) -> None:
-        assert waiting.evaluate_node(until, observed, expected) is met
+    @pytest.mark.parametrize("what", ["enabled", "actionable", "text", "value", "checked"])
+    def test_a_widget_that_was_not_found_has_no_facts(
+        self, state: dict[str, Any], what: str
+    ) -> None:
+        assert waiting.read(state, what) is waiting.UNKNOWN
+        assert waiting.why_unknown(state, what)
 
+    def test_the_reason_is_named(self) -> None:
+        assert waiting.why_unknown(_found(text="a"), "text") is None
+        assert waiting.why_unknown(_found(), "row_count") == "the widget has no row_count"
+        masked = waiting.why_unknown(_found(masked=True), "value")
+        assert masked is not None
+        assert "password" in masked
+        other = waiting.why_unknown(_IN_ANOTHER_WINDOW, "text")
+        assert other is not None
+        assert "front window" in other
+
+    def test_ambiguity_is_told_apart_and_names_the_step(self) -> None:
+        assert waiting.undecided_by_ambiguity(_AMBIGUOUS, "visible")
+        assert not waiting.undecided_by_ambiguity(_AMBIGUOUS, "count")
+        assert waiting.undecided_by_ambiguity(_AMBIGUOUS_PARENT, "count")
+        assert not waiting.undecided_by_ambiguity(_ALL_HIDDEN, "visible")
+        assert not waiting.undecided_by_ambiguity(_NOT_FOUND, "text")
+        assert waiting.ambiguity(_AMBIGUOUS_PARENT) == {
+            "match_count": 3,
+            "candidates": [{"class": "QFrame"}],
+        }
+
+
+class TestEvaluate:
     @pytest.mark.parametrize(
-        ("until", "expected"),
+        ("until", "state", "expected", "met"),
         [
-            ("text", "done"),
-            ("text_contains", "done"),
-            ("value", 4),
-            ("checked", None),
-            ("unchecked", None),
-            ("row_count", 0),
+            ("visible", _found(), None, True),
+            ("visible", _found(visible=False, count=0), None, False),
+            ("visible", _AMBIGUOUS, None, False),
+            ("hidden", _found(visible=False, count=0), None, True),
+            ("hidden", _NOT_FOUND, None, True),
+            ("hidden", _ALL_HIDDEN, None, True),
+            ("hidden", _found(), None, False),
+            ("hidden", _AMBIGUOUS, None, False),
+            ("hidden", _AMBIGUOUS_PARENT, None, False),
+            ("hidden", _IN_ANOTHER_WINDOW, None, False),
+            ("enabled", _found(), None, True),
+            ("disabled", _found(enabled=False), None, True),
+            ("disabled", _found(), None, False),
+            # selector の書き間違いで満たさない
+            ("disabled", _NOT_FOUND, None, False),
+            ("actionable", _found(), None, True),
+            ("actionable", _found(actionable=False), None, False),
+            ("editable", _found(), None, True),
+            ("editable", _found(editable=False), None, False),
+            ("editable", _found(actionable=False), None, False),
+            ("count", _NOT_FOUND, 0, True),
+            ("count", _AMBIGUOUS, 2, True),
+            ("count", _AMBIGUOUS_PARENT, 0, False),
+            ("text", _found(text="done"), "done", True),
+            ("text", _found(text="done!"), "done", False),
+            ("text", _found(), "", False),
+            ("text_contains", _found(text="Loading 3 layers"), "3 layers", True),
+            ("text_contains", _found(), "3", False),
+            ("value", _found(value=4), 4, True),
+            ("value", _found(), None, False),
+            ("row_count", _found(row_count=0), 0, True),
+            ("row_count", _found(), 0, False),
+            ("checked", _found(checked=True), None, True),
+            ("checked", _found(), None, False),
+            ("unchecked", _found(checked=False), None, True),
+            ("unchecked", _found(checked=True), None, False),
+            ("unchecked", _found(), None, False),  # チェックの状態を持たない部品
+            ("unchecked", _NOT_FOUND, None, False),
         ],
     )
-    def test_missing_node_meets_nothing(self, until: str, expected: Any) -> None:
-        """無い widget を「チェックされていない」「値が違う」とみなさない。"""
-        assert waiting.evaluate_node(until, None, expected, found=False) is False
+    def test_conditions(self, until: str, state: dict[str, Any], expected: Any, met: bool) -> None:
+        assert waiting.evaluate(until, state, expected) is met
 
-    def test_other_conditions_are_rejected(self) -> None:
-        with pytest.raises(ValueError):
-            waiting.evaluate_node("visible", None, None)
-
-    def test_node_value_order(self) -> None:
-        assert waiting.node_value(None) is None
-        assert waiting.node_value({"text": "4", "value": 4}) == 4
-        assert waiting.node_value({"text": "Snap", "checked": False}) is False
-        assert waiting.node_value({"class": "QWidget"}) is None
+    def test_every_condition_is_judged_in_exactly_one_way(self) -> None:
+        for until in get_args(waiting.WaitUntil):
+            if until in waiting.WINDOW_CONDITIONS:
+                with pytest.raises(ValueError):
+                    waiting.evaluate(until, _found())
+            else:
+                waiting.evaluate(until, _found(text="a"), "a")
 
 
 class TestWindowConditions:

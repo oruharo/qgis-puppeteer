@@ -792,7 +792,7 @@ class TestMcpGatewayToolInventory:
             "qgis_blur",
             "qgis_close_widget",
             "qgis_read_rows",
-            "qgis_check_actionability",
+            "qgis_inspect_widget",
             "qgis_wait_for",
             # dialog handler（worker 側 handler の公開。user-guide が MCP ツールと明記）
             "qgis_register_dialog_handler",
@@ -1039,15 +1039,15 @@ class TestMcpGatewayWidgetFailures:
         assert not result.is_error
         assert seen == {"selector": {"object_name": "combo"}, "value": "b"}
 
-    def test_check_actionability_passes_the_operation_only_when_given(self) -> None:
+    def test_inspect_widget_passes_the_operation_only_when_given(self) -> None:
         _result, seen = self._call(
-            "qgis_check_actionability",
+            "qgis_inspect_widget",
             {"actionable": True},
             selector={"object_name": "t"},
         )
         assert seen == {"selector": {"object_name": "t"}}
         _result, seen = self._call(
-            "qgis_check_actionability",
+            "qgis_inspect_widget",
             {"actionable": True},
             selector={"object_name": "t"},
             operation="set_value",
@@ -1104,14 +1104,14 @@ class TestMcpGatewayCheckActionability:
                 gateway = build_gateway(lifespan=_build_test_lifespan())
                 async with sdk_client(gateway) as client:
                     return await client.call_tool(
-                        "qgis_check_actionability", {"selector": {"object_name": "ok"}}
+                        "qgis_inspect_widget", {"selector": {"object_name": "ok"}}
                     )
 
         result = _run(run())
         assert not result.is_error
         assert json.loads(_extract_text(result)) == check
         assert seen == [
-            {"command": "qgis_check_actionability", "params": {"selector": {"object_name": "ok"}}}
+            {"command": "qgis_inspect_widget", "params": {"selector": {"object_name": "ok"}}}
         ]
 
 
@@ -1170,7 +1170,9 @@ class TestMcpGatewayWaitFor:
     @staticmethod
     def _check(**overrides: Any) -> dict[str, Any]:
         check: dict[str, Any] = {
-            "exists": True,
+            "success": True,
+            "status": "found",
+            "count": 1,
             "visible": True,
             "enabled": True,
             "not_covered": True,
@@ -1178,15 +1180,19 @@ class TestMcpGatewayWaitFor:
             "actionable": True,
             "geometry": {"x": 0, "y": 0, "width": 80, "height": 24},
             "widget": {"class": "QPushButton", "object_name": "ok"},
-            "diagnostics": {"match_count": 1},
         }
         check.update(overrides)
         return check
 
+    @staticmethod
+    def _unfound(status: str, count: int | None = 0, **diagnostics: Any) -> dict[str, Any]:
+        state = {"success": True, "status": status, "count": count, "actionable": False}
+        return {**state, "diagnostics": diagnostics}
+
     def test_polls_until_the_condition_is_met(self) -> None:
         result, seen = self._call(
             {
-                "qgis_check_actionability": [
+                "qgis_inspect_widget": [
                     self._check(enabled=False, actionable=False),
                     self._check(enabled=False, actionable=False),
                     self._check(),
@@ -1206,7 +1212,7 @@ class TestMcpGatewayWaitFor:
             seen
             == [
                 {
-                    "command": "qgis_check_actionability",
+                    "command": "qgis_inspect_widget",
                     "params": {"selector": {"object_name": "ok"}},
                 }
             ]
@@ -1215,7 +1221,7 @@ class TestMcpGatewayWaitFor:
 
     def test_timeout_reports_what_was_seen_last(self) -> None:
         result, seen = self._call(
-            {"qgis_check_actionability": [self._check(visible=False, actionable=False)]},
+            {"qgis_inspect_widget": [self._check(visible=False, actionable=False)]},
             until="visible",
             selector={"object_name": "ok"},
             timeout_s=0.1,
@@ -1230,20 +1236,10 @@ class TestMcpGatewayWaitFor:
 
     def test_disabled_needs_the_widget_to_exist(self) -> None:
         """見つからない widget を「無効」とみなさない。time out して、見たものを返す。"""
-        missing = self._check(
-            exists=False,
-            visible=False,
-            enabled=False,
-            not_covered=False,
-            editable=False,
-            actionable=False,
-            geometry=None,
-            widget=None,
-            diagnostics={"reason": "no_match"},
-        )
+        missing = self._unfound("not_found", reason="no_match")
         result, _seen = self._call(
             {
-                "qgis_check_actionability": [
+                "qgis_inspect_widget": [
                     missing,
                     self._check(enabled=False, actionable=False),
                 ]
@@ -1252,10 +1248,10 @@ class TestMcpGatewayWaitFor:
             selector={"object_name": "ok"},
         )
         assert not result.is_error  # 現れて無効になったら満たす
-        assert json.loads(_extract_text(result))["observed"]["exists"] is True
+        assert json.loads(_extract_text(result))["observed"]["status"] == "found"
 
         result, _seen = self._call(
-            {"qgis_check_actionability": [missing]},
+            {"qgis_inspect_widget": [missing]},
             until="disabled",
             selector={"object_name": "typo"},
             timeout_s=0.1,
@@ -1263,83 +1259,98 @@ class TestMcpGatewayWaitFor:
         assert result.is_error
         error = json.loads(_extract_text(result))["error"]
         assert error["code"] == "wait_timeout"
-        assert error["details"]["observed"]["exists"] is False
+        assert error["details"]["observed"]["status"] == "not_found"
         assert error["details"]["observed"]["diagnostics"] == {"reason": "no_match"}
 
-    def test_an_ambiguous_selector_fails_without_waiting(self) -> None:
-        ambiguous = self._check(
-            exists=False,
-            visible=False,
-            diagnostics={
-                "reason": "selector_ambiguous",
-                "match_count": 2,
-                "candidates": [{"class": "QPushButton"}, {"class": "QPushButton"}],
+    def test_an_ambiguity_is_waited_out(self) -> None:
+        """前の窓が閉じきる前に次の窓が開くと、一時的に 2 つ見える。"""
+        result, seen = self._call(
+            {
+                "qgis_inspect_widget": [
+                    self._unfound("ambiguous", 2, reason="selector_ambiguous", match_count=2),
+                    self._check(),
+                ]
             },
+            until="visible",
+            selector={"class": "QPushButton"},
+        )
+        assert not result.is_error
+        assert len(seen) == 2
+
+    @pytest.mark.parametrize("until", ["hidden", "text"])
+    def test_an_ambiguity_that_stays_is_named_at_the_deadline(self, until: str) -> None:
+        candidates = [{"class": "QPushButton"}, {"class": "QPushButton"}]
+        ambiguous = self._unfound(
+            "ambiguous", 2, reason="selector_ambiguous", match_count=2, candidates=candidates
         )
         result, seen = self._call(
-            {"qgis_check_actionability": [ambiguous]},
-            until="hidden",
+            {"qgis_inspect_widget": [ambiguous]},
+            until=until,
             selector={"class": "QPushButton"},
+            timeout_s=0.1,
+            **({"expected": "x"} if until == "text" else {}),
         )
         assert result.is_error
         error = json.loads(_extract_text(result))["error"]
         assert error["code"] == "selector_ambiguous"
-        assert error["details"]["match_count"] == 2
-        assert len(error["details"]["candidates"]) == 2
-        assert len(seen) == 1
+        assert error["details"] == {"match_count": 2, "candidates": candidates}
+        assert len(seen) >= 2
+
+    def test_a_widget_in_another_window_is_named_at_the_deadline(self) -> None:
+        elsewhere = self._unfound(
+            "elsewhere", 1, reason="no_match", elsewhere=[{"object_name": "main"}]
+        )
+        result, _seen = self._call(
+            {"qgis_inspect_widget": [elsewhere]},
+            until="hidden",
+            selector={"object_name": "spinner"},
+            timeout_s=0.1,
+        )
+        error = json.loads(_extract_text(result))["error"]
+        assert error["code"] == "wait_timeout"
+        assert "scope" in error["message"]
+        assert error["details"]["observed"]["status"] == "elsewhere"
 
     def test_count_accepts_several_matches(self) -> None:
+        selector = {"class": "QDialog", "index": 1}
         result, seen = self._call(
             {
-                "qgis_check_actionability": [
-                    self._check(diagnostics={"reason": "selector_ambiguous", "match_count": 2}),
-                    self._check(exists=False, diagnostics={"reason": "no_match"}),
+                "qgis_inspect_widget": [
+                    self._unfound("ambiguous", 2, reason="selector_ambiguous", match_count=2),
+                    self._unfound("not_found", reason="no_match"),
                 ]
             },
             until="count",
-            selector={"class": "QDialog", "index": 1},
+            selector=selector,
             expected=0,
         )
         assert not result.is_error
         assert json.loads(_extract_text(result))["observed"] == {"count": 0}
-        # index を外し、見えている widget だけを数える（Locator.count() と同じ）
-        assert seen[0]["params"] == {"selector": {"class": "QDialog", "attr": {"visible": True}}}
-        assert len(seen) == 2
+        # index を外して見えている widget だけを数えるのは QGIS 側（Locator.count() と同じ）
+        assert seen == [{"command": "qgis_inspect_widget", "params": {"selector": selector}}] * 2
 
-    def test_text_is_read_from_a_snapshot(self) -> None:
-        def snap(text: str) -> dict[str, Any]:
-            return {
-                "active_modal": None,
-                "main_window": {
-                    "class": "QMainWindow",
-                    "children": [{"class": "QLabel", "object_name": "status", "text": text}],
-                },
-            }
-
+    def test_text_is_read_with_the_same_query(self) -> None:
+        selector = {"object_name": "status", "window": False}
         result, seen = self._call(
             {
-                "qgis_check_actionability": [self._check()],
-                "qgis_snapshot_ui": [snap("Loading"), snap("Loaded 3 layers")],
+                "qgis_inspect_widget": [
+                    self._check(text="Loading"),
+                    self._check(text="Loaded 3 layers"),
+                ]
             },
             until="text_contains",
-            selector={"object_name": "status"},
+            selector=selector,
             expected="3 layers",
         )
         assert not result.is_error
         observed = json.loads(_extract_text(result))["observed"]
         assert observed == {"found": True, "value": "Loaded 3 layers"}
-        snapshots = [c["params"] for c in seen if c["command"] == "qgis_snapshot_ui"]
-        assert len(snapshots) == 2
-        assert snapshots[0]["include_main_window"] is True
+        assert seen == [{"command": "qgis_inspect_widget", "params": {"selector": selector}}] * 2
 
     def test_unchecked_needs_the_widget_to_exist(self) -> None:
         """無い widget を「チェックされていない」とみなさない。time out して found=false。"""
-        empty = {"active_modal": None, "main_window": {"class": "QMainWindow", "children": []}}
         result, _seen = self._call(
-            {
-                "qgis_check_actionability": [self._check(exists=False)],
-                "qgis_snapshot_ui": [empty],
-            },
+            {"qgis_inspect_widget": [self._unfound("not_found", reason="no_match")]},
             until="unchecked",
             selector={"object_name": "snap_to_grid_typo"},
             timeout_s=0.1,
@@ -1348,19 +1359,6 @@ class TestMcpGatewayWaitFor:
         error = json.loads(_extract_text(result))["error"]
         assert error["code"] == "wait_timeout"
         assert error["details"]["observed"] == {"found": False, "value": None}
-
-    def test_snapshot_conditions_reject_live_only_keys(self) -> None:
-        result, seen = self._call(
-            {},
-            until="text",
-            selector={"object_name": "status", "window": True},
-            expected="x",
-        )
-        assert result.is_error
-        error = json.loads(_extract_text(result))["error"]
-        assert error["code"] == "invalid_params"
-        assert "window" in error["message"]
-        assert seen == []
 
     def test_bad_arguments_are_rejected_before_asking_qgis(self) -> None:
         result, seen = self._call({}, until="visible")
@@ -1408,7 +1406,7 @@ class TestMcpGatewayWaitFor:
     def test_a_worker_error_is_a_tool_error(self) -> None:
         result, seen = self._call(
             {
-                "qgis_check_actionability": [
+                "qgis_inspect_widget": [
                     {"_error": {"code": "worker_execution_error", "message": "boom"}}
                 ]
             },
@@ -1864,7 +1862,7 @@ class TestMcpGatewayToolDescriptors:
             "qgis_get_leftover_state",
             "qgis_snapshot_ui",
             "qgis_read_rows",
-            "qgis_check_actionability",
+            "qgis_inspect_widget",
             "qgis_wait_for",
             "qgis_list_dialog_handlers",
             "qgis_get_recent_exceptions",

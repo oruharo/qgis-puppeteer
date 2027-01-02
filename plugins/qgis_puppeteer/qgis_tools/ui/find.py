@@ -23,7 +23,6 @@ from qgis_puppeteer.selector_match import (
     MODAL_STACK_RE,
     label_forms,
     record_matches_selector,
-    resolve_with_index,
     selector_problem,
 )
 
@@ -134,12 +133,10 @@ def find_widget(selector: dict) -> tuple[Any, dict]:
                it (``QObject.inherits()``). Unlike ``class``, it sees the C++
                type of a widget that sip wraps as a base class (a
                ``QgsAttributeDialog`` that Python sees as a ``QDialog``, #38).
-               ``window`` and ``class_inherits`` are not in snapshots, so the
-               snapshot-based lookups refuse them.
-        index: 0-based index among matches. **If the selector matches multiple
-               widgets and ``index`` is not given, ``selector_ambiguous`` is
-               reported (strict mode).** Set ``index`` explicitly to opt out
-               of strict mode and pick the N-th match.
+        index: 0-based index among all matches, hidden ones included. Without it,
+               only the visible matches count: one is chosen even if hidden ones
+               exist, several are ``selector_ambiguous`` (strict mode). If none
+               is visible, a single hidden match is chosen.
         scope: "modal" (default) — search only the active modal;
                "active_window" — search within ``activeWindow()``;
                "popup" — search the open popup (``activePopupWidget()``, e.g. a
@@ -154,10 +151,8 @@ def find_widget(selector: dict) -> tuple[Any, dict]:
                in the main window, #20); more than one is ``selector_ambiguous``.
                Note: this walks ``findChildren`` from that root, which follows
                the ``QObject`` parent-child tree across window boundaries, so a
-               modeless dialog parented to the root is reachable here. The
-               ``snapshot_ui`` path differs — it reports such a dialog as its own
-               root rather than nested under ``main_window`` (see ``snapshot_ui``
-               "disjoint forest" note).
+               modeless dialog parented to the root is reachable here.
+               A visible window is preferred over a closed one with the same name.
         _scope_chain: 内部用。`Locator.locator(child)` でネスト時に
                外側 → 内側の selector list を渡す。各要素を順に解決して
                最深 widget を root に leaf selector を適用する
@@ -208,9 +203,10 @@ def find_widget(selector: dict) -> tuple[Any, dict]:
 
     if "root_object_name" in selector:
         name = selector["root_object_name"]
-        for top in map(real, QApplication.topLevelWidgets()):
-            if top.objectName() == name:
-                roots.append(top)
+        tops = map(real, QApplication.topLevelWidgets())
+        named = [top for top in tops if top.objectName() == name]
+        # 見えている窓を先に見る。閉じた窓が残っていても、そちらに当てない（B29）
+        roots = [top for top in named if top.isVisible()]
         if not roots:
             # 一番上の窓に無ければ、窓の中の widget（ドック、パネルなど）を根にする（#20）
             inner = _widgets_named(name)
@@ -219,10 +215,11 @@ def find_widget(selector: dict) -> tuple[Any, dict]:
                     "reason": "selector_ambiguous",
                     "root_object_name": name,
                     "match_count": len(inner),
+                    "visible_count": len(inner),
                     "candidates": [widget_summary(w) for w in inner[:10]],
                     "hint": "root_object_name matches several widgets; use _scope_chain",
                 }
-            roots.extend(inner)
+            roots = inner or named
     elif scope == "modal":
         front = front_window()
         if front is not None:
@@ -328,11 +325,9 @@ def collect_candidates(roots: list[QWidget], selector: dict) -> list[QWidget | Q
 
     QAction は QWidget ツリーに乗らないので `findChildren(QAction)` で別途
     収集する（class 指定が None / "QAction" のときのみ、かつ名前か文字で指している
-    とき：素のフィルタなしで全 QAction を返すのは候補爆発するため）。``attr`` などの
-    ほかの条件は、型が QAction と分かる指定（``class`` / ``class_inherits``）と一緒の
-    ときだけ。数えるときは ``attr`` が必ず付くので、それだけで集めると関係のない
-    メニュー項目まで数に入る。QAction に無い ``title`` / ``label`` / ``placeholder`` が
-    あれば集めない。
+    とき、または型が QAction と分かる指定（``class`` / ``class_inherits``）のとき）。
+    ``attr`` などだけで集めると、関係のないメニュー項目まで入る。QAction に無い
+    ``title`` / ``label`` / ``placeholder`` があれば集めない。
     """
     object_name = selector.get("object_name")
     text = selector.get("text")
@@ -384,7 +379,8 @@ def collect_candidates(roots: list[QWidget], selector: dict) -> list[QWidget | Q
             object_name is not None
             or text is not None
             or any(k in extended for k in ("text_contains", "text_re", "object_name_re"))
-            or (bool(extended) and (class_name == "QAction" or "class_inherits" in live_only))
+            or class_name == "QAction"
+            or "class_inherits" in live_only
         )
         if class_name in (None, "QAction") and names_an_action:
             is_menu = isinstance(root, QMenu)
@@ -413,12 +409,8 @@ def collect_candidates(roots: list[QWidget], selector: dict) -> list[QWidget | Q
                     continue
                 candidates.append(action)
 
-    # 同一 widget が複数 root 経由で重複収集される場合に id() で排除する。
-    # 例: scope="any" は全可視 top-level widget を root にするため、parent 付け
-    # された top-level dialog が「main window の子孫」としても「独立 root」とし
-    # ても walk され、同じ widget が 2 回入る。strict mode がこれを ambiguous と
-    # 誤判定して click/fill が selector_ambiguous で失敗するのを防ぐ
-    # （snapshot 側 snapshot_ui の root 分離と対になる live tree 側の対策）。
+    # 同じ widget が複数の root 経由で入ることがあるので、id() で 1 つにする。例：scope="any"
+    # では、親の付いたダイアログが、main window の子孫としても独立した root としても見つかる
     seen: set[int] = set()
     unique: list[QWidget | QAction] = []
     for cand in candidates:
@@ -430,33 +422,49 @@ def collect_candidates(roots: list[QWidget], selector: dict) -> list[QWidget | Q
     return unique
 
 
+def is_shown(match: QWidget | QAction) -> bool:
+    """見えているか。曖昧さと数は、見えているものだけで決める。"""
+    return bool(match.isVisible())
+
+
 def _finalize_match(
     candidates: list[QWidget | QAction], selector: dict, roots: list[QWidget]
 ) -> tuple[Any, dict]:
-    """候補リスト → 確定 widget + diagnostics への変換（strict / index 解釈含む）。
+    """候補から 1 つに決める（ADR-0009 D1）。
 
-    `selector_match.resolve_with_index` に委譲することで snapshot 側
-    (`_find_in_snapshot`) と同一 semantics を保証する。``records`` は
-    `widget_summary` 形式（diagnostics の `candidates` に出す前提）。
+    - ``index`` があれば、隠れた部品も含めて数えた、その番号のもの
+    - 無ければ、見えているものだけで数える。1 つならそれに決め、2 つ以上なら曖昧
+    - 見えているものが無ければ、隠れたものが 1 つならそれに決め、2 つ以上なら曖昧
+
+    diagnostics の ``visible_count`` は、見えているものの数（selector が
+    ``attr={"visible": ...}`` で決めていれば、当たった数）。
     """
+    by_caller = "visible" in (selector.get("attr") or {})
+    shown = candidates if by_caller else [c for c in candidates if is_shown(c)]
+    counts = {"match_count": len(candidates), "visible_count": len(shown)}
     if not candidates:
         return None, {
             "reason": "no_match",
             "selector": selector,
             "searched_roots": [widget_summary(r) for r in roots],
         }
-
-    records = [widget_summary(c) for c in candidates]
-    chosen_record, diagnostics = resolve_with_index(records, selector)
-    if chosen_record is None:
-        if diagnostics.get("reason") == "selector_ambiguous":
-            diagnostics["selector"] = selector
-        return None, diagnostics
-
-    # records と candidates は同じ index 並びなので、確定 record の位置を取って
-    # 元の widget を返す。`index` 未指定単一マッチも `index=N` 指定も対応できる。
-    # 位置は同じオブジェクトかどうかで探す。`records.index()` は中身の等しい最初の
-    # 要素を返すので、要約（クラス・object_name）が同じ候補だと、`index=1` でも
-    # 1 つ目に戻っていた（#20）
-    chosen_index = next(i for i, record in enumerate(records) if record is chosen_record)
-    return candidates[chosen_index], diagnostics
+    if "index" in selector:
+        index = selector["index"]
+        if not -len(candidates) <= index < len(candidates):
+            return None, {"reason": "index_out_of_range", **counts}
+        return candidates[index], counts
+    possible = shown or candidates
+    if len(possible) == 1:
+        return possible[0], counts
+    return None, {
+        "reason": "selector_ambiguous",
+        "match_count": len(possible),
+        "visible_count": len(shown),
+        "candidates": [widget_summary(c) for c in possible[:10]],
+        "hint": (
+            "Add 'index' to disambiguate, or refine selector with "
+            "'object_name' / 'root_object_name' / 'scope'."
+            + ("" if shown else " None of the matches is visible.")
+        ),
+        "selector": selector,
+    }

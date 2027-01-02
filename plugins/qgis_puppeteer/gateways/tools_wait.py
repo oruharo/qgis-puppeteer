@@ -20,7 +20,7 @@ from qgis_puppeteer.gateways.calls import (
 from qgis_puppeteer.gateways.connection import gateway_of
 from qgis_puppeteer.gateways.results import error_result, format_result, request_error_result
 from qgis_puppeteer.protocol import error_code_value
-from qgis_puppeteer.selector_match import live_only_keys, selector_problem
+from qgis_puppeteer.selector_match import selector_problem
 from qgis_puppeteer.waiting import WaitUntil
 
 # qgis_wait_for の既定と上限（秒）、確かめる間隔。既定と間隔は pytest の expect と同じ。
@@ -29,19 +29,6 @@ WAIT_FOR_DEFAULT_TIMEOUT_S: float = 5.0
 WAIT_FOR_MAX_TIMEOUT_S: float = 120.0
 
 WAIT_FOR_POLL_INTERVAL_S: float = 0.25
-
-
-def _invalid_selector_result(check: dict[str, Any]) -> CallToolResult | None:
-    """QGIS が selector の書き間違いで断った ``qgis_check_actionability`` を tool error にする。
-
-    その結果も ``exists`` / ``visible`` は False なので、そのまま読むと「消えた」「0 件」と
-    みなしてしまう。
-    """
-    diagnostics = check.get("diagnostics") or {}
-    if diagnostics.get("reason") != "invalid_selector":
-        return None
-    message = str(diagnostics.get("message") or "invalid selector")
-    return error_result({"error": {"code": "invalid_selector", "message": message}})
 
 
 async def _wait_for(
@@ -60,22 +47,6 @@ async def _wait_for(
     接続切れと取り違えるので、ここで結果にする）。引数の組み合わせは
     ``waiting.validate`` を通っている（selector が無いのは窓の条件だけ）。
     """
-    if selector is not None and until in waiting.NODE_CONDITIONS:
-        keys = live_only_keys(selector)
-        if keys:
-            return error_result(
-                {
-                    "error": {
-                        "code": "invalid_params",
-                        "message": (
-                            f"selector keys {keys} are not in snapshots, and until={until!r} "
-                            "reads the widget from a snapshot; pick it by object_name, class, "
-                            "title or text instead"
-                        ),
-                    }
-                }
-            )
-
     started = time.monotonic()
     deadline = Deadline(timeout_s)
     observed: dict[str, Any] = {}
@@ -96,63 +67,20 @@ async def _wait_for(
             {"error": {"code": "wait_timeout", "message": message, "details": details}}
         )
 
-    snapshot_params = {"max_depth": 8, "include_invisible": False}
+    state: dict[str, Any] = {}
+    what = waiting.fact_of(until)
     try:
         async for _ in deadline.polls_async(WAIT_FOR_POLL_INTERVAL_S):
-            if selector is not None and until in waiting.CHECK_CONDITIONS | waiting.NODE_CONDITIONS:
-                check = await ask("qgis_check_actionability", {"selector": selector})
-                refused = _invalid_selector_result(check)
-                if refused is not None:
-                    return refused
-                if waiting.is_ambiguous(check):
-                    diagnostics = check.get("diagnostics") or {}
-                    return error_result(
-                        {
-                            "error": {
-                                "code": "selector_ambiguous",
-                                "message": (
-                                    f"selector matched {diagnostics.get('match_count')} widgets; "
-                                    "add index or narrow the selector"
-                                ),
-                                "details": {
-                                    "match_count": diagnostics.get("match_count"),
-                                    "candidates": diagnostics.get("candidates"),
-                                },
-                            }
-                        }
-                    )
-                if until in waiting.CHECK_CONDITIONS:
-                    observed = {k: v for k, v in check.items() if k != "geometry"}
-                    matched = waiting.evaluate_check(until, check)
-                else:
-                    snapshot = await ask(
-                        "qgis_snapshot_ui", {**snapshot_params, "include_main_window": True}
-                    )
-                    found, value = waiting.read_node(until, snapshot, selector)
-                    observed = {"found": found, "value": value}
-                    matched = waiting.evaluate_node(until, value, expected, found=found)
-            elif selector is not None and until in waiting.COUNT_CONDITIONS:
-                check = await ask(
-                    "qgis_check_actionability", {"selector": waiting.count_selector(selector)}
-                )
-                refused = _invalid_selector_result(check)
-                if refused is not None:
-                    return refused
-                count = waiting.count_from_check(check)
-                observed = {"count": count}
-                matched = count == expected
+            if selector is not None:
+                state = await ask("qgis_inspect_widget", {"selector": selector})
+                matched = waiting.evaluate(until, state, expected)
+                observed = _observed(what, state)
             else:
-                snapshot = await ask(
-                    "qgis_snapshot_ui", {**snapshot_params, "include_main_window": False}
-                )
-                window = waiting.read_window(until, snapshot)
-                observed = {
-                    "modal" if until.startswith("modal") else "popup": waiting.window_summary(
-                        window
-                    )
-                }
+                params = {"max_depth": 8, "include_invisible": False, "include_main_window": False}
+                window = waiting.read_window(until, await ask("qgis_snapshot_ui", params))
                 matched = waiting.evaluate_window(until, window, title_contains)
-
+                kind = "modal" if until.startswith("modal") else "popup"
+                observed = {kind: waiting.window_summary(window)}
             if matched:
                 return format_result(
                     {
@@ -166,7 +94,30 @@ async def _wait_for(
         if error_code_value(e.code) != "instance_timeout":
             raise
         return timed_out("; QGIS did not answer in the meantime, so it is busy or hung")
-    return timed_out("")
+    if selector is None:
+        return timed_out("")
+    if waiting.undecided_by_ambiguity(state, what):
+        found = waiting.ambiguity(state)
+        message = (
+            f"the selector, or the parent or window it names, matched {found['match_count']} "
+            "widgets; add index or narrow the selector"
+        )
+        return error_result(
+            {"error": {"code": "selector_ambiguous", "message": message, "details": found}}
+        )
+    reason = waiting.why_unknown(state, what)
+    return timed_out("" if reason is None else f": {reason}")
+
+
+def _observed(what: str, state: dict[str, Any]) -> dict[str, Any]:
+    """結果に添える、最後に見たもの。"""
+    if what == "count":
+        return {"count": state.get("count")}
+    if what in ("visible", "enabled", "actionable", "editable"):
+        return {k: v for k, v in state.items() if k not in ("success", "geometry")}
+    seen = waiting.read(state, what)
+    found = state.get("status") == "found"
+    return {"found": found, "value": None if seen is waiting.UNKNOWN else seen}
 
 
 def register(tool: ToolDecorator) -> None:
@@ -197,9 +148,7 @@ def register(tool: ToolDecorator) -> None:
             Field(
                 description=(
                     "対象ウィジェットの指定（qgis_click_widget と同じ形）。modal / "
-                    "modal_closed / popup / popup_closed 以外では必須。text / "
-                    "text_contains / value / checked / unchecked / row_count は "
-                    "snapshot で探すので window / class_inherits は使えない。"
+                    "modal_closed / popup / popup_closed 以外では必須。"
                 )
             ),
         ] = None,
@@ -232,8 +181,8 @@ def register(tool: ToolDecorator) -> None:
         qgis_snapshot_ui を呼び直して確かめる代わりに使う。条件は 0.25 秒ごとに
         確かめ、満たせば ok と待った秒数、最後に見たもの（observed）を返す。
         timeout_s までに満たさなければ isError と code=wait_timeout で、最後に
-        見たものを details.observed に返す。selector が複数の widget に当たって
-        1 つに決まらないと、待たずに code=selector_ambiguous（count を除く）。
+        見たものを details.observed に返す。selector が複数の見えている widget に
+        当たったままなら、code=selector_ambiguous（count を除く）。
 
         wait=false で押したボタンが窓を開く・閉じるのを待つ、処理が終わって
         ボタンが押せるようになるのを待つ、といった使い方をする。条件の意味は

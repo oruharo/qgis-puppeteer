@@ -392,10 +392,12 @@ def test_multi_instance(qgis_a, qgis_b):
 > 「消えた」「0 件」の確認がすぐ通ったりする。キーの一覧と型は
 > `qgis_puppeteer/selector_match.py` の `selector_problem` が 1 か所で持つ。
 > 「今は無い」（モーダルが無い、`root_object_name` の窓が無いなど）は誤りにしない。
-> 既定の `scope` で前に出ている窓に見つからないとき（と、探す場所が無いとき）、
-> `check_actionability` はほかの見えている窓で当たった数を `diagnostics.matches_elsewhere` に
-> 添える。部品が消えたのと、別の窓が前に出ただけで部品はまだ見えているのとを分けるため。
-> `scope` / `root_object_name` を書いたら、その範囲だけで決める。
+>
+> **同日の注（ADR-0009 D1）**: 探し方は `find_widget` 1 つにした。読み取り・確かめ・操作の前の
+> 待ちは `qgis_inspect_widget`（旧 `qgis_check_actionability`）を通り、`status`（`found` /
+> `not_found` / `ambiguous` / `elsewhere`）で答える。`elsewhere` は、前に出ている窓には無いが、
+> ほかの見えている窓にあること。`scope` / `root_object_name` を書いたら、その範囲だけで決める。
+> この ADR で `check_actionability`・`_find_in_snapshot`・`exists` と書いた所は、今はこれになる。
 
 既定 `scope="modal"` は `activeModalWidget()` を root にし、**なければ `activeWindow()` にフォールバック**する（Claude からの曖昧指定に寛容な挙動）。
 
@@ -407,9 +409,10 @@ objectName 衝突を発見不能にする落とし穴で、対応として既定
 
 - `click_widget` / `fill` などの UI 操作: `error="selector_ambiguous"` を返す
   （`error="widget_not_found"` とは別コード）
-- `check_actionability`: `exists=False` + `diagnostics.reason="selector_ambiguous"`
-- Locator (`pytest-qgis-puppeteer`): auto-wait 中に検出すると **timeout を待たず即時 abort**
-  し `SelectorAmbiguousError` を上げる（poll を続けても候補数は減らないため）
+- `inspect_widget`: `status="ambiguous"`（親や窓の指定が複数に当たったときも）
+- Locator (`pytest-qgis-puppeteer`): 操作の auto-wait 中に検出すると **timeout を待たず即時
+  abort** し `SelectorAmbiguousError` を上げる。`expect` と `wait_for_widget` は期限まで待つ
+  （前の窓が閉じきる前に次の窓が開くと、一時的に 2 つ見えるため）
 - diagnostics には `match_count` と上位 10 件の候補（class / object_name / text）
   が `candidates` として入る。失敗ログから即「何を選んでしまっていたか」が読める
 
@@ -809,11 +812,8 @@ expect(qgis.locator({"title": "エラー"})).not_.to_be_visible()
 - `to_have_value(expected)` — 入力系の値
 - `to_be_checked() / not_.to_be_checked()`
 
-selector 多重マッチ時は `Locator._wait_actionable` 同様、poll を続けず即時
-`SelectorAmbiguousError` を上げる。
-
-> `to_have_count(n)` は未実装（複数マッチ候補数の検証）。実装には
-> `_find_in_snapshot` で全マッチを返す API 拡張が必要なため、Roadmap 残し。
+selector 多重マッチは期限まで待ち、決まらなければ `SelectorAmbiguousError` を上げる
+（ADR-0009 D1）。`to_have_count(n)` だけは複数に当たってよい。
 
 ### 13. 失敗時診断バンドル
 
@@ -1689,7 +1689,8 @@ Playwright の "browser context" 相当を Qt / QGIS で実現する:
 
 → `qgis_puppeteer.selector_match` モジュールに `record_matches_selector` /
 `resolve_with_index` を切り出し、`find_widget`（live tree）と
-`_find_in_snapshot`（snapshot DFS）の両方から呼ぶ単一実装に統合。strict mode /
+`_find_in_snapshot`（snapshot DFS）の両方から呼ぶ単一実装に統合（のちに snapshot の側の
+探し方をなくした。ADR-0009 D1）。strict mode /
 `index` 解釈 / `label` / `placeholder` 等の selector 仕様が両経路で揃う。
 
 ### Locale 固定ガイダンス（ドキュメント）

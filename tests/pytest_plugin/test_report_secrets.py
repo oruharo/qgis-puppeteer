@@ -38,10 +38,11 @@ class Inner(AutomationClient):
     async def _send(self, msg):
         waiting = self._pending[msg.id]
         widget = {"class": "QLineEdit", "masked": True}
-        if msg.command == "qgis_check_actionability":
-            flags = ("exists", "visible", "enabled", "not_covered", "editable", "actionable")
-            result = {**dict.fromkeys(flags, True), "geometry": None, "widget": widget}
-            waiting.set_result(Response(id=msg.id, ok=True, result={**result, "diagnostics": {}}))
+        if msg.command == "qgis_inspect_widget":
+            flags = ("visible", "enabled", "not_covered", "editable", "actionable")
+            result = {**dict.fromkeys(flags, True), "status": "found", "count": 1}
+            result |= {"success": True, "geometry": None, "widget": widget}
+            waiting.set_result(Response(id=msg.id, ok=True, result=result))
         elif not {"value", "text"} & set(msg.params):
             waiting.set_result(Response(id=msg.id, ok=True, result={"success": True}))
         elif HOW == "ok":

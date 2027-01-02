@@ -178,8 +178,37 @@ def storage_mode(widget: Any) -> str:
     return _STORAGE_MODES.get(mode, str(mode))
 
 
-def read_value(widget: Any) -> Any:
-    """今の値を読む（``prior_value`` / ``value_after``）。対象外の widget は None。
+NO_VALUE: Any = object()
+"""値の無い部品（空の値の None と分ける）。"""
+
+
+def value_fields(widget: Any) -> dict[str, Any]:
+    """``value``・``text``・``checked``・``row_count`` のうち、部品にあるもの。
+
+    秘密の欄は ``masked: True`` だけにする（行の数は出す）。``value`` は、値を入れられる部品
+    ならその値、ほかはチェックの状態か文字。
+    """
+    fields: dict[str, Any] = {}
+    if isinstance(widget, QAbstractItemView) and widget.model() is not None:
+        fields["row_count"] = widget.model().rowCount(widget.rootIndex())
+    if is_secret_widget(widget):
+        return {**fields, "masked": True}
+    is_long_text = isinstance(widget, (QPlainTextEdit, QTextEdit))
+    text = widget.toPlainText() if is_long_text else text_of(widget)
+    if text is not None:
+        fields["text"] = text
+    if isinstance(widget, (QAbstractButton, QGroupBox, QAction)) and widget.isCheckable():
+        fields["checked"] = widget.isChecked()
+    value = read_value(widget, NO_VALUE)
+    if value is NO_VALUE:
+        value = fields.get("checked", fields.get("text", NO_VALUE))
+    if value is not NO_VALUE:
+        fields["value"] = value
+    return fields
+
+
+def read_value(widget: Any, otherwise: Any = None) -> Any:
+    """今の値を読む（``prior_value`` / ``value_after``）。対象外の widget は ``otherwise``。
 
     日付・時刻は、``set_value`` などに渡す形と同じ文字で返す。QGIS の部品の空の値
     （NULL）は None。
@@ -216,7 +245,7 @@ def read_value(widget: Any) -> Any:
         return path if len(path) > 1 else current.row()
     if isinstance(widget, (QListView, QTableView)):
         return widget.currentIndex().row()
-    return None
+    return otherwise
 
 
 def title_of(widget: Any) -> str | None:

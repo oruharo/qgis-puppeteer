@@ -930,24 +930,15 @@ selector dict の全キー。複数キー指定は AND セマンティクス。
 ただの `QWidget`・`QTabWidget`・`QScrollArea` など、Qt が決まった役割を持たせていない部品と
 QAction には `role` が無い。
 
-`object_name_re` / `title_contains` / `text_contains` / `text_re` / `role` / `attr` は、snapshot の node と
-同じ形の情報で判定する。`expect` や `wait_for_widget`（snapshot で探す）でも、`click()`
-や `fill()`（その場で探す）でも、1 つの widget に当たるかどうかは同じになる。
+操作（`click()` など）も、値の読み取り（`get_text()` など）も、確かめ（`expect`）も、MCP の
+`qgis_wait_for` も、同じ 1 つの探し方で部品を探す。読んだ部品と、操作する部品は同じになる。
 
-ただし、snapshot で探す API は `scope` と `root_object_name` を見ない。開いている
-ポップアップ・モーダル・モードレスの窓・メインウィンドウをまとめて探すので、その場で
-探す API とは候補が変わりうる。2 件以上当たっても、エラーにはせず「見つからない」扱いに
-する（`get_text()` は `None`、`expect` の `to_have_text` などは時間切れ、
-`wait_for_widget(..., visible=False)` はすぐに返る）。同じ名前の widget が別の窓にも
-あるときは、`index` を付けるか、窓の Locator からつなぐ
-（`qgis.locator({"title": ..., "scope": "any"}).locator({...})`）。
-
-`window` と `class_inherits` は snapshot の node に無い情報なので、その場で探す経路
-（操作、`close()`、`exists()` / `is_visible()` / `is_enabled()` / `count()`、`expect` の
-`to_be_visible` / `to_be_hidden` / `to_be_enabled` / `to_be_disabled` / `to_have_count`）だけで使える。snapshot で探す API（`snapshot()` /
-`get_text()` / `get_value()` / `wait_for_widget`、`expect` の `to_have_text` /
-`to_contain_text` / `to_have_value` / `to_be_checked` / `to_have_row_count`）に渡すと
-`LiveOnlySelectorError` になる（黙って当たらないのではなく）。
+既定の `scope` は、前に出ている窓だけを探す。ほかの窓にある部品を読むときは、操作と同じく
+`scope` か `root_object_name` を書くか、窓の Locator からつなぐ
+（`qgis.locator({"title": ..., "scope": "any"}).locator({...})`）。QGIS が後ろにあって、前に
+出ている窓が無いときは、読み取りと確かめは見えている窓の全部から探す（操作は探さない）。
+`wait_for_widget()` は、`scope` も `root_object_name` も書かなければ、いつも見えている窓の
+全部から探す。
 
 ```python
 # どの窓も開いていない（leftover_state の dialogs と同じ範囲）
@@ -969,12 +960,18 @@ QAction（メニューやツールバーの項目）に当たるのは、`object
 |---|---|---|
 | `scope` | str | `"modal"`（既定） / `"active_window"` / `"popup"` / `"any"` / `"modal_stack[N]"` |
 | `root_object_name` | str | トップレベル widget を `objectName()` で絞る（例: `"QgisApp"`） |
-| `index` | int | 候補が複数ある場合に何番目を採用するか |
+| `index` | int | 候補が複数ある場合に何番目を採用するか（0 から。隠れた部品も数える） |
 
 ### Strict mode
 
-`index` を指定**せず**に複数マッチした場合、`selector_ambiguous` エラーで
-fail する（黙って先頭を選ぶことはしない）。
+`index` を指定**せず**に、見えている部品が 2 つ以上当たると、`selector_ambiguous` エラーで
+fail する（黙って先頭を選ぶことはしない）。親の Locator や `root_object_name` が複数に
+当たったときも同じ。
+
+- 隠れた部品は数えない。見えているものが 1 つなら、ほかに隠れたものがあってもそれに決まる
+- 見えているものが無く、隠れたものが 1 つなら、それに決まる（操作は、見えるまで待つ）。
+  2 つ以上なら、「見えない」「0 個」の確かめは通り、操作は `selector_ambiguous`
+- `index` は、**隠れた部品も含めて**数えた番号
 
 **良くないパターン** (selector_ambiguous):
 
@@ -1000,20 +997,27 @@ qgis.locator({"class": "QPushButton", "index": 0}).click()
 object_name / text）が含まれる。例外のメッセージには上位 3 件が出て、10 件は
 例外の `last_check` から読める。
 
-### `qgis_check_actionability`（low-level RPC）
+### `qgis_inspect_widget`（部品の状態と値を読む）
 
-Locator の auto-wait は内部でこの RPC を poll している。selector が当該
-widget をどう判定したか単発で確認したい場合に直接呼べる:
+Locator の auto-wait、`expect()`、値の読み取りは、内部でこの RPC を呼んでいる。selector が
+どの部品に当たり、今どういう状態かを 1 回だけ確かめたいときに、直接呼べる：
 
 ```python
-result = qgis.call("qgis_check_actionability", {
-    "selector": {"object_name": "ok_btn"},
-})
-# {exists, visible, enabled, not_covered, editable, ...}
+state = qgis.inspect_widget({"object_name": "ok_btn"})
+# {"status": "found", "count": 1, "visible": True, "enabled": False, "not_covered": True,
+#  "editable": True, "actionable": False, "text": "OK", "value": "OK", ...}
 ```
 
-`expect()` の `to_be_visible()` / `to_be_enabled()` も同 RPC を再利用しており、
-selector ambiguous は即時 abort される。MCP では同じ名前のツール `qgis_check_actionability` で読める。
+| `status` | 意味 |
+|---|---|
+| `found` | 1 つに決まった。`visible` / `enabled` / `not_covered` / `editable` / `actionable` と、部品にあれば `value` / `text` / `checked` / `row_count` |
+| `not_found` | どこにも無い（`diagnostics.reason` に理由） |
+| `ambiguous` | 複数に当たった。親や窓の指定が複数に当たったときも（`diagnostics.candidates` に候補） |
+| `elsewhere` | 前に出ている窓には無いが、ほかの見えている窓にある（`diagnostics.elsewhere` に窓） |
+
+`count` は、当たった見えている部品の数。`operation="fill"` などを付けると、`actionable` は
+その操作の条件で決まる（省くと `click`）。`snapshot=True` で、部品の写し（`qgis_snapshot_ui` の
+1 つ分）も返る。MCP では同じ名前のツールで読める。
 
 ### `qgis_click_widget` / 値の操作（`qgis_fill` / `qgis_select` / `qgis_check` / `qgis_uncheck` / `qgis_set_value`）/ `qgis_close_widget` のエラーコード
 
@@ -1038,7 +1042,7 @@ timeout まで試し直す（待てば直る理由、`qgis_puppeteer.waiting.RET
 | `error` コード | 発生 RPC | 意味 | Locator での扱い |
 |---|---|---|---|
 | `widget_not_found` | すべて | scope 内に該当 widget が無い | 現れるのを待って poll を継続、timeout で `WidgetNotActionableError` |
-| `selector_ambiguous` | すべて | 複数マッチ + `index` 未指定（strict mode） | poll を続けず即 `SelectorAmbiguousError` |
+| `selector_ambiguous` | すべて | 見えている部品が複数当たった + `index` 未指定（strict mode） | 操作は待たずに `SelectorAmbiguousError`（`expect` は期限まで待つ） |
 | `invalid_selector` | すべて | selector の書き間違い（`message` にどこか） | Locator を作るときに `InvalidSelectorError` |
 | `widget_not_visible` | `set_value` 以外 | 見えていない（別のタブ・隠れたパネルや窓）。人には触れない | 待つ |
 | `widget_covered` | `set_value` 以外 | モーダルの窓が開いていて、その裏にある（`covered_by` に窓） | 待つ |
@@ -1271,7 +1275,7 @@ expect(layers).not_.to_be_checked(cell={"path": ["道路", "国道"]})
   （`QAction.trigger()` では返らないので、選んだ項目で分岐する処理が進まない）。
   下位メニューを持つ項目なら、それが開く
 - 項目の文言は、`&` と末尾の `(&N)` を除いても当てる（`"削除"` で「削除(&D)」に
-  当たる。snapshot 経由の `wait_for_widget` でも同じ）
+  当たる）
 - メニューを開く操作そのものが `exec()` で止まるので、開くほうは `wait=False` で
   行う。右クリックの操作は無いので、右クリックのメニューは `qgis_execute_python`
   のコードの中で `QTimer.singleShot(0, ...)` と積んで `QContextMenuEvent` を送る
@@ -1298,7 +1302,7 @@ qgis.locator({"scope": "popup", "class": "QAction", "text": "削除"}).click()
 
 | したいこと | pytest | MCP |
 |---|---|---|
-| 開いている窓の一覧 | `qgis.snapshot_ui()` の `visible_dialogs`（モードレス）と `active_modal` | `qgis_snapshot_ui` の同じ項目 |
+| 開いている窓の一覧 | `qgis.snapshot_ui()` の `visible_dialogs`（モードレスのダイアログ）・`other_windows`（ダイアログでない窓）・`active_modal` | `qgis_snapshot_ui` の同じ項目 |
 | 題名で、モーダルが開くのを待つ | `qgis.wait_for_modal("保存")`（部分一致。題名を問わないなら `""`） | `qgis_wait_for(until="modal", title_contains="保存")` |
 | 題名で、モードレスの窓が開くのを待つ | `qgis.wait_for_widget({"title": "道路 - 地物属性", "scope": "any"})`（題名は完全一致） | `qgis_wait_for(until="visible", selector={"title": "道路 - 地物属性", "scope": "any"})` |
 | モーダルが閉じるのを待つ | `qgis.wait_for_modal_closed()` | `qgis_wait_for(until="modal_closed")` |
@@ -1523,14 +1527,15 @@ qgis.locator({"object_name": "slidePanel"}, stable=True).click()
 
 | メソッド | 戻り値 |
 |---|---|
-| `exists()` | bool |
+| `exists()` | bool — 当たる widget があるか（隠れていても、複数でもよい） |
 | `is_visible()` | bool |
 | `is_enabled()` | bool |
 | `count()` | int — selector に当たる見えている widget の数 |
 
 `count()` は待たずに 1 回だけ数え、当たらなければ 0 を返す（既定の `scope` で、前に出て
 いる窓に 1 つも無ければ、ほかの見えている窓から数える）。2 件以上に当たっても
-`SelectorAmbiguousError` にしない。数え方は `expect(...).to_have_count(n)` と同じ
+`SelectorAmbiguousError` にしない（親や窓の指定が複数に当たって、どの中を数えるか決まらない
+ときは別）。数え方は `expect(...).to_have_count(n)` と同じ
 （見えていない widget は数えない。`index` は無視する）。`to_have_count` は数が合うまで
 待ち、`count()` は今の数を読む:
 
@@ -1541,26 +1546,28 @@ forms.close()
 expect(forms).to_have_count(0)
 ```
 
-### 値取得（snapshot ベース）
+### 値取得（wait なし）
 
 | メソッド | 戻り値 |
 |---|---|
-| `get_text()` | str or None — 主に QPushButton / QLabel / QLineEdit |
-| `get_value()` | Any — widget 種別ごとの「現在値」を推定 |
-| `snapshot()` | dict or None — selector に最初にマッチする node |
+| `get_text()` | str or None — ボタン・ラベル・入力欄などの文字 |
+| `get_value()` | Any — 部品の種類ごとの「今の値」 |
+| `snapshot()` | dict or None — この部品と、その中の見えている部品の写し |
 
-`get_value()` の優先順:
+部品が見つからないとき、値や文字の無い部品、パスワード欄は `None`。複数に当たって 1 つに
+決まらなければ `SelectorAmbiguousError`（`is_visible()` / `is_enabled()` も同じ）。隠れた部品の
+値も読める。
 
-1. `value`（QSpinBox / QDoubleSpinBox、日付・時刻の欄。日付は `yyyy-MM-dd`、時刻は
-   `HH:mm:ss`、日時は `yyyy-MM-ddTHH:mm:ss` の文字で、QGIS の欄の NULL は `None`。
-   秒を表示しない欄でも、欄が持つ秒が入る）
-2. `current_text`（QComboBox）
-3. `checked`（QCheckBox / QRadioButton / チェックできるボタンと QGroupBox）
-4. `current_index`（QTabWidget）
-5. `text`（その他）
+`get_value()` が返すもの：
 
-リスト・表・ツリーはどれにも当たらないので `None` になる。選んでいる行は `snapshot()` の
-`current_row`（リスト）/ `current`（表・ツリー）で見る。
+- 入力欄：文字。`QgsFileWidget` はパス
+- QSpinBox / QDoubleSpinBox：数
+- 日付・時刻の欄：日付は `yyyy-MM-dd`、時刻は `HH:mm:ss`、日時は `yyyy-MM-ddTHH:mm:ss` の文字。
+  QGIS の欄の NULL は `None`。秒を表示しない欄でも、欄が持つ秒が入る
+- QComboBox：選んでいる項目の文字。QTabWidget：選んでいるタブの番号
+- QCheckBox / QRadioButton / チェックできるボタンと QGroupBox：付いているか
+- リスト・表・ツリー：選んでいる行の番号（無ければ -1。ツリーの子の行は番号の list）
+- その他：文字（ラベル、ボタンなど）
 
 ### リスト・表・ツリーの中身
 
@@ -1739,34 +1746,25 @@ expect(qgis.locator({"object_name": "status"})).to_have_text("Done", timeout_s=1
 | `to_have_text(s)` | `get_text()` 完全一致 |
 | `to_contain_text(s)` | `get_text()` 部分一致 |
 | `to_have_value(v)` | `get_value()` 一致 |
-| `to_be_checked()` | チェックが付いている（snapshot の `checked`）。`cell=` で表・ツリーの行のチェック（上の「行のチェックを付け外す」） |
+| `to_be_checked()` | チェックが付いている。`cell=` で表・ツリーの行のチェック（上の「行のチェックを付け外す」） |
 | `to_have_count(n)` | selector に当たる見えている widget の数 |
-| `to_have_row_count(n)` | 表・ツリー・リストの行の数（snapshot の `row_count` で、100 行の上限は効かない。ツリーは一番上の段の数） |
+| `to_have_row_count(n)` | 表・ツリー・リストの行の数（全体の数。ツリーは一番上の段の数） |
 
-`to_be_disabled()` と `not_.to_be_enabled()` は widget があることも要る。selector に
-当たる widget が無ければ満たさず、現れて無効になるのを待ち、時間切れなら最後の
-`check_actionability` の結果（`exists: False`）を載せて失敗する（Playwright の
-`toBeDisabled` と同じ）。`to_be_hidden()` / `not_.to_be_visible()` は widget が無くても満たす。
+`to_be_hidden()` / `not_.to_be_visible()` は、widget が無くても満たす。ほかは、否定形も含めて、
+widget があることと、その値があることを要る。たとえば `not_.to_have_text("x")` や
+`to_be_disabled()` は、widget が無ければ満たさず、現れるのを待つ。`not_.to_be_checked()` は、
+チェックの状態が無い部品（ラベル、チェックできないボタンや枠）では満たさない。時間切れの
+メッセージに、値が無い理由と、最後に見た状態（`qgis_inspect_widget` の結果）が載る。
 
-既定の `scope` は、前に出ている窓（モーダル、無ければアクティブな窓）だけを探す。別の窓が前に
-出ただけで、まだ見えている部品を「消えた」としないように、そこに無ければほかの見えている窓も
-見て、どこにも当たらないときだけ `to_be_hidden()` と `to_have_count(0)` を満たす
-（`qgis_wait_for` の `hidden` と `count` も同じ）。ほかの窓に残っていれば、
-`check_actionability` の `diagnostics` に数（`matches_elsewhere`）・窓（`elsewhere`）・理由
-（`hint`）が入る。1 つの窓の中だけを確かめるなら、`scope` か `root_object_name` を書く。
-`"modal"` / `"active_window"` と書いても、モーダルもアクティブな窓も無いとき（QGIS が後ろに
-あるなど）は探す場所が無いので、見えている窓の全部で決める。
+別の窓が前に出ただけで、まだ見えている部品を「消えた」としない。前に出ている窓に無くても、
+ほかの見えている窓にあれば、どの確かめも満たさず、メッセージに「ほかの窓にある」と出る
+（`status` が `elsewhere`。`to_have_count` は、その窓の数で決める）。その部品を確かめるなら、
+`scope` か `root_object_name` を書く。`qgis_wait_for` も同じ。
 
-値を見るマッチャ（`to_have_text` / `to_contain_text` / `to_have_value` / `to_be_checked` /
-`to_have_row_count`）も、否定形を含めて widget があることを要る。たとえば
-`not_.to_have_text("x")` や `not_.to_be_checked()` は、snapshot に widget が無ければ
-満たさず、現れるのを待つ。時間切れのメッセージには `found: False` が載る。
-`to_be_checked()` はチェックの状態があることも要る。ラベルや、チェックできないボタン・枠は、
-`not_` を付けても満たさない。
-
-`not_` プロパティで否定形（「~でなくなるまで待つ」）。selector 多重マッチ時は
-`SelectorAmbiguousError` で即 abort（`Locator` の auto-wait と同じ挙動）。
-`to_have_count` だけは複数に当たる selector でよい（数えるのが目的なので）。
+`not_` プロパティで否定形（「~でなくなるまで待つ」）。複数の見えている部品に当たっている間は、
+どの確かめも満たさずに待つ（前の窓が閉じきる前に次の窓が開くと、一時的に 2 つ見えるため）。
+期限まで決まらなければ `SelectorAmbiguousError`。`to_have_count` だけは複数に当たる selector で
+よい（数えるのが目的なので）。
 
 窓が出る・消える・1 つも無くなるのを待つ:
 
@@ -3251,7 +3249,7 @@ QGIS が複数あると `instance_ambiguous`）。
 | | `qgis_set_value` | プログラムから値を入れる（前提を作るとき専用。アプリは人が操作したときのようには反応しない） |
 | | `qgis_read_rows` | 表・ツリー・リストの行を読む（snapshot の 100 行の上限なし。`cell` で 1 つのセル） |
 | | `qgis_close_widget` | widget の窓を、人が × を押したときと同じく閉じる |
-| | `qgis_check_actionability` | 操作できる状態か（在るか、見えるか、有効か、モーダルに隠れていないか、値を入れられるか）を待たずに読む |
+| | `qgis_inspect_widget` | 部品の状態（在るか、見えるか、有効か、モーダルに隠れていないか、操作できるか）と値を待たずに読む |
 | | `qgis_wait_for` | widget が見える・押せるようになる、文字や値が変わる、モーダルの窓やポップアップのメニューが出る・閉じる、を待つ（[MCP の操作記録](#mcp-recording) に pytest での書き方） |
 | ダイアログ（[Dialog handler](#dialog-handler)） | `qgis_register_dialog_handler` | モーダルの窓が出たときの自動の答えを登録する |
 | | `qgis_unregister_dialog_handler` / `qgis_list_dialog_handlers` / `qgis_clear_dialog_handlers` | 名前で外す / 一覧 / 全部外す |
@@ -3296,7 +3294,7 @@ QGIS を操作するメソッドは `instance=` で宛先の QGIS を選べる�
 | | `blur(selector)` | 欄を離れる |
 | | `read_rows(selector)` | 表・ツリー・リストの行を読む（[表の行を全部読む](#表の行を全部読むread_rows)） |
 | | `close_widget(selector)` | widget の窓を × と同じく閉じる |
-| | `check_actionability(selector)` | 操作できる状態か（見えているか、有効か、覆われていないか…）を読む |
+| | `inspect_widget(selector)` | 部品の状態（見えているか、有効か、操作できるか…）と値を読む |
 | | `wait_for_widget(selector, *, visible=True)` | widget が見える（見えない）ようになるまで待つ |
 | | `wait_for_modal(title_contains)` / `wait_for_modal_closed()` | モーダルの窓が出る / 閉じるまで待つ（[窓を待つ](#窓ダイアログを待つ)） |
 | | `wait_for_popup(title_contains)` / `wait_for_popup_closed()` | ポップアップのメニューが出る / 閉じるまで待つ（[ポップアップのメニュー](#ポップアップのメニューqmenuexec)） |
@@ -3749,8 +3747,8 @@ client は起動時点で identity を取得できず当て推量に頼ってい
 
 **症状**: `SelectorAmbiguousError: Selector ... matched N widgets.`
 
-**原因**: 複数 widget にマッチする selector を `index` 未指定で渡した
-（strict mode が既定有効）。
+**原因**: 見えている複数の widget（か、親・窓の指定が複数の widget）に当たる selector を、
+`index` 未指定で渡した（strict mode が既定有効）。
 
 **対処**:
 
@@ -3765,7 +3763,7 @@ client は起動時点で identity を取得できず当て推量に頼ってい
 **症状**: `error: "widget_not_found"` が返る。pytest の `qgis.click_widget()` /
 `qgis.fill()` などの値の操作では `WidgetOperationError`（`e.error == "widget_not_found"`）。
 Locator の操作は見つかるまで待つので、時間切れの `WidgetNotActionableError`
-（`last_check` の `exists=False`）になる
+（`last_check` の `status` が `not_found`）になる
 
 **原因**: scope 内に該当 widget が無い、または selector の値の typo（キーの typo は
 `invalid_selector` になる）。
@@ -3791,7 +3789,7 @@ Locator の操作は見つかるまで待つので、時間切れの `WidgetNotA
    auto-wait で enabled になるのを待つ（既定 5s）
 2. 待っても enabled にならない場合は **前提条件が欠けている**ので、UI フロー
    を見直す（必須項目の入力、別 widget の先行操作 等）
-3. `qgis_check_actionability` を 1 回呼んで `{enabled: bool, ...}` を確認すると
+3. `qgis_inspect_widget` を 1 回呼んで `{enabled: bool, ...}` を確認すると
    切り分けが速い
 4. snapshot の各ノードに `enabled` フィールドが入っているので
    `qgis_snapshot_ui` で全体を見渡すのも有効
@@ -4024,10 +4022,11 @@ try:
     qgis.locator({"object_name": "btn"}).click()
 except WidgetNotActionableError as e:
     print(e.last_check)
-    # exists / visible / enabled / not_covered / editable のどれが False かが分かる
+    # status / visible / enabled / not_covered / editable から、何が足りないかが分かる
 ```
 
-- `exists=False` → selector が間違っている
+- `status` が `not_found` → selector が間違っている
+- `status` が `elsewhere` → 前に出ている窓ではない。`scope` か `root_object_name` を足す
 - `visible=False` → 親 widget が hidden、または別タブにある
 - `enabled=False` → 前段の入力で valid 状態にする必要あり
 - `not_covered=False` → 別のモーダルが被っている（Dialog handler 検討）

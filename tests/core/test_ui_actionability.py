@@ -1,7 +1,7 @@
 """人にできない操作を Worker で断る（ADR-0007 D2.3・D2.4・D5）。
 
 見えない部品・モーダルの裏の部品には、MCP から呼んでも値が入らず、押せない。
-``qgis_check_actionability`` と操作の直前の確かめは同じ判断をする。``wait=False`` で
+``qgis_inspect_widget`` と操作の直前の確かめは同じ判断をする。``wait=False`` で
 積んだ処理は、実行するときにもう一度確かめる。部品と合わない値の操作は
 ``wrong_method``。状況作りの ``set_value`` は、見えない部品にも入る。
 ``qgis.PyQt`` が import できる環境（QGIS の Python、``scripts/qt_tests.py``）で
@@ -24,10 +24,10 @@ QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 from qgis_puppeteer.qgis_tools import exception_recorder, queued  # noqa: E402
 from qgis_puppeteer.qgis_tools.ui import (  # noqa: E402
     check,
-    check_actionability,
     click_widget,
     close_widget,
     fill,
+    inspect_widget,
     is_not_covered_by_modal,
     select,
     set_value,
@@ -110,11 +110,11 @@ def test_a_widget_on_a_hidden_tab_is_not_filled_or_clicked(host: Any) -> None:
     assert clicked["error"] == "widget_not_visible"
     assert edit.text() == ""
     assert pressed == []
-    assert check_actionability(_sel("edit"))["visible"] is False
-    assert check_actionability(_sel("edit"), operation="fill")["actionable"] is False
+    assert inspect_widget(_sel("edit"))["visible"] is False
+    assert inspect_widget(_sel("edit"), operation="fill")["actionable"] is False
 
     # 状況作りは見えるかを確かめない（見えていないタブの欄に前提を入れる、D5）
-    assert check_actionability(_sel("edit"), operation="set_value")["actionable"] is True
+    assert inspect_widget(_sel("edit"), operation="set_value")["actionable"] is True
     result = set_value(_sel("edit"), "x")
     assert result["success"] is True
     assert result["operation"] == "set_value"
@@ -133,7 +133,7 @@ def test_a_widget_behind_a_modal_is_refused_with_the_modal_named(host: Any) -> N
     assert edit.text() == ""
     assert click_widget(_sel("edit"))["error"] == "widget_covered"
     assert close_widget(_sel("edit"))["error"] == "widget_covered"
-    check = check_actionability(_sel("edit"))
+    check = inspect_widget(_sel("edit"))
     assert check["not_covered"] is False
     assert check["actionable"] is False
 

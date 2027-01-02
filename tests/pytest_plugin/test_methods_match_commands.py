@@ -31,7 +31,7 @@ KNOWN = {
     "qgis_screenshot": {"overwrite"},  # いつも上書きする
     "qgis_render_map": {"overwrite"},
     "qgis_read_rows": {"cell"},  # read_cell にある
-    "qgis_check_actionability": {"operation"},
+    "qgis_inspect_widget": {"operation"},
     "qgis_register_dialog_handler": {"action", "name", "once"},
     "test.signal_spy_start": {"signal"},  # signal_name
     "test.wait_for_signal": {"signal"},

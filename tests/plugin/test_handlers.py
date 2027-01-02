@@ -106,7 +106,7 @@ def _install_fake_tools() -> dict[str, Any]:
     ui.blur = _CallRecorder({"success": True, "left": True})
     ui.close_widget = _CallRecorder({"success": True})
     ui.read_rows = _CallRecorder({"success": True, "rows": []})
-    ui.check_actionability = _CallRecorder({"actionable": True})
+    ui.inspect_widget = _CallRecorder({"actionable": True})
 
     dialog_handler_tools = types.ModuleType("qgis_puppeteer.qgis_tools.dialog_handler_tools")
     dialog_handler_tools.register_dialog_handler = _CallRecorder({"success": True})
@@ -507,20 +507,22 @@ class TestUiHandlers:
         _, kwargs = fake_tools["ui"].set_value.calls[0]
         assert kwargs == {"wait": True, "verify": True, "cell": cell}
 
-    def test_check_actionability_forwards_selector_and_iface(
-        self, fake_tools: dict[str, Any]
-    ) -> None:
+    def test_inspect_widget_forwards_selector_and_iface(self, fake_tools: dict[str, Any]) -> None:
         build_handlers = _import_build_handlers()
         iface = object()
         handlers = build_handlers(iface)
         selector = {"object_name": "ok_button", "scope": "modal"}
-        result = handlers["qgis_check_actionability"]({"selector": selector})
+        result = handlers["qgis_inspect_widget"]({"selector": selector})
         assert result == {"actionable": True}
-        args, kwargs = fake_tools["ui"].check_actionability.calls[0]
+        args, kwargs = fake_tools["ui"].inspect_widget.calls[0]
         assert args == (selector, iface)
-        assert kwargs == {"operation": None}
-        handlers["qgis_check_actionability"]({"selector": selector, "operation": "set_value"})
-        assert fake_tools["ui"].check_actionability.calls[1][1] == {"operation": "set_value"}
+        assert kwargs == {"operation": None, "snapshot": False}
+        params = {"selector": selector, "operation": "set_value", "snapshot": True}
+        handlers["qgis_inspect_widget"](params)
+        assert fake_tools["ui"].inspect_widget.calls[1][1] == {
+            "operation": "set_value",
+            "snapshot": True,
+        }
 
 
 # ==============================================================
@@ -665,7 +667,7 @@ class TestUnknownParameters:
             ("qgis_canvas_mouse", "steps"),
             ("qgis_canvas_mouse", "delta"),
             ("qgis_read_rows", "max_rows"),
-            ("qgis_check_actionability", "operation"),
+            ("qgis_inspect_widget", "operation"),
         }
         used = _read_by_handlers()
         for name, command in COMMANDS.items():
@@ -771,7 +773,7 @@ class TestHandlerInventory:
             "qgis_blur",
             "qgis_close_widget",
             "qgis_read_rows",
-            "qgis_check_actionability",
+            "qgis_inspect_widget",
             # dialog handler
             "qgis_register_dialog_handler",
             "qgis_unregister_dialog_handler",

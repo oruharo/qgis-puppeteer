@@ -24,7 +24,7 @@ def results() -> dict[str, Any]:
         """
 from qgis.PyQt.QtWidgets import QWidget, QVBoxLayout
 from qgis.gui import QgsFileWidget
-from qgis_puppeteer.qgis_tools.ui import check_actionability, fill, set_value
+from qgis_puppeteer.qgis_tools.ui import inspect_widget, fill, set_value
 
 host = QWidget()
 host.setObjectName("host")
@@ -71,7 +71,7 @@ widgets["folder"].setUseLink(False)
 # 有効なまま。それでも断ること
 widgets["open"].setReadOnly(True)
 RESULT["readonly"] = set_value(sel("open"), "/x")
-RESULT["readonly_editable"] = check_actionability(sel("open"))["editable"]
+RESULT["readonly_editable"] = inspect_widget(sel("open"))["editable"]
 widgets["open"].setReadOnly(False)
 
 def find(node, name):

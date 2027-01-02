@@ -48,10 +48,15 @@ from qgis_puppeteer.deadline import Deadline
 from qgis_puppeteer.hub_file import resolve_hub_file_path
 from qgis_puppeteer.hub_state import select_by_selector
 from qgis_puppeteer.protocol import ErrorCode, RejectedRegistration, Role, error_code_value
-from qgis_puppeteer.selector_match import find_in_snapshot as _find_in_snapshot
-from qgis_puppeteer.waiting import evaluate_window, read_window
+from qgis_puppeteer.selector_match import check_selector
+from qgis_puppeteer.waiting import (
+    evaluate,
+    evaluate_window,
+    read_window,
+    undecided_by_ambiguity,
+)
 
-from pytest_qgis_puppeteer._asking import NoAnswerError, ask
+from pytest_qgis_puppeteer._asking import NoAnswerError, ambiguous_error, ask
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -239,6 +244,17 @@ def _with_wait(params: dict[str, Any], wait: bool) -> dict[str, Any]:
     記録された操作の形でも、変わらないように）。
     """
     return params if wait else {**params, "wait": False}
+
+
+def _in_any_window(selector: dict[str, Any]) -> dict[str, Any]:
+    """探す窓を書いていない selector を、見えている窓の全部から探す形にする。"""
+    chain = selector.get("_scope_chain") or []
+    outermost = chain[0] if chain else selector
+    if "scope" in outermost or "root_object_name" in outermost:
+        return selector
+    if chain:
+        return {**selector, "_scope_chain": [{**outermost, "scope": "any"}, *chain[1:]]}
+    return {**selector, "scope": "any"}
 
 
 def _absolute_path(path: str) -> str:
@@ -1675,22 +1691,32 @@ class E2EAutomationClient:
     def _resolve_instance(self, instance: str | None) -> str | None:
         return instance if instance is not None else self._default_instance
 
-    def check_actionability(
+    def inspect_widget(
         self,
         selector: dict[str, Any],
         *,
         operation: str | None = None,
+        snapshot: bool = False,
         instance: str | None = None,
         timeout_s: float | None = None,
     ) -> dict[str, Any]:
-        """`qgis_check_actionability` を呼ぶ。
+        """部品を 1 つ探し、今の状態と値をまとめて読む（``qgis_inspect_widget``、ADR-0009 D1）。
 
-        ADR-0002 §8.3 の auto-wait 用 1-shot 判定。返り値は
-        `{exists, visible, enabled, not_covered, editable, actionable, widget, diagnostics}`。
-        ``actionable`` は ``operation``（``"click"`` / ``"fill"`` / ``"set_value"`` など。
-        省くと ``"click"``）を Worker が操作の直前に確かめるのと同じ条件で決める。
-        通常はこれを直接呼ばず `Locator` 経由で auto-wait する。``timeout_s`` は
-        :meth:`call` と同じ。
+        待たない。ふつうは `Locator` と ``expect`` を使う。
+
+        Args:
+            operation: ``actionable`` を決める操作（``"click"`` / ``"fill"`` /
+                ``"set_value"`` など。省くと ``"click"`` の条件）。Worker が操作の直前に
+                確かめるのと同じ条件。
+            snapshot: その部品の写し（:meth:`snapshot_ui` の 1 つ分）も ``snapshot`` に入れる。
+            timeout_s: :meth:`call` と同じ。
+
+        Returns:
+            ``status``（``found`` / ``not_found`` / ``ambiguous`` / ``elsewhere``）・
+            ``count``（当たった、見えている数）・``actionable``。``found`` なら ``widget``・
+            ``visible``・``enabled``・``not_covered``・``editable``・``geometry`` と、部品に
+            あれば ``value``・``text``・``checked``・``row_count``・``masked``。見つからない
+            理由や候補は ``diagnostics``。
 
         Raises:
             QgisCommandError: selector の書き間違い（``error`` が ``"invalid_selector"``）。
@@ -1698,9 +1724,11 @@ class E2EAutomationClient:
         params: dict[str, Any] = {"selector": selector}
         if operation is not None:
             params["operation"] = operation
+        if snapshot:
+            params["snapshot"] = True
         return _checked(
-            "qgis_check_actionability",
-            self.call("qgis_check_actionability", params, instance=instance, timeout_s=timeout_s),
+            "qgis_inspect_widget",
+            self.call("qgis_inspect_widget", params, instance=instance, timeout_s=timeout_s),
         )
 
     def canvas_mouse(
@@ -1966,39 +1994,39 @@ class E2EAutomationClient:
     ) -> dict[str, Any]:
         """selector に一致するウィジェットが指定の可視状態になるまで poll。
 
-        実装は `snapshot_ui(include_main_window=True)` を取って tree を
-        再帰的に探索する（Worker 側に「selector で 1 つ describe する」
-        専用 handler が無いため）。selector は `class` / `object_name` /
-        `text` / `title` を AND 条件で見る（`qgis_tools.ui.find_widget` の subset）。
+        ``scope`` も ``root_object_name`` も書かなければ、見えている窓の全部から探す
+        （``Locator`` は、前に出ている窓だけを探す）。
 
         Args:
             visible: True なら可視で見つかるまで待つ。False なら非表示
                 または非存在になるまで待つ。
 
         Returns:
-            条件成立時に見つけたウィジェット辞書（snapshot 上の node）。
-            `visible=False` で見えなくなった場合は空 dict を返す。
+            見つけたウィジェットの写し（:meth:`snapshot_ui` の 1 つ分と同じ形）。
+            ``visible=False`` なら空の dict。
 
         Raises:
+            InvalidSelectorError: selector の書き間違い。
+            SelectorAmbiguousError: ``timeout_s`` たっても、複数に当たったままだった。
             TimeoutError: 条件成立前に `timeout_s` を超えた。
         """
+        check_selector(selector)
+        wanted = _in_any_window(selector)
         deadline = Deadline(timeout_s)
         failure = f"Widget matching {selector!r} did not reach visible={visible}"
+        state: dict[str, Any] = {}
         for _ in deadline.polls(poll_interval_s):
-            snap = self._answer(
-                lambda wait: self.snapshot_ui(
-                    include_main_window=True, instance=instance, timeout_s=wait
+            state = self._answer(
+                lambda wait: self.inspect_widget(
+                    wanted, snapshot=visible, instance=instance, timeout_s=wait
                 ),
                 deadline,
                 failure,
             )
-            found = _find_in_snapshot(snap, selector)
-            if visible:
-                if found is not None and found.get("visible", True):
-                    return found
-            else:
-                if found is None or not found.get("visible", True):
-                    return found or {}
+            if evaluate("visible" if visible else "hidden", state):
+                return state["snapshot"] if visible else {}
+        if undecided_by_ambiguity(state, "visible"):
+            raise ambiguous_error(selector, state)
         raise TimeoutError(f"{failure} within {timeout_s}s")
 
     def wait_for_project_loaded(

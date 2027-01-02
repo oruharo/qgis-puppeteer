@@ -116,6 +116,10 @@ class QWidget(QObject):
         self.shown, self.takes = visible, takes
         self.events: list[tuple[str, tuple[int, int]]] = []
 
+    def geometry(self) -> Any:
+        sizes = {"x": self.x, "y": self.y, "width": self.w, "height": self.h}
+        return SimpleNamespace(**{name: lambda n=n: n for name, n in sizes.items()})
+
     def isWindow(self) -> bool:  # noqa: N802 - Qt の名前
         return self._parent is None or isinstance(self, QDialog)
 

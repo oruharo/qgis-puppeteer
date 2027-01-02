@@ -76,6 +76,7 @@ QT_TEST_FILES = [
     "tests/core/test_dialog_handler_buttons.py",
     "tests/core/test_key_state_integration.py",
     "tests/core/test_ui_front_window.py",
+    "tests/core/test_one_search.py",
     "tests/core/test_ui_item_choice.py",
     "tests/core/test_ui_press_points.py",
     "tests/core/test_ui_secret_fields.py",

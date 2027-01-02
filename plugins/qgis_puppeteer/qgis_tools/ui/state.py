@@ -8,7 +8,6 @@ from typing import Any
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
-    QAction,
     QApplication,
     QTableView,
     QTreeView,
@@ -16,12 +15,8 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from qgis_puppeteer.qgis_tools.qt_objects import real
-from qgis_puppeteer.qgis_tools.ui.describe import action_hosts
 from qgis_puppeteer.qgis_tools.ui.find import (
-    collect_candidates,
     find_widget,
-    find_widget_within,
-    front_window,
     is_not_covered_by_modal,
 )
 from qgis_puppeteer.qgis_tools.ui.widget import (
@@ -33,12 +28,11 @@ from qgis_puppeteer.qgis_tools.ui.widget import (
     is_secret_widget,
     widget_summary,
 )
-from qgis_puppeteer.waiting import count_selector
 
-# 操作の直前に Worker が確かめる条件（ADR-0007 D2.3）。名前は ``_actionability`` の鍵。
-# ``check_actionability`` の ``actionable`` も ``"click"`` の条件で決めるので、Locator が
+# 操作の直前に Worker が確かめる条件（ADR-0007 D2.3）。名前は ``actionability`` の鍵。
+# ``qgis_inspect_widget`` の ``actionable`` も同じ条件で決めるので、Locator が
 # 待ち終えたあとに Worker が別の理由で断るのは、その間に状態が変わったときだけになる。
-_REQUIREMENTS: dict[str, tuple[str, ...]] = {
+REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "click": ("visible", "not_covered", "enabled"),
     "close": ("visible", "not_covered", "enabled"),
     "fill": ("visible", "not_covered", "enabled", "editable"),
@@ -75,7 +69,7 @@ _BLOCKED: dict[str, tuple[str, str, str | None]] = {
 
 
 def resolve_actionable_widget(selector: dict, *, operation: str) -> tuple[Any, dict | None]:
-    """selector を解決し、``operation`` の条件（``_REQUIREMENTS``）を確かめる。
+    """selector を解決し、``operation`` の条件（``REQUIREMENTS``）を確かめる。
 
     `find_widget` 失敗時のエラーコード変換（``selector_ambiguous`` /
     ``invalid_selector`` / ``widget_not_found``）と、:func:`blocked_result` の確かめをまとめる。
@@ -113,8 +107,8 @@ def blocked_result(widget: Any, operation: str) -> dict | None:
     呼ぶ（前に積んだ処理が ``exec()`` のダイアログを開いていることがある）。
     満たしていれば None。
     """
-    state = _actionability(widget)
-    for name in _REQUIREMENTS[operation]:
+    state = actionability(widget)
+    for name in REQUIREMENTS[operation]:
         if state[name]:
             continue
         code, message, hint = _BLOCKED[name]
@@ -146,10 +140,10 @@ def recheck_then(widget: Any, operation: str, fn: Callable[[], Any]) -> Callable
     return run
 
 
-def _actionability(widget: Any) -> dict[str, bool]:
+def actionability(widget: Any) -> dict[str, bool]:
     """``widget`` が見えているか・覆われていないか・有効か・書き込めるか。
 
-    ``check_actionability`` と :func:`blocked_result` が同じ判断をするための 1 か所。
+    ``qgis_inspect_widget`` と :func:`blocked_result` が同じ判断をするための 1 か所。
     QAction は QWidget でないので isVisible/isEnabled が無いことがある。
     """
     try:
@@ -273,197 +267,6 @@ def disabled_row(view: QAbstractItemView, index: Any) -> dict | None:
 def item_refused(widget: Any, error: str, message: str) -> dict:
     """人には選べない項目・タブ（無効・隠れている）。待てば直る（D2.5）。"""
     return {"success": False, "error": error, "message": message, "widget": widget_summary(widget)}
-
-
-def check_actionability(selector: dict, iface: Any = None, *, operation: str | None = None) -> dict:
-    """Evaluate all actionability checks for a selector in a single round-trip.
-
-    ADR-0002 §8.3 / §11.2 で要求される auto-wait 用の判定をまとめる。Client が
-    各項目を個別 RTT で poll するのを避け、Worker 側で 1 コマンドに集約する。
-
-    Args:
-        selector: See ``find_widget``.
-        iface: Unused; kept for handler signature consistency.
-        operation: ``actionable`` をどの操作の条件で決めるか（``"click"`` / ``"fill"`` /
-            ``"set_value"`` など。``_REQUIREMENTS``）。省くと ``"click"``。操作の直前の
-            Worker の確かめと同じ条件なので、Locator は操作ごとにこれで待つ。
-
-    Returns:
-        Dictionary:
-            - exists: 候補が見つかったか。
-            - visible: ``widget.isVisible()``（exists=False のときは False）。
-            - enabled: ``widget.isEnabled()``（同上）。
-            - not_covered: 上にモーダルが被っていないか
-              （active_modal が無いか、見つかった widget が active_modal の
-              子孫であれば True）。
-            - editable: ``widget.isReadOnly()`` が False（または `isReadOnly`
-              を持たない widget）。`fill()` / `select()` 系操作の前に確認する用途。
-              `click()` 系は editable を要求しないので `actionable` には含めない。
-            - actionable: ``operation`` の条件をすべて満たせば True。``"click"`` は
-              ``visible`` / ``enabled`` / ``not_covered``、値の操作は ``editable`` も要る。
-              ``"set_value"`` は ``visible`` / ``not_covered`` を要らない（ADR-0007 D5）。
-            - widget: 見つかった widget の summary（exists=True のとき）。
-            - diagnostics: ``find_widget`` の diagnostics dict。既定の ``scope`` で
-              探した窓に見えている widget が無かったときは、ほかの見えている窓で当たった数
-              ``matches_elsewhere`` も入る（「消えた」と「別の窓が前に出ただけ」を分ける
-              ため。:func:`_elsewhere`）。1 つ以上なら、その窓 ``elsewhere`` と理由の
-              ``hint`` も。``operation`` 付き（操作の前の待ち）では、窓が無いときだけ。
-
-        selector の書き間違いなら、さらに ``success: False`` と
-        ``error: "invalid_selector"``、``message`` が付く。
-    """
-    del iface  # unused
-    requirements = _REQUIREMENTS.get(operation or "click")
-    if requirements is None:
-        return {
-            "success": False,
-            "error": "invalid_argument",
-            "message": f"operation must be one of {sorted(_REQUIREMENTS)}, not {operation!r}",
-        }
-    widget, diagnostics = find_widget(selector)
-
-    if widget is None:
-        missing: dict[str, Any] = {
-            "exists": False,
-            "visible": False,
-            "enabled": False,
-            "not_covered": False,
-            "editable": False,
-            "actionable": False,
-            "geometry": None,
-            "widget": None,
-            "diagnostics": diagnostics,
-        }
-        if diagnostics.get("reason") == "invalid_selector":
-            return {
-                "success": False,
-                "error": "invalid_selector",
-                "message": diagnostics["message"],
-                **missing,
-            }
-        missing["diagnostics"] = {
-            **diagnostics,
-            **_elsewhere(selector, diagnostics, polling=operation is not None),
-        }
-        return missing
-
-    # 操作の直前の Worker の確かめ（blocked_result）と同じ判断にする（ADR-0007 D2.4）
-    state = _actionability(widget)
-    actionable = all(state[name] for name in requirements)
-    if not state["visible"] and operation is None and _searches_front_window(selector):
-        diagnostics = {**diagnostics, **_shown_elsewhere(selector)}
-
-    # ADR-0002 §8.3 stable check 用に widget の global geometry を返す。
-    # アニメ中のフェードイン / スライド等を Client 側で 2 回比較で吸収する。
-    # QAction には geometry が無いので None を入れる。
-    geometry = None
-    try:
-        if hasattr(widget, "geometry"):
-            rect = widget.geometry()
-            # widget.geometry() は parent 座標系。stable 判定にはサイズ変化と
-            # 親に対する移動を観測すれば十分（global 座標までは要らない）。
-            geometry = {
-                "x": int(rect.x()),
-                "y": int(rect.y()),
-                "width": int(rect.width()),
-                "height": int(rect.height()),
-            }
-    except Exception:  # noqa: BLE001 - Qt 側の予期せぬ失敗で stable 判定を止めない
-        geometry = None
-
-    return {
-        "exists": True,
-        **state,
-        "actionable": actionable,
-        "geometry": geometry,
-        "widget": widget_summary(widget),
-        "diagnostics": diagnostics,
-    }
-
-
-def _outermost(selector: dict) -> dict:
-    """探す窓を決める selector（``Locator.locator()`` で重ねたときは一番外側）。"""
-    chain = selector.get("_scope_chain") or []
-    return chain[0] if chain else selector
-
-
-def _searches_front_window(selector: dict) -> bool:
-    """既定の ``scope``（前に出ているモーダルかアクティブな窓）で探すか。
-
-    ``scope`` か ``root_object_name`` を書いたら、その範囲だけを見る。
-    """
-    outermost = _outermost(selector)
-    return "scope" not in outermost and "root_object_name" not in outermost
-
-
-def _elsewhere(selector: dict, diagnostics: dict, *, polling: bool) -> dict:
-    """見つからなかったとき、ほかの見えている窓に当たるものが残っているか。
-
-    既定の ``scope`` は前に出ている窓だけを探すので、別の窓が前に出ただけでも見つからなく
-    なる。それを「消えた」「0 個」と言わないための数。前に出ている窓が無いとき（モーダルが
-    閉じて QGIS が後ろにある、など）は、``scope="modal"`` / ``"active_window"`` と書いて
-    あっても探す場所が無いので、同じく数える。
-
-    見ない（空の dict）：範囲を書いたとき、曖昧・書き間違い、操作の前の待ち
-    （``polling``。「見つからない」で待ち続けるだけなので、毎回全部の窓は見ない）。
-    """
-    place = diagnostics
-    while place.get("reason") == "chain_step_not_found":
-        place = place["step_diagnostics"]
-    reason = place.get("reason")
-    if reason == "no_root_widget":
-        wanted = "root_object_name" not in _outermost(selector) and place.get("scope") != "any"
-    else:
-        wanted = reason == "no_match" and not polling and _searches_front_window(selector)
-    return _shown_elsewhere(selector) if wanted else {}
-
-
-def _shown_elsewhere(selector: dict) -> dict:
-    """前に出ている窓の外で、``selector`` に当たる見えている widget の数と、その窓。
-
-    数え方は ``count`` と同じ（``index`` は見ない）。``QAction`` は、メニューバー・開いた
-    メニュー・ツールバーに出ているものだけ（閉じたメニューの項目は、人には見えない）。
-    """
-    counted = count_selector(selector)
-    front = front_window()
-    # 数え終わるまで持っておく。手放すと wrapper が消え、同じ部品が別の id で戻る
-    counted_before = _matches_within(front, counted) if front is not None else []
-    seen = {id(w) for w in counted_before}
-    total = 0
-    windows: list[dict] = []
-    for top in map(real, QApplication.topLevelWidgets()):
-        if top is front or not top.isVisible():
-            continue
-        found = [
-            match
-            for match in _matches_within(top, counted)
-            if id(match) not in seen
-            and (action_hosts(match) if isinstance(match, QAction) else match.isVisible())
-        ]
-        if not found:
-            continue
-        counted_before += found
-        seen.update(id(match) for match in found)
-        total += len(found)
-        windows.append({**widget_summary(top), "title": top.windowTitle()})
-    result: dict[str, Any] = {"matches_elsewhere": total}
-    if total:
-        result["elsewhere"] = windows[:10]
-        result["hint"] = (
-            "only the front window is searched by default, and another visible window still has "
-            "a match; to check one window only, add scope or root_object_name"
-        )
-    return result
-
-
-def _matches_within(root: QWidget, selector: dict) -> list[Any]:
-    """``root`` の中で ``selector`` に当たるもの。途中の段が 1 つに決まらなければ無し。"""
-    parent = root
-    for step in selector.get("_scope_chain") or []:
-        parent, _ = find_widget_within(parent, step)
-        if parent is None:
-            return []
-    return collect_candidates([parent], selector)
 
 
 def _widget_is_writable(widget: Any) -> bool:

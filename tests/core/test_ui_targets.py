@@ -294,12 +294,11 @@ SPINNER = {"object_name": "spinner"}
 
 
 def _hidden(ui: ModuleType, selector: dict) -> bool:
-    return waiting.evaluate_check("hidden", ui.check_actionability(selector))
+    return waiting.evaluate("hidden", ui.inspect_widget(selector))
 
 
 def _count(ui: ModuleType, selector: dict) -> int:
-    check = ui.check_actionability(waiting.count_selector(selector))
-    return waiting.count_from_check(check)
+    return waiting.read(ui.inspect_widget(selector), "count")
 
 
 @pytest.mark.parametrize(
@@ -310,9 +309,9 @@ def test_another_window_in_front_does_not_hide_a_widget(
 ) -> None:
     spinner, _front = two_windows
 
-    check = ui.check_actionability(selector)
-    assert waiting.evaluate_check("hidden", check) is False
-    assert check["exists"] is False
+    check = ui.inspect_widget(selector)
+    assert waiting.evaluate("hidden", check) is False
+    assert check["status"] == "elsewhere"
     assert check["diagnostics"]["elsewhere"][0]["object_name"] == "main"
     assert "scope" in check["diagnostics"]["hint"]
     assert _count(ui, selector) == 1
@@ -365,17 +364,17 @@ def test_an_item_of_a_closed_menu_is_not_a_visible_match(
 def test_waiting_before_an_operation_does_not_search_every_window(
     ui: ModuleType, two_windows: tuple[Any, Any]
 ) -> None:
-    check = ui.check_actionability(SPINNER, operation="click")
-    assert "matches_elsewhere" not in check["diagnostics"]
+    check = ui.inspect_widget(SPINNER, operation="click")
+    assert (check["status"], check["count"]) == ("not_found", 0)
 
 
 def test_two_matches_in_front_stay_ambiguous(ui: ModuleType, two_windows: tuple[Any, Any]) -> None:
     _spinner, front = two_windows
     for _ in range(2):
         qt.QWidget(front, "spinner")
-    check = ui.check_actionability(SPINNER)
-    assert waiting.is_ambiguous(check)
-    assert "matches_elsewhere" not in check["diagnostics"]
+    check = ui.inspect_widget(SPINNER)
+    assert (check["status"], check["count"]) == ("ambiguous", 2)
+    assert "elsewhere" not in check["diagnostics"]
 
 
 # ------------------------------------------------------------
@@ -395,8 +394,8 @@ def test_a_token_in_a_plain_text_edit_is_masked_everywhere(ui: ModuleType, windo
     assert ui.describe.describe_widget(token, 0, True)["masked"] is True
     assert "s3cret" not in str(ui.describe.describe_widget(window, 8, True))
     assert ui.widget.widget_summary(token)["masked"] is True
-    found = ui.check_actionability({"text_contains": "s3cret", "scope": "any"})
-    assert found["exists"] is False
+    found = ui.inspect_widget({"text_contains": "s3cret", "scope": "any"})
+    assert found["status"] == "not_found"
 
 
 def test_the_same_name_on_an_ordinary_screen_is_not_masked(ui: ModuleType, window: Any) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import weakref
 from typing import Any
 
@@ -40,10 +41,11 @@ def test_a_widget_is_counted_once_even_if_its_wrapper_is_made_again(
 
     qt.QApplication.reset()
     with fake_qgis(qt.fakes()) as load:
-        state: Any = load("ui").state
+        load("ui")
+        inspection: Any = sys.modules["qgis_puppeteer.qgis_tools.ui.inspect_widget"]
         tops = {name: qt.QWidget(None, name) for name in windows}
         qt.QApplication.tops.extend(tops.values())
-        state.front_window = lambda: tops[front] if front is not None else None
-        state._matches_within = lambda root, _selector: [wrap(w) for w in windows[root._name]]
-        assert state._shown_elsewhere({"text": "x"})["matches_elsewhere"] == expected
+        inspection.front_window = lambda: tops[front] if front is not None else None
+        inspection._matches_within = lambda root, _selector: [wrap(w) for w in windows[root._name]]
+        assert inspection._shown_elsewhere({"text": "x"})[0] == expected
     qt.QApplication.reset()

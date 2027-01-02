@@ -109,8 +109,8 @@ def test_a_secret_in_a_plain_text_edit_does_not_come_out(
     assert SECRET not in str(results)
     assert results[3]["success"] is True
     assert edit.toPlainText() == SECRET
-    found = ui.check_actionability({"text_contains": SECRET, "root_object_name": "host"})
-    assert found["exists"] is False
+    found = ui.inspect_widget({"text_contains": SECRET, "root_object_name": "host"})
+    assert found["status"] == "not_found"
 
 
 @pytest.mark.parametrize(

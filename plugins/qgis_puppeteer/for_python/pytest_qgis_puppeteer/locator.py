@@ -15,16 +15,16 @@ widget pointer が無効化されても影響を受けない（§11.1 stale widg
 | `select(value)` | ComboBox / Tab / 表・ツリー・リストの行。人の操作の段 |
 | `check() / uncheck()` | CheckBox / RadioButton / 行のチェック。人の操作の段 |
 | `set_value(value)` | プログラムから値を入れる。前提を作る状況作りの段（ADR-0007） |
-| `get_text() / get_value()` | snapshot ベースの現在値取得 |
+| `get_text() / get_value()` | 現在値の取得（wait なし） |
 | `is_visible() / is_enabled() / exists()` | 即時状態チェック（wait なし） |
 | `count()` | 当たる見えている widget の数（wait なし） |
-| `snapshot()` | 配下のウィジェットツリー取得 |
+| `snapshot()` | 配下のウィジェットツリー取得（wait なし） |
 
 ## auto-wait（ADR-0002 §8.3）
 
 `click` / `fill` / `select` / `check` / `uncheck` / `set_value` は実行前に
-`qgis_check_actionability` を操作の名前付きで poll し、その操作の条件が揃うまで待つ
-（click は exists / visible / enabled / not_covered、値の操作は editable も、
+`qgis_inspect_widget` を操作の名前付きで poll し、その操作の条件が揃うまで待つ
+（click は visible / enabled / not_covered、値の操作は editable も、
 set_value は visible と not_covered を要らない）。timeout は既定 5 秒、poll 間隔は 250ms
 （RTT 中央値より十分長く、Hub を詰まらせない）。
 
@@ -46,16 +46,14 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from qgis_puppeteer.deadline import Deadline
-from qgis_puppeteer.selector_match import check_selector, find_in_snapshot
-from qgis_puppeteer.waiting import (
-    RETRYABLE_ERRORS,
-    count_from_check,
-    count_selector,
-    node_value,
-    raise_if_invalid,
-)
+from qgis_puppeteer.selector_match import check_selector
+from qgis_puppeteer.waiting import RETRYABLE_ERRORS, UNKNOWN, read, undecided_by_ambiguity
 
-from pytest_qgis_puppeteer._asking import NoAnswerError, ask
+from pytest_qgis_puppeteer._asking import (
+    NoAnswerError,
+    ambiguous_error,
+    ask,
+)
 from pytest_qgis_puppeteer.automation_client import WidgetOperationError
 
 if TYPE_CHECKING:
@@ -75,28 +73,9 @@ _DEFAULT_POLL_INTERVAL_S = 0.25
 class WidgetNotActionableError(RuntimeError):
     """auto-wait timeout 時に上がる例外。
 
-    `last_check` には Worker 側 `qgis_check_actionability` が最後に返した辞書を
-    そのまま持つ。`exists` / `visible` / `enabled` / `not_covered` の各 bool と
-    `diagnostics`（match 候補 etc.）が入っているので、テスト失敗時の診断材料
-    になる。
-    """
-
-    def __init__(self, message: str, *, last_check: dict[str, Any]) -> None:
-        super().__init__(message)
-        self.last_check = last_check
-
-
-class SelectorAmbiguousError(RuntimeError):
-    """selector が複数 widget にマッチして disambiguate 不能なときに上がる例外。
-
-    Worker 側 strict mode（ADR-0002 §8.2 / Roadmap）で複数候補が見つかったが
-    `index` が明示されていない場合に検出する。auto-wait の poll を続けても
-    結果は変わらない（時間が経っても 1 件に減らない）ので、`_wait_actionable`
-    は早期 abort してこの例外を上げる。
-
-    `last_check` には Worker 側の最終結果（`diagnostics.candidates` に
-    上位候補の class / object_name / text を含む）が入っているので、
-    selector を直すヒントになる。
+    `last_check` には Worker 側 `qgis_inspect_widget` が最後に返した辞書を
+    そのまま持つ。`status` と、見つかっていれば `visible` / `enabled` / `not_covered` の
+    各 bool、無ければ `diagnostics`（探した窓など）が入っている。
     """
 
     def __init__(self, message: str, *, last_check: dict[str, Any]) -> None:
@@ -123,19 +102,6 @@ def _partly_done(result: dict[str, Any]) -> bool:
         and "value_after" in result
         and result["prior_value"] != result["value_after"]
     )
-
-
-def _diagnostics_reason(check_result: dict[str, Any]) -> str | None:
-    """`check_actionability` 結果から `diagnostics.reason` を取り出す薄いアクセサ。
-
-    結果の形は ``{... "diagnostics": {"reason": ..., ...}}``。diagnostics 自体が
-    None や非 dict のケースもあり得るので防御的に取り出す。
-    """
-    diag = check_result.get("diagnostics")
-    if not isinstance(diag, dict):
-        return None
-    reason = diag.get("reason")
-    return reason if isinstance(reason, str) else None
 
 
 class Locator:
@@ -174,7 +140,7 @@ class Locator:
         self._instance = instance
         self._default_timeout_s = default_timeout_s
         self._poll_interval_s = poll_interval_s
-        # ADR-0002 §8.3 stable check: 直前 2 回 ``check_actionability`` の geometry
+        # ADR-0002 §8.3 stable check: 直前 2 回 ``qgis_inspect_widget`` の geometry
         # が一致するまで待つ（アニメ中操作の吸収）。opt-in なのは普通の widget では
         # 1 回目で stable な前提で、無駄に 1 RTT 増やしたくないため。
         self._stable = bool(stable)
@@ -311,12 +277,12 @@ class Locator:
         last: dict[str, Any] = {}
         for _ in deadline.polls(self._poll_interval_s):
             try:
-                last = ask(lambda wait: self._check_actionability(timeout_s=wait), deadline)
+                last = ask(lambda wait: self._inspect("read", timeout_s=wait), deadline)
             except NoAnswerError as exc:
                 raise TimeoutError(f"Widget {self._selector!r} not visible: {exc}") from exc
-            if last.get("exists") and last.get("visible"):
+            if read(last, "visible") is True:
                 return
-            self._abort_if_ambiguous(last)
+            self._raise_if_ambiguous(last)
         raise TimeoutError(
             f"Widget {self._selector!r} not visible within {effective_timeout}s: {last!r}"
         )
@@ -571,99 +537,105 @@ class Locator:
     # ------------------------------------------------------------
 
     def exists(self) -> bool:
-        """selector に該当する widget が現在存在するか（wait なし）。"""
-        return bool(self._check_actionability().get("exists", False))
+        """selector に当たる widget が今あるか（wait なし）。見えていなくても、複数でもよい。"""
+        state = self._inspect()
+        if state.get("status") == "ambiguous" and read(state, "count") is UNKNOWN:
+            raise ambiguous_error(self._effective_selector(), state)
+        return state.get("status") in ("found", "ambiguous")
 
     def is_visible(self) -> bool:
-        """selector が指す widget が現在 visible か（wait なし）。"""
-        return bool(self._check_actionability().get("visible", False))
+        """selector が指す widget が現在 visible か（wait なし）。
+
+        複数の見えている widget に当たれば ``SelectorAmbiguousError``。
+        """
+        return self._read_now("visible") is True
 
     def is_enabled(self) -> bool:
-        """selector が指す widget が現在 enabled か（wait なし）。"""
-        return bool(self._check_actionability().get("enabled", False))
+        """selector が指す widget が現在 enabled か（wait なし）。
+
+        複数に当たって 1 つに決まらなければ ``SelectorAmbiguousError``。
+        """
+        return self._read_now("enabled") is True
 
     def count(self) -> int:
         """selector に当たる**見えている** widget の数を、待たずに 1 回だけ数える（#41）。
 
-        当たらなければ 0。2 件以上でも曖昧さのエラーにしない（数えるのが目的なので）。
+        当たらなければ 0。2 件以上でも曖昧さのエラーにしない（数えるのが目的なので）。親の
+        Locator や ``root_object_name`` が複数に当たったときは、どの中を数えるか決まらないので
+        ``SelectorAmbiguousError``。
         数え方は ``expect(locator).to_have_count(n)`` と同じで、``index`` は無視し、
         見えていない widget は数えない（数えるなら ``attr={"visible": False}`` などで
         明示する）。``to_have_count`` はこれを数が合うまで繰り返し呼ぶ。
         既定の ``scope`` で前に出ている窓に 1 つも無ければ、ほかの見えている窓から数える。
         """
-        return self._count()
-
-    def _count(self, *, timeout_s: float | None = None) -> int:
-        """:meth:`count` の中身。``timeout_s`` は QGIS の応答を待つ秒数（省くと 30 秒）。"""
-        selector = count_selector(self._effective_selector())
-        check = self._client.check_actionability(
-            selector, instance=self._instance, **_answer_within(timeout_s)
-        )
-        return count_from_check(check)
+        return self._read_now("count")
 
     # ------------------------------------------------------------
-    # snapshot / 値取得
+    # 値取得（wait なし）
     # ------------------------------------------------------------
 
     def snapshot(self) -> dict[str, Any] | None:
-        """`snapshot_ui(include_main_window=True)` から selector に最初に
-        マッチする node 辞書を返す。見つからなければ None。
-        """
-        return self._snapshot()
+        """この widget と、その中の見えている部品の写し（``qgis_snapshot_ui`` の 1 つ分）。
 
-    def _snapshot(self, *, timeout_s: float | None = None) -> dict[str, Any] | None:
-        """:meth:`snapshot` の中身。``timeout_s`` は QGIS の応答を待つ秒数（省くと 30 秒）。"""
-        snap = self._client.snapshot_ui(
-            include_main_window=True, instance=self._instance, **_answer_within(timeout_s)
-        )
-        return find_in_snapshot(snap, self._effective_selector())
+        見つからなければ None。複数に当たって 1 つに決まらなければ ``SelectorAmbiguousError``。
+        """
+        state = self._inspect(snapshot=True)
+        self._raise_if_ambiguous(state)
+        return state.get("snapshot")
 
     def get_text(self) -> str | None:
-        """snapshot から `text` フィールドを取得（QPushButton / QLabel / QLineEdit
-        等で `_fill_*` が埋めるフィールド）。
+        """今の文字（ボタン・ラベル・入力欄など）。無い部品と、見つからないときは None。
+
+        複数に当たって 1 つに決まらなければ ``SelectorAmbiguousError``。
         """
-        node = self.snapshot()
-        if node is None:
-            return None
-        text = node.get("text")
-        return text if isinstance(text, str) else None
+        text = self._read_now("text")
+        return None if text is UNKNOWN else text
 
     def get_value(self) -> Any:
-        """widget 種別ごとの「現在値」を snapshot から推定して返す。
+        """今の値。値の無い部品と、見つからないときは None。
 
-        - QLineEdit / QTextEdit / QPlainTextEdit / QLabel: `text`
-        - QSpinBox / QDoubleSpinBox: `value`
-        - QCheckBox / QRadioButton / 押下式ボタン: `checked`
-        - QComboBox: `current_text`
-        - QTabWidget: `current_index`
+        - 入力欄・文字の部品：文字。``QgsFileWidget`` はパス
+        - 数の欄：数。日付・時刻の欄：``set_value`` に渡すのと同じ形の文字
+        - コンボ：選んでいる項目の文字。タブ：選んでいるタブの番号
+        - チェックの付く部品：付いているか
+        - リスト・表・ツリー：選んでいる行の番号（無ければ -1。ツリーの子の行は番号の list）
 
-        該当フィールドが無ければ None。
+        複数に当たって 1 つに決まらなければ ``SelectorAmbiguousError``。
         """
-        return node_value(self.snapshot())
+        value = self._read_now("value")
+        return None if value is UNKNOWN else value
 
     # ------------------------------------------------------------
     # internal: auto-wait
     # ------------------------------------------------------------
 
-    def _check_actionability(
-        self, operation: str | None = None, *, timeout_s: float | None = None
+    def _inspect(
+        self,
+        operation: str | None = None,
+        *,
+        snapshot: bool = False,
+        timeout_s: float | None = None,
     ) -> dict[str, Any]:
-        """Worker 側 `qgis_check_actionability` を 1 回呼んで結果をそのまま返す。
+        """Worker 側 `qgis_inspect_widget` を 1 回呼んで結果をそのまま返す。
 
-        chain がある場合は ``_scope_chain`` 付きの effective selector を送る。
-        Worker 側の `find_widget` が chain を解決した後の widget に対する
-        actionability を返す。``operation`` を渡すと、``actionable`` はその操作の
-        条件（Worker が操作の直前に確かめるのと同じ）で決まる。``timeout_s`` は QGIS の
-        応答を待つ秒数（省くと 30 秒）。
+        ``operation`` を渡すと、``actionable`` はその操作の条件（Worker が操作の直前に
+        確かめるのと同じ）で決まる。``timeout_s`` は QGIS の応答を待つ秒数（省くと 30 秒）。
         """
         options: dict[str, Any] = _answer_within(timeout_s)
         if operation is not None:
             options["operation"] = operation
-        result = self._client.check_actionability(
+        if snapshot:
+            options["snapshot"] = True
+        return self._client.inspect_widget(
             self._effective_selector(), instance=self._instance, **options
         )
-        raise_if_invalid(result)
-        return result
+
+    def _read_now(self, what: str) -> Any:
+        """今の状態から ``what`` を 1 つ読む。曖昧で決められなければ例外。"""
+        state = self._inspect()
+        if undecided_by_ambiguity(state, what):
+            raise ambiguous_error(self._effective_selector(), state)
+        return read(state, what)
 
     def _act(
         self,
@@ -708,9 +680,7 @@ class Locator:
 
         最初の 1 回は即時評価（既に actionable なら 0 RTT で返す、§8.3）。
 
-        Selector が複数 widget にマッチした場合（`reason="selector_ambiguous"`）
-        は poll を続けても結果が改善しないので、即座に
-        :class:`SelectorAmbiguousError` を上げて abort する（ADR-0002 §8.2
+        複数の widget に当たったら、待たずに :class:`SelectorAmbiguousError`（ADR-0002 §8.2
         strict mode）。
 
         何を待つかは Worker が ``operation`` ごとに決める（Worker が操作の直前に確かめる
@@ -742,9 +712,7 @@ class Locator:
 
         for _ in deadline.polls(self._poll_interval_s):
             try:
-                last = ask(
-                    lambda wait: self._check_actionability(operation, timeout_s=wait), deadline
-                )
+                last = ask(lambda wait: self._inspect(operation, timeout_s=wait), deadline)
             except NoAnswerError as exc:
                 raise WidgetNotActionableError(
                     f"Could not tell whether widget {self._selector!r} is ready for "
@@ -753,7 +721,7 @@ class Locator:
                 ) from exc
             if _ready(last):
                 return last
-            self._abort_if_ambiguous(last)
+            self._raise_if_ambiguous(last)
 
         logger.warning(
             "Widget not actionable within %.2fs: selector=%s last=%s",
@@ -764,38 +732,13 @@ class Locator:
         raise WidgetNotActionableError(
             f"Widget {self._selector!r} did not become actionable for {operation} within "
             f"{effective_timeout}s (last check: "
-            f"exists={last.get('exists')} visible={last.get('visible')} "
+            f"status={last.get('status')} visible={last.get('visible')} "
             f"enabled={last.get('enabled')} not_covered={last.get('not_covered')} "
             f"editable={last.get('editable')})",
             last_check=last,
         )
 
-    def _abort_if_ambiguous(self, check_result: dict[str, Any]) -> None:
-        """selector_ambiguous なら poll を継続せず即例外を上げる。
-
-        timeout を待つ意味がない（時間が経っても候補数は減らない、selector を
-        直すしかない）ため早期 abort。診断バンドルに `last_check` をそのまま
-        載せられるよう、Worker 側の上位候補 (`diagnostics.candidates`) を保持。
-        """
-        if _diagnostics_reason(check_result) != "selector_ambiguous":
-            return
-        diag = check_result.get("diagnostics", {})
-        match_count = diag.get("match_count")
-        candidates = diag.get("candidates", [])
-        # 例外メッセージには上位 3 件の (class, object_name) を埋めて即読み取れるようにする
-        preview = ", ".join(
-            f"{c.get('class')}(objectName={c.get('object_name')!r})" for c in candidates[:3]
-        )
-        logger.warning(
-            "Selector ambiguous: selector=%s match_count=%s preview=%s",
-            self._selector,
-            match_count,
-            preview,
-        )
-        raise SelectorAmbiguousError(
-            f"Selector {self._selector!r} matched {match_count} widgets. "
-            f"Top candidates: [{preview}]. "
-            f"Add 'index' to disambiguate, or refine the selector "
-            f"(e.g. add 'object_name' / 'root_object_name' / 'scope').",
-            last_check=check_result,
-        )
+    def _raise_if_ambiguous(self, state: dict[str, Any]) -> None:
+        """複数に当たって 1 つに決まらなければ、待たずに例外にする（操作の前）。"""
+        if state.get("status") == "ambiguous":
+            raise ambiguous_error(self._effective_selector(), state)

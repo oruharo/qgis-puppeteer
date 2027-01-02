@@ -19,15 +19,15 @@ QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 
 from qgis_puppeteer.qgis_tools import dialog_handler_tools  # noqa: E402
 from qgis_puppeteer.qgis_tools.ui import (  # noqa: E402
-    check_actionability,
     click_widget,
     find_widget,
+    inspect_widget,
     select,
     set_value,
     snapshot_ui,
 )
 from qgis_puppeteer.qgis_tools.ui.describe import describe_widget  # noqa: E402
-from qgis_puppeteer.waiting import count_from_check, count_selector, evaluate_check  # noqa: E402
+from qgis_puppeteer.waiting import evaluate, read  # noqa: E402
 
 QApplication = QtWidgets.QApplication
 
@@ -67,7 +67,7 @@ def _sel(**keys: Any) -> dict:
 
 
 def _count(selector: dict) -> int:
-    return count_from_check(check_actionability(count_selector(selector)))
+    return read(inspect_widget(selector), "count")
 
 
 # ------------------------------------------------------------
@@ -88,8 +88,9 @@ def test_a_selector_mistake_is_refused_everywhere(dialog: Any, bad: dict) -> Non
     chained = {"object_name": "w", "_scope_chain": [_sel(object_name="host"), bad]}
     _, diagnostics = find_widget(chained)
     assert diagnostics["reason"] == "invalid_selector"
-    check = check_actionability(bad)
-    assert (check["success"], check["error"], check["exists"]) == (False, "invalid_selector", False)
+    check = inspect_widget(bad)
+    assert (check["success"], check["error"]) == (False, "invalid_selector")
+    assert "status" not in check
 
 
 def test_a_predicate_mistake_is_refused() -> None:
@@ -161,13 +162,13 @@ def test_an_inactive_qgis_is_told_apart_from_a_closed_window(dialog: Any) -> Non
     if QApplication.activeWindow() is not None:
         pytest.skip("this platform keeps a window active")
 
-    visible = check_actionability({"object_name": "spinner"})
-    assert visible["diagnostics"]["reason"] == "no_root_widget"
-    assert evaluate_check("hidden", visible) is False
+    visible = inspect_widget({"object_name": "spinner"})
+    assert (visible["status"], visible["count"]) == ("found", 1)  # 見えている窓の全部から探す
+    assert evaluate("hidden", visible) is False
     assert _count({"object_name": "spinner"}) == 1
-    assert evaluate_check("hidden", check_actionability({"object_name": "closed"})) is True
+    assert evaluate("hidden", inspect_widget({"object_name": "closed"})) is True
     chained = {"object_name": "spinner", "_scope_chain": [{"object_name": "host"}]}
-    assert evaluate_check("hidden", check_actionability(chained)) is False
+    assert evaluate("hidden", inspect_widget(chained)) is False
 
 
 # ------------------------------------------------------------
