@@ -87,7 +87,7 @@ def register_dialog_handler(params: dict, iface: Any = None) -> dict:
           sip が基底の型で包んだ窓は ``class_inherits``、#38）。窓に当てられない
           キーや書き間違いは ``invalid_selector`` で断る
         - ``action`` (str): ``"accept"`` / ``"reject"`` / ``"close"`` / ``"button"``
-        - ``once`` (bool, optional): True で 1 度発火したら自動 unregister
+        - ``once`` (bool, optional): 既定の True は、1 度発火したら自動 unregister
         - ``button`` (str, optional): ``action="button"`` で押すボタン。
           ``QMessageBox`` / ``QDialogButtonBox`` の標準ボタン名（``"Ok"`` /
           ``"Yes"`` / ``"No"`` / ``"Cancel"`` など）か、ボタンの文言。
@@ -98,7 +98,7 @@ def register_dialog_handler(params: dict, iface: Any = None) -> dict:
     name = params["name"]
     predicate = params["predicate"]
     action = params["action"]
-    once = params.get("once", False)
+    once = params.get("once", True)
     button = params.get("button")
 
     try:

@@ -245,7 +245,13 @@ def test_a_modal_that_stays_open_is_handled_once(env: dict[str, Any]) -> None:
         QApplication.activeModalWidget().reject()
 
     dialog_handler_tools.register_dialog_handler(
-        {"name": "ok", "predicate": {"title": "Stay"}, "action": "button", "button": "Ok"}
+        {
+            "name": "ok",
+            "predicate": {"title": "Stay"},
+            "action": "button",
+            "button": "Ok",
+            "once": False,
+        }
     )
     QtCore.QTimer.singleShot(0, ask)
     QtCore.QTimer.singleShot(100, probe)

@@ -9,7 +9,7 @@
         # execute_python は _result の値を返す。コード例外時は WorkerCodeError。
         assert client.execute_python("_result = len(...)") == 0
 
-session-scoped な ``hub_process`` / ``automation_client`` fixture は plugin 側を
+session-scoped な ``qgis_hub_process`` / ``qgis_client`` fixture は plugin 側を
 そのまま使い、helper は **Worker のみ** spawn する。Hub は session を通じて 1 つ。
 
 設計詳細は ADR-0004（``docs/architecture/0004-inline-qgis-spawn-helper.md``）を参照。
@@ -195,7 +195,7 @@ def spawn_qgis(
     ``command`` は排他で、両方指定すると ``ValueError``。
 
     Args:
-        automation_client: 既存 session の ``automation_client`` fixture を渡す。
+        automation_client: 既存 session の ``qgis_client`` fixture を渡す。
             register 検出（pid 一致 polling）に使う。QGIS はこの client と同じ
             Hub ファイル（``automation_client.hub_file``）の Hub につなぐ。
         qgis_bin: QGIS 実行ファイルパス。``command`` 指定時は不要。
@@ -803,7 +803,7 @@ def _stop_late_worker(
         pid,
     )
     _force_kill_pid(pid)
-    if not _wait_pid_dead(pid, timeout_s=2.0):
+    if not wait_for_process_exit(pid, timeout_s=2.0):
         logger.warning("QGIS still alive after force kill (pid=%d)", pid)
     return True
 
@@ -1126,7 +1126,7 @@ def _kill_rejected_worker(rejection: RejectedRegistration) -> None:
         return
     logger.warning("Killing the QGIS whose registration was rejected (pid=%d)", pid)
     _force_kill_pid(pid)
-    if not _wait_pid_dead(pid, timeout_s=2.0):
+    if not wait_for_process_exit(pid, timeout_s=2.0):
         logger.warning("Rejected QGIS still alive after force kill (pid=%d)", pid)
 
 
@@ -1338,11 +1338,11 @@ def _stop_unlisted_qgis_posix(known: _KnownQgis, pid: int, *, graceful_timeout_s
         os.kill(pid, _signal.SIGTERM)
     except OSError:
         return
-    if _wait_pid_dead(pid, timeout_s=graceful_timeout_s):
+    if wait_for_process_exit(pid, timeout_s=graceful_timeout_s):
         return
     logger.warning("QGIS (pid=%d) did not close within %.1fs; killing it", pid, graceful_timeout_s)
     _force_kill_pid(pid)
-    if not _wait_pid_dead(pid, timeout_s=2.0):
+    if not wait_for_process_exit(pid, timeout_s=2.0):
         logger.warning("QGIS still alive after force kill (pid=%d)", pid)
 
 
@@ -1410,7 +1410,7 @@ def stop_registered_worker(
         _force_kill_pid(pid)
         raise
     _force_kill_pid(pid)
-    if not _wait_pid_dead(pid, timeout_s=2.0):
+    if not wait_for_process_exit(pid, timeout_s=2.0):
         logger.warning("QGIS still alive after force kill (pid=%d)", pid)
 
 
@@ -1438,7 +1438,7 @@ def _ask_to_close(
             exc_info=True,
         )
     else:
-        if _wait_pid_dead(pid, timeout_s=graceful_timeout_s):
+        if wait_for_process_exit(pid, timeout_s=graceful_timeout_s):
             logger.info("QGIS closed (instance_id=%s pid=%d)", instance_id, pid)
             return True
         logger.warning(
@@ -1509,7 +1509,7 @@ def _pid_alive(pid: int) -> bool:
         return False
 
 
-def _wait_pid_dead(pid: int, *, timeout_s: float, poll_interval_s: float = 0.1) -> bool:
+def wait_for_process_exit(pid: int, *, timeout_s: float, poll_interval_s: float = 0.1) -> bool:
     """pid のプロセスが消えるまで poll する。timeout 内に消えれば True を返す。"""
     deadline = time.monotonic() + timeout_s
     while True:
@@ -1610,7 +1610,7 @@ def spawn_qgis_fixture(
             ``"session"``）。``"module"`` がよく使う想定。
         name: fixture 名。``None`` の場合は呼び出し側で代入した変数名がそのまま
             fixture 名になる（pytest の通常の挙動）。
-        yield_client: ``True`` なら ``automation_client`` を yield する（fixture 内で
+        yield_client: ``True`` なら ``qgis_client`` を yield する（fixture 内で
             ``use_instance(worker.instance_id)`` 自動セット、teardown で復元）。
             その宛先は、この fixture を引数に書いたテストにだけ効く。
             既定 ``False`` で ``SpawnedWorker`` を yield（呼び出し側が ``use_instance``
@@ -1653,10 +1653,10 @@ def spawn_qgis_fixture(
 
     @pytest.fixture(scope=scope, name=name)
     def _fixture(
-        automation_client: E2EAutomationClient,
+        qgis_client: E2EAutomationClient,
     ) -> Iterator[Any]:
         spawn_kwargs: dict[str, Any] = {
-            "automation_client": automation_client,
+            "automation_client": qgis_client,
             "env": checked_env,
             "register_timeout_s": register_timeout_s,
             "graceful_shutdown_timeout_s": graceful_shutdown_timeout_s,
@@ -1670,14 +1670,12 @@ def spawn_qgis_fixture(
 
         with spawn_qgis(**spawn_kwargs) as worker:
             if yield_client:
-                saved = automation_client.get_default_instance()
-                automation_client.use_instance(worker.instance_id)
+                saved = qgis_client.get_default_instance()
+                qgis_client.use_instance(worker.instance_id)
                 try:
-                    yield automation_client
+                    yield qgis_client
                 finally:
-                    automation_client.use_instance(
-                        None if saved is None or was_stopped(saved) else saved
-                    )
+                    qgis_client.use_instance(None if saved is None or was_stopped(saved) else saved)
             else:
                 yield worker
 

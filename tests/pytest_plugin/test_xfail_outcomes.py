@@ -19,8 +19,8 @@ from .test_lost_qgis import _CONFTEST, run  # noqa: F401 - run は fixture
 pytest_plugins = ["pytester"]
 
 # QGIS の側で起きること
-_CRASH = 'qgis.states[hub_ready] = "crashed"'
-_SLOT = 'qgis.raise_in_slot(hub_ready, "from a slot")'
+_CRASH = 'qgis.states[qgis_hub_ready] = "crashed"'
+_SLOT = 'qgis.raise_in_slot(qgis_hub_ready, "from a slot")'
 _MESSAGE = 'qgis.messages.append({"level": "critical", "message": "from the log", "seq": 1})'
 
 _MESSAGES = """
@@ -77,7 +77,7 @@ _CASES = {
 def _tests(mark: str, problem: str, end: str) -> str:
     return f"""
 {mark}
-def test_x(qgis, hub_ready):
+def test_x(qgis, qgis_hub_ready):
     {problem}
     {end}
 
@@ -150,8 +150,8 @@ def test_the_summary_of_all_envs_counts_it_as_failed(
     pytester: pytest.Pytester,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``--env=all`` の子の数え方（``summary.json``）も同じ。"""
-    pytester.path.joinpath("environments.toml").write_text(
+    """``--qgis-env=all`` の子の数え方（``summary.json``）も同じ。"""
+    pytester.path.joinpath("qgis_environments.toml").write_text(
         '[default_environment]\nstrategy = "named"\ndefault_name = "a"\n'
         f'[[environments]]\nname = "a"\nqgis_bin = "{Path(sys.executable).as_posix()}"\n',
         encoding="utf-8",
@@ -162,9 +162,9 @@ def test_the_summary_of_all_envs_counts_it_as_failed(
         "import pytest\n"
         "@pytest.mark.qgis_env('a')\n"
         "@pytest.mark.xfail\n"
-        f"def test_x(qgis, hub_ready): {_CRASH}\n"
+        f"def test_x(qgis, qgis_hub_ready): {_CRASH}\n"
     )
-    result = pytester.runpytest_subprocess("-p", "no:cacheprovider", "--env=all")
+    result = pytester.runpytest_subprocess("-p", "no:cacheprovider", "--qgis-env=all")
     assert result.ret == 1
     summary = json.loads((pytester.path / "outputs" / "summary.json").read_text(encoding="utf-8"))
     assert summary["totals"]["failed"] == 1
@@ -199,7 +199,7 @@ class TestRestart:
         result = run(
             f"""
 {mark}
-def test_x(qgis, hub_ready): {body}
+def test_x(qgis, qgis_hub_ready): {body}
 
 def test_next(qgis, qgis_process): assert qgis_process.start_count == {2 if restarted else 1}
 """,

@@ -209,7 +209,7 @@ class TestProjectAndDisconnect:
 
                 async def route() -> Any:
                     async with AutomationClient() as client:
-                        return await client.call("echo", {}, instance="city.qgz", timeout_ms=5_000)
+                        return await client.call("echo", {}, instance="city.qgz", timeout_s=5)
 
                 assert _client_result(app, route)["who"] == "e2e-proj"
 
@@ -249,7 +249,7 @@ class TestProjectAndDisconnect:
                 async def probe() -> RequestError:
                     async with AutomationClient() as client:
                         try:
-                            await client.call("echo", {}, instance="e2e-drop", timeout_ms=3_000)
+                            await client.call("echo", {}, instance="e2e-drop", timeout_s=3)
                         except RequestError as e:
                             return e
                         raise AssertionError("call must fail while the worker is in grace")

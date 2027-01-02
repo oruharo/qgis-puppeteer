@@ -50,7 +50,7 @@
 |--------|------|----------|------|
 | **プラグインの公開** | 1d | （リリース運用） | `scripts/build_plugin.py` で作った zip を QGIS Plugin Repository に上げる。PyPI には公開しない（ADR-0008 D7） |
 | **pytest-xdist 実機検証** | 2d | ⚡ 規模 | 並列実行下の Hub/QGIS 隔離テスト・課題抽出 |
-| **ADR-0003 env 並列実行** | 2d | ⚡ 規模 | `--env=all` 下で env を並列に走らせる（xdist 検証と併せて判断） |
+| **ADR-0003 env 並列実行** | 2d | ⚡ 規模 | `--qgis-env=all` 下で env を並列に走らせる（xdist 検証と併せて判断） |
 
 ### 将来
 

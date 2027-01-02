@@ -24,7 +24,7 @@ class _Inner:
 
     def __init__(self, answer: Callable[[str], Any]) -> None:
         self.answer = answer
-        self.calls: list[tuple[str, dict[str, Any], int | None]] = []
+        self.calls: list[tuple[str, dict[str, Any], float | None]] = []
 
     async def call(
         self,
@@ -32,9 +32,9 @@ class _Inner:
         params: dict[str, Any],
         *,
         instance: str | None = None,
-        timeout_ms: int | None = None,
+        timeout_s: float | None = None,
     ) -> Any:
-        self.calls.append((command, params, timeout_ms))
+        self.calls.append((command, params, timeout_s))
         answer = self.answer(command)
         if isinstance(answer, BaseException):
             raise answer
@@ -124,7 +124,7 @@ def test_waiting_for_a_project_outlives_a_failed_layer_list(connect: Any) -> Non
     assert loaded["count"] == 1
 
 
-def test_timeout_s_is_sent_in_milliseconds(connect: Any) -> None:
+def test_timeout_s_is_passed_on(connect: Any) -> None:
     qgis, inner = connect({"success": True, "active_modal": None})
     qgis.execute_python("x")
     qgis.execute_python("x", timeout_s=90)
@@ -133,16 +133,16 @@ def test_timeout_s_is_sent_in_milliseconds(connect: Any) -> None:
     qgis.snapshot_ui(timeout_s=0.5)
     qgis.inspect_widget({"object_name": "b"}, timeout_s=0.5)
     qgis.call("x", timeout_s=90)
-    assert [ms for _, _, ms in inner.calls] == [None, 90_000, 90_000, 90_000, 500, 500, 90_000]
+    assert [s for _, _, s in inner.calls] == [None, 90, 90, 90, 0.5, 0.5, 90]
 
 
 def test_wait_for_signal_waits_longer_than_the_signal(connect: Any) -> None:
     """60 秒待つよう頼んでも、応答を 30 秒で諦めていた。"""
     qgis, inner = connect({"fired": True})
-    qgis.wait_for_signal({"object_name": "l"}, "done", timeout_ms=60_000)
-    [(_, params, timeout_ms)] = inner.calls
-    assert params["timeout_ms"] == 60_000
-    assert timeout_ms > 60_000
+    qgis.wait_for_signal({"object_name": "l"}, "done", timeout_s=60)
+    [(_, params, timeout_s)] = inner.calls
+    assert params["timeout_s"] == 60
+    assert timeout_s > 60
 
 
 def test_images_overwrite_an_existing_file(connect: Any) -> None:

@@ -4,6 +4,7 @@
 - **Date**: 2026-04-23
 - **Deciders**: qgis-puppeteer maintainers
 - **Related**: ADR-0001（qgis-puppeteer アーキテクチャ）に依存
+- **名前**: 本文の fixture・オプション・ファイルの名前は、ADR-0009 D5 で決めた今の名前（`qgis_client`、`--qgis-env`、`qgis_environments.toml` など）に書き直してある
 
 ## Context
 
@@ -195,8 +196,8 @@ async def test_login_flow(qgis):
 > **2026-10-30 改訂（Hub ファイル。ADR-0001 §4・§6・§9.3）**: ポートと環境変数での隔離は、Hub ファイルでの隔離に変えた。この節以降の `hub_port` / `QPUPPETEER_HUB_PORT` / TCP probe の記述は当初案として残す。いまは次のとおり：
 >
 > - `hub_port` / `hub_url` fixture は廃止。`hub_file` fixture が session の一時フォルダの Hub ファイルを返す。
-> - `hub_process` は `python -m qgis_puppeteer.hub --hub-file <hub_file>` を起こし（ポートは OS が選ぶ）、Hub ファイルに生きた Hub が現れる（`find_live_hub`）まで待つ。
-> - `automation_client` は `E2EAutomationClient(hub_file=hub_file)`。つなぐたびに Hub ファイルからアドレスと token を読む。
+> - `qgis_hub_process` は `python -m qgis_puppeteer.hub --hub-file <hub_file>` を起こし（ポートは OS が選ぶ）、Hub ファイルに生きた Hub が現れる（`find_live_hub`）まで待つ。
+> - `qgis_client` は `E2EAutomationClient(hub_file=hub_file)`。つなぐたびに Hub ファイルからアドレスと token を読む。
 > - 起こす QGIS の env は、受け継いだ `QPUPPETEER_HUB_*` を全部消してから `QPUPPETEER_HUB_FILE=<hub_file>` を入れる。`QPUPPETEER_HUB_FILE` が立っている QGIS は Hub を起こさない（外部所有者モード）。
 > - dev モード（`QPUPPETEER_E2E_USE_RUNNING_QGIS=1`）は `QPUPPETEER_HUB_FILE` の Hub、無ければ既定の Hub ファイルの Hub につなぐ（`QPUPPETEER_E2E_HUB_URL` は廃止）。その Hub が動いていなければテストを始めずに止まる。
 > - xdist の worker ごとの隔離は、Hub ファイル（session の一時フォルダ）が worker ごとに分かれることで保たれる。
@@ -218,17 +219,17 @@ ADR-0001 Rev.4 で導入された「外部所有者モード」を採用する�
 | fixture | 責務 |
 |---|---|
 | `hub_port` | `socket.bind((127.0.0.1, 0))` で free port を取得 |
-| `hub_process` | `python -m qgis_puppeteer.hub --port {hub_port}` を spawn、TCP probe で listen 確認、yield、teardown で terminate |
-| `automation_client` | `AutomationClient(host=127.0.0.1, port=hub_port)` インスタンスを session 全期間保持。Client 接続を維持することで Hub の idle shutdown を抑止する（ADR-0001 §4 参照） |
+| `qgis_hub_process` | `python -m qgis_puppeteer.hub --port {hub_port}` を spawn、TCP probe で listen 確認、yield、teardown で terminate |
+| `qgis_client` | `AutomationClient(host=127.0.0.1, port=hub_port)` インスタンスを session 全期間保持。Client 接続を維持することで Hub の idle shutdown を抑止する（ADR-0001 §4 参照） |
 | `qgis_process` | `env={"QPUPPETEER_HUB_PORT": str(hub_port), "QPUPPETEER_TRUSTED_MODE": "1", "QPUPPETEER_ALLOW_TEST_HANDLERS": "1", ...}` を渡して QGIS subprocess 起動、終了時に kill |
-| `hub_ready` | `automation_client` を使って `list_instances` をポーリングし、Worker register 完了を待機（既定 30 秒タイムアウト） |
+| `qgis_hub_ready` | `qgis_client` を使って `list_instances` をポーリングし、Worker register 完了を待機（既定 30 秒タイムアウト） |
 
-依存順：`hub_port` → `hub_process` → `automation_client` → `qgis_process` → `hub_ready`
+依存順：`hub_port` → `qgis_hub_process` → `qgis_client` → `qgis_process` → `qgis_hub_ready`
 
-`automation_client` を `qgis_process` より**先に**作る点が重要です:
+`qgis_client` を `qgis_process` より**先に**作る点が重要です:
 
 - Hub spawn 直後に Client 接続を確立して idle shutdown 発火を防ぐ
-- `hub_ready` が `list_instances` を叩くための Client としても再利用する（短命 WS を別途生成しない）
+- `qgis_hub_ready` が `list_instances` を叩くための Client としても再利用する（短命 WS を別途生成しない）
 - QGIS 起動の数秒間、Hub に Client だけがいる状態でも安全
 
 #### dev 用モード（既存 QGIS への相乗り）
@@ -236,9 +237,9 @@ ADR-0001 Rev.4 で導入された「外部所有者モード」を採用する�
 環境変数 `QPUPPETEER_E2E_USE_RUNNING_QGIS=1` が設定されている場合：
 
 - `hub_port` は既定の `9876` を返す（free port 取得しない）
-- `hub_process` fixture は**スキップ**（dev の既存 Hub を使用）
+- `qgis_hub_process` fixture は**スキップ**（dev の既存 Hub を使用）
 - `qgis_process` fixture も**スキップ**（既存 QGIS を使用）
-- `automation_client` のみ生成して既存 Hub に接続
+- `qgis_client` のみ生成して既存 Hub に接続
 
 この場合テストは dev の QGIS 状態を変更するため、**使用は開発中のデバッグ用途に限定**。CI では使わない。
 
@@ -246,7 +247,7 @@ ADR-0001 Rev.4 で導入された「外部所有者モード」を採用する�
 
 | fixture | 責務 |
 |---|---|
-| `qgis` | `automation_client` を受け取り、テスト関数ごとに「クリーン状態」へのリセットを試みる |
+| `qgis` | `qgis_client` を受け取り、テスト関数ごとに「クリーン状態」へのリセットを試みる |
 | `screenshot_dir` | テスト失敗時のスクショ保存先 |
 
 #### テスト失敗時のスクショ自動撮影
@@ -259,16 +260,16 @@ ADR-0001 Rev.4 で導入された「外部所有者モード」を採用する�
 
 ```
 1. hub_port fixture        : free port 取得（例: 54321）
-2. hub_process fixture     : python -m qgis_puppeteer.hub --port 54321
+2. qgis_hub_process fixture     : python -m qgis_puppeteer.hub --port 54321
                              → TCP probe で listen 確認（最大 5 秒）
-3. automation_client       : port=54321 で Hub に Client として接続
+3. qgis_client       : port=54321 で Hub に Client として接続
                              → idle shutdown を抑止しつつ list_instances 用の接続を確保
 4. qgis_process fixture    : QGIS を subprocess 起動
                              env: QPUPPETEER_HUB_PORT=54321,
                                   QPUPPETEER_TRUSTED_MODE=1,
                                   QPUPPETEER_ALLOW_TEST_HANDLERS=1
                              → Worker が自動で Hub に connect（spawn はしない）
-5. hub_ready fixture       : automation_client 経由で list_instances を poll、
+5. qgis_hub_ready fixture       : qgis_client 経由で list_instances を poll、
                              Worker の register 到着を待つ
 ```
 
@@ -303,14 +304,14 @@ ADR-0001 の `qgis_use_instance` をそのまま利用（Worker が複数繋が�
 
 ```python
 @pytest.fixture
-def qgis_a(automation_client):
-    automation_client.use_instance("A")
-    return automation_client
+def qgis_a(qgis_client):
+    qgis_client.use_instance("A")
+    return qgis_client
 
 @pytest.fixture
-def qgis_b(automation_client):
-    automation_client.use_instance("B")
-    return automation_client
+def qgis_b(qgis_client):
+    qgis_client.use_instance("B")
+    return qgis_client
 
 def test_multi_instance(qgis_a, qgis_b):
     # A, B それぞれを独立に操作
@@ -348,7 +349,7 @@ def test_multi_instance(qgis_a, qgis_b):
 本 ADR が定める E2E 基盤が提供するもの:
 
 - `pytest_qgis_puppeteer.automation_client.E2EAutomationClient`（pytest 用便利ラッパ）
-- `pytest_qgis_puppeteer` plugin（fixture: `qgis`, `automation_client`, QGIS 起動など）
+- `pytest_qgis_puppeteer` plugin（fixture: `qgis`, `qgis_client`, QGIS 起動など）
 - Locator 抽象（§11）+ auto-wait
 - Selector 仕様の E2E 拡張（§8）
 - Test 専用ハンドラ provider（`qgis_puppet_test_helpers` プラグイン）
@@ -514,7 +515,7 @@ Locator の操作メソッド群は **既定で auto-wait を内蔵**する。�
 
 ADR-0001 §Performance の実測値では定常コマンドの RTT が 10〜140ms、最大 1170ms（list_layers の外れ値）に達します。Client 側で 4 項目を個別にコマンド発行して poll すると 1 操作が数秒〜数十秒に膨らむため、以下の戦略を採ります:
 
-- **Worker 側で actionability 判定を 1 コマンドに束ねる**：`qgis_check_actionability(selector)` を Tier 1 ハンドラとして追加し、4 項目を QGIS 内で 1 回の Qt API 呼び出しで評価して返す（各 probe を個別に往復しない）
+- **Worker 側で actionability 判定を 1 コマンドに束ねる**：`qgis_check_actionability(selector)`（今は `qgis_inspect_widget`。ADR-0009 D1）を Tier 1 ハンドラとして追加し、4 項目を QGIS 内で 1 回の Qt API 呼び出しで評価して返す（各 probe を個別に往復しない）
 - **Poll 間隔は 250ms**（既定）：RTT 中央値より十分長く、CPU 負荷も抑えられる。100ms だとメディアン RTT とほぼ同じで poll がオーバーラップし、Hub が詰まる
 - **最初の 1 回は即時評価**：widget が既に actionable な場合は 0ms で次工程へ進む
 - **timeout に達したら最後の diagnostics を詳細付きで返却**：どの項目で落ちたかを診断バンドルに残す
@@ -685,17 +686,17 @@ def _qgis_session_state(hub_port):
         state["proc"].terminate()
 
 @pytest.fixture
-def qgis(request, _qgis_session_state, hub_port, automation_client):
+def qgis(request, _qgis_session_state, hub_port, qgis_client):
     if request.node.get_closest_marker("fresh_qgis"):
         old = _qgis_session_state["proc"]
         if old:
             old.terminate()
             old.wait(timeout=10)
         _qgis_session_state["proc"] = _spawn_qgis(hub_port)
-        _wait_for_worker_register(automation_client, timeout=30)
+        _wait_for_worker_register(qgis_client, timeout=30)
 
-    _soft_reset(automation_client, request.node)  # マーカーに応じたリセット
-    return automation_client
+    _soft_reset(qgis_client, request.node)  # マーカーに応じたリセット
+    return qgis_client
 ```
 
 **運用ルール**:
@@ -955,14 +956,14 @@ outputs/diagnostics/test_login_20260430-093000/
 ```python
 # pytest fixture (session スコープ)
 @pytest.fixture(scope="session", autouse=True)
-def auto_dismiss_bad_layers(automation_client):
-    automation_client.call("qgis_register_dialog_handler", {
+def auto_dismiss_bad_layers(qgis_client):
+    qgis_client.call("qgis_register_dialog_handler", {
         "name": "bad-layers",
         "predicate": {"title": "利用できないレイヤを処理する"},
         "action": "accept",
     })
     yield
-    automation_client.call("qgis_clear_dialog_handlers", {})
+    qgis_client.call("qgis_clear_dialog_handlers", {})
 
 # Claude Desktop からも同じ MCP ツール経由で登録できる
 ```
@@ -992,7 +993,7 @@ cartesian product はほとんどのテストで意味のない red を生む。
 - モデル: cartesian → partition
 - 既定: 全テスト × 全 project → marker 指定 env のみ
 - 多 env テスト: 暗黙の cartesian → marker への複数列挙による opt-in
-- CLI: `--project=all` → `--env=all`（partition の合算）
+- CLI: `--project=all` → `--qgis-env=all`（partition の合算）
 
 複雑な exclusion ロジック（特定テストを「この project では skip」のような）は
 不要になった。詳細は ADR-0003 へ。
@@ -1218,7 +1219,7 @@ pytest-qt が提供する主要機能は以下の 5 種で、いずれも単純�
   def wait_for_signal(
       object_selector: dict,
       signal_name: str,
-      timeout_ms: int = 5000,
+      timeout_s: float = 5.0,
   ) -> dict:
       ...
   ```
@@ -1497,7 +1498,7 @@ actionable が崩れた瞬間に stable の積み上げは reset される。普
 
 ### ~~Auto-wait `editable`~~ — 実装済み / occlusion 強化は継続
 
-`qgis_check_actionability` の判定軸:
+`qgis_check_actionability`（今は `qgis_inspect_widget`）の判定軸:
 
 - **`editable`** ✅: `widget.isReadOnly()` 判定。値の操作の側に
   `widget_readonly` guard も追加（Qt の setter は読み取り専用でも値を入れるので、
@@ -1533,8 +1534,8 @@ sort は best-effort で、同 depth の順序は不定。
 
 ### Test Environments — 設計のみ（[ADR-0003](0003-test-environments.md)）
 
-テスト群ごとに QGIS 起動構成を切り替える partition モデル。`environments.toml`
-+ `@pytest.mark.qgis_env(...)` + `pytest --env=all` で CI 1 コマンドの多 env
+テスト群ごとに QGIS 起動構成を切り替える partition モデル。`qgis_environments.toml`
++ `@pytest.mark.qgis_env(...)` + `pytest --qgis-env=all` で CI 1 コマンドの多 env
 実行を実現する。実装は ADR-0003 のフェーズに従う。
 
 ### remote / 混在シナリオでの caller_role 転送（§9.2 案 B）
@@ -1668,7 +1669,7 @@ skip 数が多い / runner スペック不足等の問題が出た場合に検�
 - **QGIS message log**: `QgsMessageLog` の出力を Worker 側で循環バッファに
   保持し、診断時に `qgis_get_message_log(tail_n)` で取得して `qgis_message.log`
   として保存
-- **Hub stdout/stderr**: `hub_process` fixture が PIPE で読むだけで現状 teardown
+- **Hub stdout/stderr**: `qgis_hub_process` fixture が PIPE で読むだけで現状 teardown
   時に捨てている。診断時にファイル化する
 - **Worker stdout/stderr**: 同様に保存経路を作る
 

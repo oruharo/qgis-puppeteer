@@ -58,7 +58,9 @@ def _answer(button: str, **predicate: Any) -> None:
 
 def test_the_same_dialog_object_is_answered_each_time(rescued: list[str]) -> None:
     dialog = QDialog()
-    dialog_handler_tools.register_dialog_handler({"name": "h", "predicate": {}, "action": "accept"})
+    dialog_handler_tools.register_dialog_handler(
+        {"name": "h", "predicate": {}, "action": "accept", "once": False}
+    )
     results = [dialog.exec() for _ in range(3)]
     assert rescued == []
     assert [int(r) for r in results] == [1, 1, 1]

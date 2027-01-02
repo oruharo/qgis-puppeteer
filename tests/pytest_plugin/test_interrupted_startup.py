@@ -153,7 +153,7 @@ class TestHubProcess:
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
     ) -> Any:
-        """``hub_process`` fixture の中身を、眠るだけの「Hub」で動かす。"""
+        """``qgis_hub_process`` fixture の中身を、眠るだけの「Hub」で動かす。"""
         script = tmp_path / "fake_hub.py"
         script.write_text("import time; time.sleep(60)", encoding="utf-8")
         monkeypatch.setattr(fixtures_hub, "_hub_bootstrap_path", lambda: script)
@@ -163,7 +163,7 @@ class TestHubProcess:
             class _Config:
                 pass
 
-            fixture = plugin.hub_process
+            fixture = plugin.qgis_hub_process
             function = getattr(fixture, "__wrapped__", None) or fixture._get_wrapped_function()  # type: ignore[attr-defined]
             next(function(_Config(), tmp_path / "hub.json"))
 

@@ -62,7 +62,7 @@ class _Connection:
                 future.set_exception(NotConnectedError(reason))
 
     async def call(
-        self, command: str, params: dict[str, Any], *, instance: Any = None, timeout_ms: Any = None
+        self, command: str, params: dict[str, Any], *, instance: Any = None, timeout_s: Any = None
     ) -> Any:
         if self.lost:
             raise RequestNotSentError("connection to the Hub was lost")

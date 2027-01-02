@@ -58,27 +58,27 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
     # ADR-0003 Phase 1 / 2: Test Environments の active env 選択
     group.addoption(
-        "--env",
+        "--qgis-env",
         dest="qgis_env",
         default=None,
-        help="Select environment(s) from environments.toml. "
+        help="Select environment(s) from qgis_environments.toml. "
         "Tests with @pytest.mark.qgis_env('<name>') matching the selection run; "
-        "others are deselected. Forms: '--env=NAME' (single env), "
-        "'--env=A,B' (multiple envs run sequentially), "
-        "'--env=all' (all envs). For multi/all forms each env runs in "
+        "others are deselected. Forms: '--qgis-env=NAME' (single env), "
+        "'--qgis-env=A,B' (multiple envs run sequentially), "
+        "'--qgis-env=all' (all envs). For multi/all forms each env runs in "
         "its own pytest session and the exit codes are aggregated.",
     )
-    # ADR-0003 Phase 4: --list-envs / --env-strict
+    # ADR-0003 Phase 4: --qgis-list-envs / --qgis-env-strict
     group.addoption(
-        "--list-envs",
+        "--qgis-list-envs",
         dest="qgis_list_envs",
         action="store_true",
         default=False,
-        help="List all environments declared in environments.toml and exit. "
-        "Useful for debugging --env=NAME selection or for shell completion.",
+        help="List all environments declared in qgis_environments.toml and exit. "
+        "Useful for debugging --qgis-env=NAME selection or for shell completion.",
     )
     group.addoption(
-        "--env-strict",
+        "--qgis-env-strict",
         dest="qgis_env_strict",
         action="store_true",
         default=False,

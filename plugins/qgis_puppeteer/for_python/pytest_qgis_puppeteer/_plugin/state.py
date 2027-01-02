@@ -201,6 +201,21 @@ class SessionQgis:
         if stack is not None:
             stack.close()
 
+    def wait_for_exit(self, timeout_s: float = 30.0) -> None:
+        """QGIS が自分で終わるのを待つ。止まっていれば何もしない。
+
+        終了の操作（メニューの終了、メインウィンドウを閉じる）のテストで、そのあとに使う。
+        閉じる依頼はしない。このあと QGIS を使うなら ``restart()`` で起こす。
+
+        Raises:
+            TimeoutError: ``timeout_s`` 秒たっても終わらない
+        """
+        from pytest_qgis_puppeteer.spawn import wait_for_process_exit
+
+        worker = self.worker
+        if worker is not None and not wait_for_process_exit(worker.pid, timeout_s=timeout_s):
+            raise TimeoutError(f"QGIS (pid {worker.pid}) was still running after {timeout_s}s")
+
     def _retarget(self) -> None:
         """前の QGIS に向いていた宛先を、起こし直した QGIS に向ける。"""
         old, new = self._last_instance_id, getattr(self.worker, "instance_id", None)
@@ -215,7 +230,7 @@ class SessionQgis:
         """QGIS を閉じて、同じ設定で起こし直す。
 
         起こし直した QGIS は instance_id が変わる。テストの途中で呼んでも、``qgis`` /
-        ``automation_client`` の宛先は新しい QGIS に向く。``hub_ready`` の値（最初の
+        ``qgis_client`` の宛先は新しい QGIS に向く。``qgis_hub_ready`` の値（最初の
         instance_id）は古くなる。
         """
         started = time.monotonic()
@@ -258,20 +273,20 @@ def answered_instances(client: Any) -> set[str]:
 
 def uses_automation_client(item: pytest.Item) -> bool:
     """fixture を持つのは関数のテストだけ。ほかのプラグインの独自の Item には無い。"""
-    return "automation_client" in getattr(item, "fixturenames", ())
+    return "qgis_client" in getattr(item, "fixturenames", ())
 
 
 def try_get_automation_client(item: pytest.Item) -> Any | None:
-    """fixture 解決済みなら ``automation_client`` を返す。なければ None。
+    """fixture 解決済みなら ``qgis_client`` を返す。なければ None。
 
     ``pytest_runtest_call`` 時点では funcargs が populated なので
-    ``item.funcargs.get("automation_client")`` で取れる。fixture を使わない test
+    ``item.funcargs.get("qgis_client")`` で取れる。fixture を使わない test
     では None を返す。
     """
     if not uses_automation_client(item):
         return None
     try:
-        return getattr(item, "funcargs", {}).get("automation_client")
+        return getattr(item, "funcargs", {}).get("qgis_client")
     except Exception:  # noqa: BLE001
         return None
 

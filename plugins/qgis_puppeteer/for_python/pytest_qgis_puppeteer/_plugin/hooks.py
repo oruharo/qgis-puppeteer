@@ -92,9 +92,9 @@ def pytest_addhooks(pluginmanager: pytest.PytestPluginManager) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """marker 登録 + environments.toml ロード + active env 解決。
+    """marker 登録 + qgis_environments.toml ロード + active env 解決。
 
-    `environments.toml` 不在は許容（後方互換）。`--env` 指定時に toml 不在なら
+    `qgis_environments.toml` 不在は許容（後方互換）。`--qgis-env` 指定時に toml 不在なら
     UsageError。
     """
     # 残った状態の項目の綴り違いは、テストを回す前に知らせる（#28）
@@ -103,13 +103,13 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
         "qgis_env(*names): assign this test to one or more QGIS environments "
-        "declared in environments.toml. Tests are filtered by --env=<name>.",
+        "declared in qgis_environments.toml. Tests are filtered by --qgis-env=<name>.",
     )
     config.addinivalue_line(
         "markers",
         "fresh_qgis(args=[...], env={...}): spawn a brand-new QGIS for this test "
         "only, on top of the active env's args/env. The qgis fixture is routed "
-        "to the new worker via automation_client.use_instance(...). After the "
+        "to the new worker via qgis_client.use_instance(...). After the "
         "test, the fresh worker is killed and routing is restored.",
     )
     config.addinivalue_line(
@@ -158,31 +158,31 @@ def pytest_configure(config: pytest.Config) -> None:
         try:
             envs_config = load_environments(toml_path)
         except ValueError as exc:
-            raise pytest.UsageError(f"environments.toml: {exc}") from exc
+            raise pytest.UsageError(f"qgis_environments.toml: {exc}") from exc
         logger.info(
-            "Loaded environments.toml: %d env(s) from %s",
+            "Loaded qgis_environments.toml: %d env(s) from %s",
             len(envs_config.environments),
             toml_path,
         )
     setattr(config, CONFIG_ATTR_ENV_CONFIG, envs_config)
 
-    # ADR-0003 Phase 4: --list-envs は他 option を評価する前に処理して exit する
+    # ADR-0003 Phase 4: --qgis-list-envs は他 option を評価する前に処理して exit する
     if config.getoption("qgis_list_envs", default=False):
         print_envs_and_exit(envs_config)
         return  # 実際は pytest.exit で帰ってこないが defensive
 
-    # ADR-0003 Phase 2: --env 値をモード判定（none/single/multi/all）
+    # ADR-0003 Phase 2: --qgis-env 値をモード判定（none/single/multi/all）
     cli_env_raw = config.getoption("qgis_env", default=None)
     try:
         mode, names = parse_env_arg(cli_env_raw)
     except ValueError as exc:
         raise pytest.UsageError(str(exc)) from exc
 
-    # toml 不在 + --env 指定（任意モード）→ error
+    # toml 不在 + --qgis-env 指定（任意モード）→ error
     if envs_config is None:
         if mode != "none":
             raise pytest.UsageError(
-                f"--env={cli_env_raw!r} was given but environments.toml was not "
+                f"--qgis-env={cli_env_raw!r} was given but qgis_environments.toml was not "
                 f"found under {rootpath}"
             )
         setattr(config, CONFIG_ATTR_META_ENVS, None)
@@ -201,7 +201,7 @@ def pytest_configure(config: pytest.Config) -> None:
             if unknown:
                 avail = ", ".join(sorted(available))
                 raise pytest.UsageError(
-                    f"--env: unknown environment(s) {unknown!r} (available: {avail})"
+                    f"--qgis-env: unknown environment(s) {unknown!r} (available: {avail})"
                 )
         setattr(config, CONFIG_ATTR_META_ENVS, env_names)
         setattr(config, CONFIG_ATTR_ACTIVE_ENV, None)
@@ -220,9 +220,9 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """``--env=<name>`` に基づき item を絞り込む。
+    """``--qgis-env=<name>`` に基づき item を絞り込む。
 
-    `environments.toml` 不在時は no-op（後方互換）。`strategy="fail"` で marker 無し
+    `qgis_environments.toml` 不在時は no-op（後方互換）。`strategy="fail"` で marker 無し
     item があれば UsageError。定義に無い env を挙げた marker も UsageError。
 
     Phase 2 meta-parent モードでは親 invocation で **全 item を deselect** する
@@ -444,7 +444,7 @@ def pytest_runtest_call(item: pytest.Item) -> Generator[None, Any, None]:
                 if clear_messages:
                     clear_messages_before_call(item, client, targets)
         if stash is not None and LEFTOVER_BASELINE_KEY not in stash:
-            # qgis fixture を使わず automation_client だけを使うテストは、ここで読む
+            # qgis fixture を使わず qgis_client だけを使うテストは、ここで読む
             take_leftover_baseline(item, client)
     yield
 

@@ -13,6 +13,10 @@ async with AutomationClient() as client:
     print(layers)
 ```
 
+Only the names in `qgis_puppeteer.__all__` and `pytest_qgis_puppeteer.__all__` are public. Every
+other module is internal and may change without notice, so import `expect`, `spawn_qgis` and the
+others from `pytest_qgis_puppeteer` itself, not from its submodules.
+
 ## Available commands
 
 | Category | Commands |

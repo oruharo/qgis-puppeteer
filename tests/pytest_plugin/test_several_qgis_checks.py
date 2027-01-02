@@ -77,8 +77,8 @@ Client._route = _route
 
 
 @pytest.fixture(scope="module")
-def second(automation_client):
-    with fake_spawn(automation_client=automation_client) as worker:
+def second(qgis_client):
+    with fake_spawn(automation_client=qgis_client) as worker:
         yield worker
 """
 
@@ -86,14 +86,14 @@ _LOG = '{"seq": 1, "level": "critical", "message": "from the %s", "source": "log
 _WINDOW = '{"class": "QDialog", "object_name": "", "title": "left by the %s", "modal": False}'
 
 
-@pytest.mark.parametrize("where", ["hub_ready", "second.instance_id"])
+@pytest.mark.parametrize("where", ["qgis_hub_ready", "second.instance_id"])
 class TestEveryQgisIsChecked:
     def test_messages(self, run: Any, where: str) -> None:  # noqa: F811
         result = run(
             f"""
 def test_ok(qgis, second): pass
 
-def test_logs(qgis, second, hub_ready): qgis.messages[{where}] = [{_LOG % "plugin"}]
+def test_logs(qgis, second, qgis_hub_ready): qgis.messages[{where}] = [{_LOG % "plugin"}]
 
 def test_not_carried_over(qgis, second): pass
 """,
@@ -101,7 +101,7 @@ def test_not_carried_over(qgis, second): pass
             ini="qgis_fail_on_message_level = critical",
         )
         result.assert_outcomes(passed=2, failed=1)
-        name = "lost-test-1" if where == "hub_ready" else "lost-test-2"
+        name = "lost-test-1" if where == "qgis_hub_ready" else "lost-test-2"
         result.stdout.fnmatch_lines([f"*(QGIS {name})*from the plugin"])
         result.stdout.no_fnmatch_line("*could not run*")
 
@@ -110,7 +110,7 @@ def test_not_carried_over(qgis, second): pass
             f"""
 def test_ok(qgis, second): pass
 
-def test_leaves(qgis, second, hub_ready): qgis.windows[{where}].append({_WINDOW % "test"})
+def test_leaves(qgis, second, qgis_hub_ready): qgis.windows[{where}].append({_WINDOW % "test"})
 
 def test_next(qgis, second): pass
 """,
@@ -118,7 +118,7 @@ def test_next(qgis, second): pass
             ini="qgis_leftover_fail = dialogs",
         )
         result.assert_outcomes(passed=3, errors=1)
-        name = "lost-test-1" if where == "hub_ready" else "lost-test-2"
+        name = "lost-test-1" if where == "qgis_hub_ready" else "lost-test-2"
         result.stdout.fnmatch_lines([f"*left by the test*(QGIS {name})"])
 
     def test_the_bundle_has_every_qgis(
@@ -129,15 +129,15 @@ def test_next(qgis, second): pass
     ) -> None:
         run(
             f"""
-def test_logs(qgis, second, hub_ready):
+def test_logs(qgis, second, qgis_hub_ready):
     qgis.messages[{where}] = [{_LOG % "plugin"}]
     raise ValueError
 """,
             conftest=_SECOND,
         )
         [bundle] = (pytester.path / "outputs" / "diagnostics").glob("test_*")
-        folder = bundle if where == "hub_ready" else bundle / "qgis-lost-test-2"
-        other = bundle / "qgis-lost-test-2" if where == "hub_ready" else bundle
+        folder = bundle if where == "qgis_hub_ready" else bundle / "qgis-lost-test-2"
+        other = bundle / "qgis-lost-test-2" if where == "qgis_hub_ready" else bundle
         assert "from the plugin" in (folder / "qgis_messages.jsonl").read_text(encoding="utf-8")
         assert (other / "qgis_messages.jsonl").read_text(encoding="utf-8") == ""
         assert (other / "snapshot_ui.json").exists()
@@ -149,7 +149,7 @@ def test_a_fresh_qgis_test_does_not_answer_for_the_session_qgis(run: Any) -> Non
 def test_first(qgis): pass
 
 @pytest.mark.fresh_qgis
-def test_fresh(qgis, hub_ready): qgis.messages[hub_ready] = [{_LOG % "session"}]
+def test_fresh(qgis, qgis_hub_ready): qgis.messages[qgis_hub_ready] = [{_LOG % "session"}]
 """,
         conftest=_SECOND,
         ini="qgis_fail_on_message_level = critical",
@@ -181,9 +181,9 @@ class TestLateUnresponsiveMark:
     def test_the_only_qgis(self, run: Any) -> None:  # noqa: F811
         result = run(
             """
-def test_long(qgis, hub_ready):
-    qgis.busy.add(hub_ready)
-    qgis.raise_in_slot(hub_ready, "boom in slot")
+def test_long(qgis, qgis_hub_ready):
+    qgis.busy.add(qgis_hub_ready)
+    qgis.raise_in_slot(qgis_hub_ready, "boom in slot")
 """,
             conftest=_SECOND + _BUSY,
         )
@@ -193,9 +193,9 @@ def test_long(qgis, hub_ready):
     def test_without_a_target(self, run: Any) -> None:  # noqa: F811
         result = run(
             """
-def test_long(automation_client, hub_ready):
-    automation_client.busy.add(hub_ready)
-    automation_client.raise_in_slot(hub_ready, "boom in slot")
+def test_long(qgis_client, qgis_hub_ready):
+    qgis_client.busy.add(qgis_hub_ready)
+    qgis_client.raise_in_slot(qgis_hub_ready, "boom in slot")
 """,
             conftest=_SECOND + _BUSY,
         )
@@ -204,9 +204,9 @@ def test_long(automation_client, hub_ready):
     def test_the_target_of_two(self, run: Any) -> None:  # noqa: F811
         result = run(
             """
-def test_long(qgis, second, hub_ready):
-    qgis.busy.add(hub_ready)
-    qgis.raise_in_slot(hub_ready, "boom in slot")
+def test_long(qgis, second, qgis_hub_ready):
+    qgis.busy.add(qgis_hub_ready)
+    qgis.raise_in_slot(qgis_hub_ready, "boom in slot")
 """,
             conftest=_SECOND + _BUSY,
         )
@@ -284,13 +284,13 @@ class TestHungQgis:
         def __init__(self) -> None:
             super().__init__(hub_file="x")
             self._ws: Any = object()
-            self.sent: list[tuple[str, int | None]] = []
+            self.sent: list[tuple[str, float | None]] = []
             self.error: Exception | None = RequestError(
                 Error(code=ErrorCode.INSTANCE_TIMEOUT, message="no reply")
             )
 
         async def call(self, command: str, params: Any = None, **options: Any) -> Any:
-            self.sent.append((command, options.get("timeout_ms")))
+            self.sent.append((command, options.get("timeout_s")))
             if self.error is not None:
                 raise self.error
             return {"success": True, "exceptions": []}
@@ -313,7 +313,7 @@ class TestHungQgis:
             with pytest.raises(QgisNotAnsweringError):
                 client.get_recent_messages()
         assert client._client.sent == [
-            ("qgis_clear_recent_exceptions", int(_routing.FIRST_QUERY_TIMEOUT_S * 1000))
+            ("qgis_clear_recent_exceptions", _routing.FIRST_QUERY_TIMEOUT_S)
         ]
 
     def test_another_qgis_is_still_asked(self, client: Any) -> None:
@@ -322,12 +322,12 @@ class TestHungQgis:
             for name in ("a", "b", "a"):
                 with pytest.raises((RequestError, QgisNotAnsweringError)):
                     client.get_recent_exceptions(instance=name)
-        assert [timeout_ms for _, timeout_ms in client._client.sent] == [30000, 10000]
+        assert [timeout_s for _, timeout_s in client._client.sent] == [30, 10]
 
     def test_the_next_test_does_not_wait_long_again(self, client: Any) -> None:
         silent = Silent()
         silent.add(None)
-        for expected in (10000, 30000):  # 1 度応答したら、また長く待てる
+        for expected in (10, 30):  # 1 度応答したら、また長く待てる
             silent = Silent(silent)
             client._client.error = None
             with quick_calls(client, silent):
@@ -344,8 +344,8 @@ class TestHungQgis:
             client._client.error = None
             client.get_recent_messages()
         assert client._client.sent == [
-            ("qgis_screenshot", 30000),
-            ("qgis_get_recent_messages", 10000),
+            ("qgis_screenshot", 30),
+            ("qgis_get_recent_messages", 10),
         ]
 
     def test_something_important_is_sent_anyway(self, client: Any) -> None:
@@ -353,7 +353,7 @@ class TestHungQgis:
         silent.add(None)
         with quick_calls(client, silent, insist=True), pytest.raises(RequestError):
             client.clear_recent_exceptions()
-        assert client._client.sent[0][1] == int(_routing.INSIST_TIMEOUT_S * 1000)
+        assert client._client.sent[0][1] == _routing.INSIST_TIMEOUT_S
 
     def test_afterwards_the_client_is_as_before(self, client: Any) -> None:
         with quick_calls(client, Silent()):
@@ -401,18 +401,18 @@ class Inner(AutomationClient):
         ]
 
     async def call(self, command, params=None, **options):
-        SENT.append((command, options.get("timeout_ms")))
+        SENT.append((command, options.get("timeout_s")))
         if STATE["hung"]:
             raise RequestError(Error(code=ErrorCode.INSTANCE_TIMEOUT, message="no reply"))
         return {"success": True, "state": {"dialogs": []}}
 
 
 @pytest.fixture(scope="session")
-def automation_client(action_recorder):
+def qgis_client(qgis_action_recorder):
     client = E2EAutomationClient(hub_file="x")
     client._client = Inner()
     client._loop = asyncio.new_event_loop()
-    client.set_recorder(action_recorder)
+    client.set_recorder(qgis_action_recorder)
     yield client
     client._loop.close()
 
@@ -443,9 +443,9 @@ class TestWaitingForAHungQgis:
         sent = self._sent(
             pytester,
             """
-def test_x(automation_client):
+def test_x(qgis_client):
     STATE["hung"] = True
-    automation_client.call("the_test")
+    qgis_client.call("the_test")
 """,
         )
         assert sent == [("the_test", None)]
@@ -457,15 +457,15 @@ def test_x(automation_client):
         sent = self._sent(
             pytester,
             """
-def test_x(automation_client):
+def test_x(qgis_client):
     STATE["hung"] = True
-    automation_client.call("the_test")
+    qgis_client.call("the_test")
 
-def test_next(automation_client): pass
+def test_next(qgis_client): pass
 """,
         )
         assert len(sent) == 2
-        assert sent[1][1] == int(_routing.QUERY_TIMEOUT_S * 1000)
+        assert sent[1][1] == _routing.QUERY_TIMEOUT_S
 
     def test_a_qgis_that_hangs_right_after_the_test_is_waited_for_once(
         self, pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
@@ -475,13 +475,13 @@ def test_next(automation_client): pass
         sent = self._sent(
             pytester,
             """
-def test_x(automation_client):
-    automation_client.call("the_test")
+def test_x(qgis_client):
+    qgis_client.call("the_test")
     STATE["hung"] = True
 """,
         )
         asked = [entry for entry in sent[1:] if entry[0] != "qgis_screenshot"]  # 操作ごとの画像
-        assert asked == [("qgis_get_recent_exceptions", 30000)]
+        assert asked == [("qgis_get_recent_exceptions", 30)]
 
     def test_an_unresponsive_mark_does_not_ask_more_often(
         self, pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
@@ -490,15 +490,15 @@ def test_x(automation_client):
         sent = self._sent(
             pytester,
             """
-def test_x(automation_client):
+def test_x(qgis_client):
     STATE["hung"] = True
     STATE["listed"] = "unresponsive"
-    automation_client.call("the_test")
+    qgis_client.call("the_test")
 
-def test_next(automation_client): pass
+def test_next(qgis_client): pass
 """,
         )
-        assert sent == [("the_test", None), ("qgis_clear_recent_exceptions", 10000)]
+        assert sent == [("the_test", None), ("qgis_clear_recent_exceptions", 10)]
 
     def test_a_qgis_that_answers_again_is_checked(
         self, pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
@@ -510,14 +510,14 @@ def test_next(automation_client): pass
             """
 import pytest
 
-def test_x(automation_client):
+def test_x(qgis_client):
     STATE["hung"] = True
     with pytest.raises(Exception):
-        automation_client.call("the_test")
+        qgis_client.call("the_test")
 
-def test_next(automation_client):
+def test_next(qgis_client):
     STATE["hung"] = False
-    automation_client.call("answered")
+    qgis_client.call("answered")
 """,
         )
         names = [name for name, _ in sent]

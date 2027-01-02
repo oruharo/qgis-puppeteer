@@ -84,7 +84,7 @@ class Canvas:
             "double", point, button=button, modifiers=modifiers, pixel=pixel, wait=wait
         )
 
-    def press(
+    def mouse_down(
         self,
         point: Point,
         *,
@@ -98,7 +98,7 @@ class Canvas:
             "press", point, button=button, modifiers=modifiers, pixel=pixel, wait=wait
         )
 
-    def release(
+    def mouse_up(
         self,
         point: Point,
         *,

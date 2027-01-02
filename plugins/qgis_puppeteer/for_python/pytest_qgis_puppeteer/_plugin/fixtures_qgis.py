@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 @pytest.fixture(scope="session")
 def qgis_process(
     pytestconfig: pytest.Config,
-    automation_client: E2EAutomationClient,
+    qgis_client: E2EAutomationClient,
 ) -> Iterator[SessionQgis | None]:
     """session の QGIS を spawn し、`SessionQgis` を yield する。
 
@@ -70,7 +70,7 @@ def qgis_process(
 
     active_env = get_active_env(pytestconfig)
 
-    # 優先順位（ADR-0003）: CLI > 環境変数 > environments.toml の env spec > ini。
+    # 優先順位（ADR-0003）: CLI > 環境変数 > qgis_environments.toml の env spec > ini。
     # `qgis_command` が解決されていればそれを丸ごと使う（ホスト独自の launcher
     # 経路）。未解決なら従来の `qgis_bin + qgis_args` を使う。
     qgis_command = resolve_qgis_command_with_env(pytestconfig, active_env)
@@ -88,10 +88,10 @@ def qgis_process(
             raise pytest.UsageError(
                 "Neither qgis_command nor qgis_bin is configured. Set one of:\n"
                 f"  - qgis_command (--qgis-command / ${ENV_QGIS_COMMAND} / "
-                "[tool.pytest.ini_options] qgis_command / environments.toml) "
+                "[tool.pytest.ini_options] qgis_command / qgis_environments.toml) "
                 "for full launch command\n"
                 f"  - qgis_bin (--qgis-bin / ${ENV_QGIS_BIN} / qgis_bin ini / "
-                "environments.toml) for direct executable spawn"
+                "qgis_environments.toml) for direct executable spawn"
             )
         qgis_bin = locate_setting(pytestconfig, qgis_bin, option="qgis_bin", env_var=ENV_QGIS_BIN)
         if not Path(qgis_bin).is_file():
@@ -113,7 +113,7 @@ def qgis_process(
         kind = "restart" if session.start_count > 0 else "session"
         kwargs, env = _with_spawn_extras(pytestconfig, kind, spawn_kwargs, user_env)
         return spawn_qgis(
-            automation_client=automation_client,
+            automation_client=qgis_client,
             env=env,
             register_timeout_s=register_timeout_s,
             graceful_shutdown_timeout_s=DEFAULT_QGIS_GRACEFUL_SHUTDOWN_TIMEOUT_S,
@@ -129,7 +129,7 @@ def qgis_process(
         finally:
             # session 中に fresh_qgis 等で別途 register された Worker が残っていれば
             # ここで一括掃除（spawn_qgis 自身は自分の Worker しか閉じないため）。
-            shutdown_registered_workers(automation_client)
+            shutdown_registered_workers(qgis_client)
     finally:
         session.stop()
 
@@ -210,9 +210,9 @@ def _before_spawn_extras(config: pytest.Config, kind: str) -> tuple[list[str], d
 
 
 @pytest.fixture(scope="session")
-def hub_ready(
+def qgis_hub_ready(
     pytestconfig: pytest.Config,
-    automation_client: E2EAutomationClient,
+    qgis_client: E2EAutomationClient,
     qgis_process: SessionQgis | None,
 ) -> str:
     """Worker が登録され、**コマンドを処理できる**ようになるまで待つ。
@@ -224,8 +224,8 @@ def hub_ready(
     timeout_s = resolve_startup_timeout(pytestconfig)
     # 先に起きた module の QGIS ではなく、session の QGIS を待つ
     session_id = getattr(getattr(qgis_process, "worker", None), "instance_id", None)
-    instance_id = automation_client.wait_for_ready(session_id, timeout_s=timeout_s)
-    check_plugin_fingerprint(automation_client, instance_id)
+    instance_id = qgis_client.wait_for_ready(session_id, timeout_s=timeout_s)
+    check_plugin_fingerprint(qgis_client, instance_id)
     return instance_id
 
 
@@ -283,13 +283,13 @@ def _resolve_fresh_qgis_spawn(
 def qgis(
     request: pytest.FixtureRequest,
     pytestconfig: pytest.Config,
-    automation_client: E2EAutomationClient,
-    hub_ready: str,
+    qgis_client: E2EAutomationClient,
+    qgis_hub_ready: str,
     qgis_process: SessionQgis | None,
 ) -> Iterator[E2EAutomationClient]:
     """テスト用 AutomationClient を供給する function-scope fixture。
 
-    通常は session の ``automation_client`` を、session の QGIS に向けて返す。テストが
+    通常は session の ``qgis_client`` を、session の QGIS に向けて返す。テストが
     使うほかの fixture（``spawn_qgis_fixture(yield_client=True)`` など）が
     ``use_instance`` で決めた宛先があれば、そちらに向ける。``@pytest.mark.fresh_qgis``
     が付いた test では、その test だけ別 QGIS を spawn してそちらに routing する
@@ -298,7 +298,7 @@ def qgis(
     ``qgis_auto_fresh_after_failure = session`` で前のテストが失敗していれば、
     先に session の QGIS を起こし直す（#11）。
     """
-    del hub_ready  # session worker が register 済みであることを要求するだけ
+    del qgis_hub_ready  # session worker が register 済みであることを要求するだけ
     marker = request.node.get_closest_marker("fresh_qgis")
     reason = None
     if getattr(pytestconfig, CONFIG_ATTR_RESTART_SESSION_QGIS, False):
@@ -306,26 +306,24 @@ def qgis(
     elif wants_session_restart(pytestconfig, request.node, fresh=marker is not None):
         reason = "marked qgis_restart_before"
         setattr(pytestconfig, CONFIG_ATTR_RESTART_SESSION_QGIS, True)
-    elif marker is None and not release_kept_handlers(
-        request.node, automation_client, qgis_process
-    ):
+    elif marker is None and not release_kept_handlers(request.node, qgis_client, qgis_process):
         reason = "a dialog handler of an earlier test could not be removed"
         setattr(pytestconfig, CONFIG_ATTR_RESTART_SESSION_QGIS, True)
     if reason is not None:
         # 起こし直しはこのテストの操作ではないので、操作記録に入れない
-        with automation_client.unrecorded():
+        with qgis_client.unrecorded():
             restart_session_qgis(pytestconfig, qgis_process, request.node.nodeid, reason=reason)
     if isinstance(qgis_process, SessionQgis):
-        qgis_process.follow(automation_client)
+        qgis_process.follow(qgis_client)
         setattr(pytestconfig, CONFIG_ATTR_SESSION_QGIS, qgis_process)
     session_id = getattr(getattr(qgis_process, "worker", None), "instance_id", None)
     if marker is None:
         instance_id = session_id
         key = instance_id or "session"
-        before = get_default(automation_client)
+        before = get_default(qgis_client)
         messages = capture_startup_messages(
             pytestconfig,
-            automation_client,
+            qgis_client,
             key=key,
             description=f"session QGIS ({key})",
             instance=instance_id,
@@ -338,18 +336,18 @@ def qgis(
         requested = routes_of(pytestconfig).requested(request.fixturenames)
         target = requested if requested is not None else instance_id
         if target is not None:
-            automation_client.use_instance(target)
+            qgis_client.use_instance(target)
         # 残った状態の検査の「始め」（#28）。テストの fixture は qgis に依存するので、
         # その準備より前に読める。fixture が作って片付けたものを「消えた」と出さない
-        take_leftover_baseline(request.node, automation_client)
+        take_leftover_baseline(request.node, qgis_client)
         try:
-            yield automation_client
+            yield qgis_client
         finally:
             try:
                 # テストの fixture の後片付け（qgis に依存するので先に済む）のあとに外す（#40）
-                release_dialog_handlers(request.node, automation_client)
+                release_dialog_handlers(request.node, qgis_client)
             finally:
-                automation_client.use_instance(usable(before))
+                qgis_client.use_instance(usable(before))
         return
 
     # dev mode 下で fresh_qgis は意味を成さない（既存 QGIS を再起動できない）
@@ -373,7 +371,7 @@ def qgis(
     # spawn_qgis を context manager として使う（teardown も任せる）
     from pytest_qgis_puppeteer.spawn import spawn_qgis
 
-    saved_default = get_default(automation_client)
+    saved_default = get_default(qgis_client)
     if session_id is not None:
         request.node.stash[UNUSED_QGIS_KEY] = frozenset({session_id})
     label = _fresh_label(request.node)
@@ -382,7 +380,7 @@ def qgis(
     )
     launch, env_vars = _with_spawn_extras(pytestconfig, "fresh", launch, env_vars)
     spawn_kwargs: dict[str, Any] = {
-        "automation_client": automation_client,
+        "automation_client": qgis_client,
         "env": env_vars,
         "register_timeout_s": register_timeout_s,
         "label": label,
@@ -411,10 +409,10 @@ def qgis(
         # 準備（pytest_qgis_ready）が失敗しても、宛先を戻してから QGIS を止める。
         # 戻さないと、あとのテストが全部、止めた QGIS に送る
         try:
-            automation_client.use_instance(worker.instance_id)
+            qgis_client.use_instance(worker.instance_id)
             capture_startup_messages(
                 pytestconfig,
-                automation_client,
+                qgis_client,
                 key=worker.instance_id,
                 description=f"fresh QGIS for {request.node.nodeid} (label={worker.label})",
                 instance=worker.instance_id,
@@ -422,13 +420,13 @@ def qgis(
                 kind="fresh",
             )
             request.node.stash[STARTUP_KEY] = worker.instance_id
-            yield automation_client
+            yield qgis_client
         finally:
             try:
                 # fresh の QGIS が止まる前に外す（#40）
-                release_dialog_handlers(request.node, automation_client)
+                release_dialog_handlers(request.node, qgis_client)
             finally:
-                automation_client.use_instance(usable(saved_default))
+                qgis_client.use_instance(usable(saved_default))
                 active_fresh.pop(request.node.nodeid, None)
 
 

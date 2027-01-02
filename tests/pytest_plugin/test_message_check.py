@@ -136,8 +136,8 @@ class _Item:
     ) -> None:
         self.nodeid = "tests/test_x.py::test_y"
         self.config = _Config(ini)
-        self.fixturenames = ["automation_client"]
-        self.funcargs = {"automation_client": client}
+        self.fixturenames = ["qgis_client"]
+        self.funcargs = {"qgis_client": client}
         self._markers = list(markers)
         self.stash = pytest.Stash()
 

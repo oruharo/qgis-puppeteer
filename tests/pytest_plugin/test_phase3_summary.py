@@ -397,7 +397,7 @@ def _unused() -> Any:
 
 
 # ============================================================
-# Phase 4 smoke: --list-envs (uses pytest.exit, hard to test in-process)
+# Phase 4 smoke: --qgis-list-envs (uses pytest.exit, hard to test in-process)
 # ============================================================
 
 

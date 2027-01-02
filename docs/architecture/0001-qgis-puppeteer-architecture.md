@@ -500,7 +500,7 @@ def main():
 - **grace 60 秒 vs idle 自動終了 30 秒の関係**：全 Worker が同時切断すると、Hub は grace 終了（60 秒）を待たずに idle 自動終了（30 秒）する。これは意図通りで、再接続したい Worker は新規 Hub を spawn して再接続する（新 `instance_id` が発行され、sticky は再設定が必要）。grace は単一 Worker の一時切断 + 他 Worker 健在時の引き継ぎ用途に限定される
 - タイマー満了時に両方 0 のままなら、`QCoreApplication.quit()` → Hub ファイルを削除して終了（2026-10-30 改訂：pid ファイルは廃止。Hub ファイルは中の token が自分のものなときだけ消す。§9.3）
 - **タイマーキャンセル条件：TCP accept 発生時点で即キャンセル**（`QWebSocketServer.newConnection` シグナル接続時、register 受信を待たない）。register 到達前に満了して Hub が quit する窓を塞ぐ
-- ADR-0002 の E2E 構成では pytest session fixture が `automation_client` として persistent 接続を保持する（`client_connections >= 1`）ため、Worker 未接続期間でも idle shutdown は発火しない
+- ADR-0002 の E2E 構成では pytest session fixture が `qgis_client` として persistent 接続を保持する（`client_connections >= 1`）ため、Worker 未接続期間でも idle shutdown は発火しない
 
 **スレッドモデルと race 対策**：Hub は単一の Qt イベントループ（`QCoreApplication`）上で全ソケットを扱う。接続ハンドラ・タイマーコールバック・idle 自動終了判定はすべて同一スレッドで逐次実行されるため、カウンタ更新と判定の間に race は発生しない。この前提を実装コメントとして明記する。
 
@@ -1092,20 +1092,11 @@ Test 用ハンドラは Worker 側のみに必要（Gateway 側は不要、pytes
 
 `plugins/qgis_puppet_test_helpers/`（名称は仮）に `puppeteer_api.py` を置き、`test.reset_db` 等を provide する。このプラグインは E2E 実行時のみ有効化する運用（QGIS プラグインマネージャで ON/OFF、または pytest fixture が起動時に有効化）。
 
-**B. `execute_python` 経由の動的登録（個別）**
+**B. ~~`execute_python` 経由の動的登録（個別）~~** — 作っていない
 
-テスト関数固有のハンドラは pytest から `execute_python` で注入する。
-
-```python
-await qgis.execute_python("""
-    from test_handlers import custom_verify
-    from qgis_puppeteer import get_worker  # 同一プロセス内から
-    w = get_worker()
-    w.register_handler("test.custom_verify", custom_verify, allow_overwrite=True)
-""")
-```
-
-この B 経路は信頼モード（`QPUPPETEER_TRUSTED_MODE=1`）下でのみ実行可能。さらに `test.*` namespace への登録は `QPUPPETEER_ALLOW_TEST_HANDLERS=1` が必要。
+QGIS の中の Worker を外から取り出す口（`get_worker()`）が要るので、作らなかった。テスト関数に固有の処理は、
+`execute_python` でその場のコードとして動かす。コマンドとして足すなら A を使う。`test.*` への登録には、どちらでも
+`QPUPPETEER_ALLOW_TEST_HANDLERS=1` が必要。
 
 #### 12.6 Worker 側登録 API
 

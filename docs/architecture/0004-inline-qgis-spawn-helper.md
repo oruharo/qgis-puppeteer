@@ -3,6 +3,7 @@
 - **Status**: Accepted
 - **Date**: 2026-04-28
 - **Deciders**: qgis-puppeteer maintainers
+- **名前**: 本文の fixture・オプション・ファイルの名前は、ADR-0009 D5 で決めた今の名前（`qgis_client`、`--qgis-env`、`qgis_environments.toml` など）に書き直してある
 - **Related**:
   - ADR-0002 §10.4 `@pytest.mark.fresh_qgis` — テスト粒度の QGIS 再起動
   - ADR-0003 Test Environments — partition モデル（session 単位構成切替）
@@ -26,7 +27,7 @@ QGIS の **起動 option 自体がテスト対象**になるケース。例：
 | 手段 | 起動 option の置き場所 | 問題 |
 |---|---|---|
 | `qgis_process` fixture override | `conftest.py` | session 単位、test ごとに変えられない |
-| `qgis_env` marker（ADR-0003） | `environments.toml` | option がテストの外、test 読んでも何の option を試してるか分からない |
+| `qgis_env` marker（ADR-0003） | `qgis_environments.toml` | option がテストの外、test 読んでも何の option を試してるか分からない |
 | `fresh_qgis` marker（ADR-0002） | marker 引数 | テストファイルにはあるが、env の args に append される複雑な合成ルール |
 | 完全手動（`subprocess.Popen`） | テストコード | 望む形だが boilerplate（Hub port 注入 / kill / register 待ち）が毎回必要 |
 
@@ -48,10 +49,10 @@ QGIS にも同じ感覚で書ける薄い helper を提供する。
 ```python
 from pytest_qgis_puppeteer import spawn_qgis
 
-def test_clean_canvas_clears_layers(hub_port, automation_client):
+def test_clean_canvas_clears_layers(hub_port, qgis_client):
     with spawn_qgis(qgis_bin=QGIS_BIN, args=["--clean-canvas"], hub_port=hub_port):
-        instance = automation_client.wait_for_worker(timeout_s=60)
-        assert automation_client.execute_python(
+        instance = qgis_client.wait_for_worker(timeout_s=60)
+        assert qgis_client.execute_python(
             "len(QgsProject.instance().mapLayers())"
         ) == 0
 ```
@@ -62,7 +63,7 @@ def test_clean_canvas_clears_layers(hub_port, automation_client):
 
 ### 2. session 共有資源（Hub）は再利用する
 
-- `hub_process` / `automation_client` は plugin の session-scoped fixture をそのまま使う
+- `qgis_hub_process` / `qgis_client` は plugin の session-scoped fixture をそのまま使う
 - helper は **Worker のみ** spawn する。Hub は session を通じて 1 つ
 - これで helper の起動コストが軽くなる（Hub 起動 ~3-5 秒のオーバーヘッドを各 test で払わない）
 
@@ -74,7 +75,7 @@ def test_clean_canvas_clears_layers(hub_port, automation_client):
 
 ## Detailed Design
 
-> **2026-10-30 改訂（Hub ファイル。ADR-0001 §9.3、ADR-0002 §3）**: `spawn_qgis()` の `hub_port` 引数と pytest の `hub_port` fixture は廃止した。QGIS は `automation_client.hub_file` の Hub に、`QPUPPETEER_HUB_FILE` で向けられる。helper が足す env は `QPUPPETEER_HUB_FILE`（常に helper が勝つ）・`QPUPPETEER_TRUSTED_MODE=1`・`QPUPPETEER_ALLOW_TEST_HANDLERS=1` で、受け継いだ env の `QPUPPETEER_HUB_*` は先に全部消す（ユーザーが `env=` で渡したものは残す）。xdist の worker ごとの隔離は Hub ファイルが worker ごとに分かれることで保たれる。以下の `hub_port` / `QPUPPETEER_HUB_PORT` の記述は当初案として残す。
+> **2026-10-30 改訂（Hub ファイル。ADR-0001 §9.3、ADR-0002 §3）**: `spawn_qgis()` の `hub_port` 引数と pytest の `hub_port` fixture は廃止した。QGIS は `qgis_client.hub_file` の Hub に、`QPUPPETEER_HUB_FILE` で向けられる。helper が足す env は `QPUPPETEER_HUB_FILE`（常に helper が勝つ）・`QPUPPETEER_TRUSTED_MODE=1`・`QPUPPETEER_ALLOW_TEST_HANDLERS=1` で、受け継いだ env の `QPUPPETEER_HUB_*` は先に全部消す（ユーザーが `env=` で渡したものは残す）。xdist の worker ごとの隔離は Hub ファイルが worker ごとに分かれることで保たれる。以下の `hub_port` / `QPUPPETEER_HUB_PORT` の記述は当初案として残す。
 
 ### API
 
@@ -94,7 +95,7 @@ def spawn_qgis(
     """Test 内で直接 QGIS を起動・停止する context manager。
 
     起動オプションがテスト対象になるシナリオ向け。fixture override や
-    environments.toml と違い、option を test コードに書ける。
+    qgis_environments.toml と違い、option を test コードに書ける。
 
     Args:
         hub_port: 既存 session の hub_port fixture を渡す
@@ -121,7 +122,7 @@ class SpawnedWorker:
     label: str | None
 ```
 
-`automation_client.use_instance(worker.instance_id)` で target を切り替えられる。
+`qgis_client.use_instance(worker.instance_id)` で target を切り替えられる。
 複数 Worker を同時に動かす test ではこの戻り値で識別する。
 
 #### `instance_id` の解決方法
@@ -130,14 +131,14 @@ class SpawnedWorker:
 Hub に WebSocket で register する（ADR-0001 §6）。helper は以下の手順で起動した
 Worker の `instance_id` を pin する:
 
-1. spawn 直前に `automation_client.list_instances()` を取って **既存 instance の集合**を記録
+1. spawn 直前に `qgis_client.list_instances()` を取って **既存 instance の集合**を記録
 2. `subprocess.Popen` で QGIS を起動（pid を取得）
 3. `register_timeout_s` の間 `list_instances()` をポーリング
 4. **新規追加 instance** のうち pid が一致するものを `instance_id` として pin
 5. 一致が見つからなければ `WorkerRegisterTimeout` を raise
 
 pid 一致が必要なのは、xdist 並列・session 内 multi-instance で同時刻に複数 Worker が
-register される race を分離するため。`automation_client.wait_for_worker(timeout_s=)`
+register される race を分離するため。`qgis_client.wait_for_worker(timeout_s=)`
 は現在 `str` を返す（plugin.py L515）が、この helper では pid フィルタ付きの
 内部メソッド `_wait_for_worker_by_pid(pid, timeout_s)` を新設して使う。
 
@@ -148,21 +149,21 @@ register される race を分離するため。`automation_client.wait_for_work
 
 **target 切替ルール**:
 
-- `automation_client.use_instance(instance_id)` を明示的に呼ぶ間、target はその Worker
-- 切替なしで `automation_client.execute_python(...)` を呼ぶと、Hub の **default target**
+- `qgis_client.use_instance(instance_id)` を明示的に呼ぶ間、target はその Worker
+- 切替なしで `qgis_client.execute_python(...)` を呼ぶと、Hub の **default target**
   に行く（ADR-0001 の挙動）。ただし `qgis` fixture は、session の Worker（または、テストが
   引数に書いた fixture が `use_instance` した Worker）に向ける
 - 切替はテストごとに戻す。次のテストには残らない（2027-01-02 に追加）
 - helper の戻り値 `worker.instance_id` を使って明示切替するのが推奨パターン
 
 ```python
-def test_compare_clean_vs_dirty_canvas(hub_port, automation_client):
+def test_compare_clean_vs_dirty_canvas(hub_port, qgis_client):
     with spawn_qgis(args=["--clean-canvas"], hub_port=hub_port) as clean:
         with spawn_qgis(args=[], hub_port=hub_port) as dirty:
-            automation_client.use_instance(clean.instance_id)
-            clean_count = automation_client.execute_python("len(...)")
-            automation_client.use_instance(dirty.instance_id)
-            dirty_count = automation_client.execute_python("len(...)")
+            qgis_client.use_instance(clean.instance_id)
+            clean_count = qgis_client.execute_python("len(...)")
+            qgis_client.use_instance(dirty.instance_id)
+            dirty_count = qgis_client.execute_python("len(...)")
             assert clean_count != dirty_count
 ```
 
@@ -216,7 +217,7 @@ test 結果の判読が悪化する。
 - kill が失敗（プロセスがまだ生きている）した場合は `RuntimeError` を raise せず
   `logging.warning` に留める（次のテストの汚染を防ぐ目的なので、ログだけで先に進む）
 - Worker が Hub から自動 deregister されない場合に備え、`__exit__` 内で
-  `automation_client.list_instances()` を呼んで pid 一致の Worker が残っていれば
+  `qgis_client.list_instances()` を呼んで pid 一致の Worker が残っていれば
   追加で kill する best-effort 処理を入れる（**dangling worker last-resort**）
 
 #### dangling worker last-resort（Phase 1 必須）
@@ -225,7 +226,7 @@ multi-instance test では Worker の register / deregister タイミングが�
 `__exit__` の terminate / kill が完了しても Hub 側で instance が残ることがある。
 Phase 1 の段階から以下の last-resort を実装する:
 
-1. `__exit__` の最後に `automation_client.list_instances()` を呼ぶ
+1. `__exit__` の最後に `qgis_client.list_instances()` を呼ぶ
 2. 戻り値の中に **自分の pid と一致する instance** があれば、それを target に
    `client.use_instance(...).execute_python("QgsApplication.exitQgis()")` で graceful
    shutdown を試みる（subprocess kill だけでは Hub から deregister されないケース）
@@ -291,9 +292,9 @@ Phase 1 の段階から以下の last-resort を実装する:
 
 ```python
 @pytest.mark.parametrize("profile", ["offline", "online", "minimal"])
-def test_profile_loads_expected_plugins(hub_port, automation_client, profile):
+def test_profile_loads_expected_plugins(hub_port, qgis_client, profile):
     with spawn_qgis(args=[f"--profile={profile}"], hub_port=hub_port):
-        plugins = automation_client.execute_python(
+        plugins = qgis_client.execute_python(
             "list(QgsApplication.pluginManager().pluginNames())"
         )
         assert _expected_plugins_for(profile).issubset(set(plugins))
@@ -420,13 +421,13 @@ def spawn_qgis(*, label=None, ...):
 3. **Phase 3**（✅ 実装済）: fixture factory 糖衣 `spawn_qgis_fixture(*, scope, name,
    yield_client, qgis_bin/args/command, env, register_timeout_s, ...)`。
    `conftest.py` で `module_qgis = spawn_qgis_fixture(scope="module", args=[...])` の
-   ように代入して fixture 化。`yield_client=True` で `automation_client` を yield
+   ように代入して fixture 化。`yield_client=True` で `qgis_client` を yield
    （fixture が自動で `use_instance` してくれる）/ `False` で `SpawnedWorker` を yield。
    `pytest_qgis_puppeteer.spawn_qgis_fixture` から import 可能（package root export）。
 4. **Phase 4**（✅ 実装済）: `plugin.py` の `qgis_process` fixture を `spawn_qgis`
    context manager に委譲（spawn / register 待機 / drain thread / graceful kill /
    dangling worker last-resort をすべて helper 側に集約）+ `_terminate_pid_tree` を
-   `_wait_pid_dead` の poll ベースに切替（固定 `time.sleep(graceful_timeout_s)` を
+   `wait_for_process_exit` の poll ベースに切替（固定 `time.sleep(graceful_timeout_s)` を
    排除し、graceful shutdown が早く完了したら待ち時間を切り上げる）。`_pid_alive`
    helper は posix で `os.kill(pid, 0)`、Windows で `OpenProcess` +
    `GetExitCodeProcess` (ctypes) を使う psutil 不使用実装。重複していた

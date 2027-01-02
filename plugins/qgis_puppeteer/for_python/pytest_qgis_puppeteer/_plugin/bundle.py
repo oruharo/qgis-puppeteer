@@ -218,7 +218,7 @@ def dump_diagnostic_bundle(
     if not uses_automation_client(item):
         return
     try:
-        client = getattr(item, "funcargs", {}).get("automation_client")
+        client = getattr(item, "funcargs", {}).get("qgis_client")
     except Exception:  # noqa: BLE001
         return
     if client is None:
@@ -311,7 +311,7 @@ def dump_diagnostic_bundle(
     ):
         buf = getattr(item.config, attr, None)
         if buf is None:
-            continue  # dev mode 等で hub_process が走らなかったケース
+            continue  # dev mode 等で qgis_hub_process が走らなかったケース
         try:
             (bundle_dir / filename).write_text(
                 mask("\n".join(buf) + ("\n" if buf else "")),

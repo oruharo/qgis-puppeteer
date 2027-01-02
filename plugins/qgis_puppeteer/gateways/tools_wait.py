@@ -52,8 +52,7 @@ async def _wait_for(
     observed: dict[str, Any] = {}
 
     async def ask(command: str, params: dict[str, Any]) -> Any:
-        timeout_ms = int(deadline.to_answer() * 1000)
-        return await client.call(command, params, instance=target, timeout_ms=timeout_ms)
+        return await client.call(command, params, instance=target, timeout_s=deadline.to_answer())
 
     def timed_out(reason: str) -> CallToolResult:
         details: dict[str, Any] = {"until": until, "timeout_s": timeout_s}

@@ -133,7 +133,7 @@ class TestMarkers:
         _assert_refused(pytester.runpytest("-p", "no:cacheprovider"), "test_x", word)
 
     def test_an_environment_mark_without_a_name(self, pytester: pytest.Pytester) -> None:
-        (pytester.path / "environments.toml").write_text(
+        (pytester.path / "qgis_environments.toml").write_text(
             '[default_environment]\ndefault_name = "a"\n[[environments]]\nname = "a"\n'
         )
         pytester.makepyfile("import pytest\n@pytest.mark.qgis_env()\ndef test_x(): pass")
@@ -341,7 +341,7 @@ class TestStartedPrograms:
                 config.add_cleanup(patch.undo)
             """
         )
-        pytester.makepyfile("def test_x(hub_process): pass")
+        pytester.makepyfile("def test_x(qgis_hub_process): pass")
         pytester.runpytest("-p", "no:cacheprovider").assert_outcomes(errors=1)
         import json
 

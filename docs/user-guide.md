@@ -383,16 +383,16 @@ pytest は起こす QGIS の env に `QPUPPETEER_HUB_FILE`（pytest の Hub の 
 ほかの `QPUPPETEER_HUB_*` は、QGIS の env から外す。
 
 `qgis_bin` / `qgis_python` と `qgis_command` の先頭には、相対パスも書ける。ini と
-`environments.toml` に書いたものは pytest の rootdir から、CLI 引数と環境変数は pytest を
+`qgis_environments.toml` に書いたものは pytest の rootdir から、CLI 引数と環境変数は pytest を
 起動したフォルダから数える（そこに無ければ、もう一方も探す）。どこにも無ければ、QGIS を
 起こす前に探した場所を出して止まる。フォルダの付かない名前（`python` など）は PATH から探す。
 
 ### 2. 失敗時の診断バンドル
 
-`qgis`（または `automation_client`）を使うテストが本体で落ちると、
+`qgis`（または `qgis_client`）を使うテストが本体で落ちると、
 `<qgis_diag_dir>/<nodeid>_<日時>/` に以下が自動保存される。`qgis_diag_dir` の既定は
 `outputs/diagnostics` で、相対パスは pytest を起動したフォルダ（カレントディレクトリ）
-から数える。`environments.toml` の env で動くときは、最後のフォルダの前に env 名が入る
+から数える。`qgis_environments.toml` の env で動くときは、最後のフォルダの前に env 名が入る
 （`outputs/<env 名>/diagnostics/...`）。
 
 - `<nodeid>` はテストの nodeid の `/` `:` `[` `]` などを `_` に置き換え、120 文字で切った
@@ -417,7 +417,7 @@ pytest は起こす QGIS の env に `QPUPPETEER_HUB_FILE`（pytest の Hub の 
 | `fresh_qgis.json` / `spawn_stdout.log` / `spawn_stderr.log` | `fresh_qgis` のテストだけ。そのテストの QGIS（`instance_id` / `label` / `pid`）と、その標準出力・標準エラー |
 | `qgis-<名前>/` | QGIS が 2 つ以上あるときだけ。テストの宛先でない QGIS の `screenshot.png` / `snapshot_ui.json` / `uncaught_exceptions.json` / `qgis_messages.jsonl`（宛先の QGIS のものは直下） |
 
-`--env=all` / `--env=A,B` で meta-parent モードで動かした場合、parent 側で
+`--qgis-env=all` / `--qgis-env=A,B` で meta-parent モードで動かした場合、parent 側で
 `outputs/summary.json` も追加で書かれる（per-env stats + totals + 集約 exit code）。
 
 CI 上で diagnostic バンドルだけ artifact として upload しておくと、
@@ -426,10 +426,10 @@ CI 上で diagnostic バンドルだけ artifact として upload しておく�
 ### 3. Test Environments（複数 QGIS 構成の宣言的切替）
 
 QGIS の起動構成（プロファイル / 認証有無 / バージョン / launcher）が
-テストごとに異なる場合、`environments.toml` で宣言し、`@pytest.mark.qgis_env`
+テストごとに異なる場合、`qgis_environments.toml` で宣言し、`@pytest.mark.qgis_env`
 でテストを env に partition できる。
 
-`environments.toml`:
+`qgis_environments.toml`:
 
 ```toml
 [[environments]]
@@ -452,7 +452,7 @@ strategy = "named"      # 印の無いテストも選んだ env で動く。"fai
 default_name = "smoke"
 ```
 
-`environments.toml` は pytest の rootdir（`pytest.ini` や `[tool.pytest.ini_options]` の
+`qgis_environments.toml` は pytest の rootdir（`pytest.ini` や `[tool.pytest.ini_options]` の
 ある `pyproject.toml` のフォルダ）の直下か、その下の `test_e2e/` に置く（直下を先に見る）。
 ほかの場所のものは読まない。`[default_environment]` を省くと `strategy = "named"` に
 なるので、`default_name` を書かないと pytest が起動時に `UsageError` で止まる。
@@ -506,23 +506,23 @@ def test_basic_open_project(qgis): ...
 CLI で env を選択:
 
 ```bash
-pytest --env=smoke                # smoke env で回す（smoke の印のテストと、印の無いテスト）
-pytest --env=with_auth -k login   # 標準 -k と併用可
-pytest --env=smoke,with_auth      # 2 つの env を順次実行
-pytest --env=all                  # 全 env を順次実行（meta-parent モード）
-pytest --list-envs                # 利用可能な env を `name<TAB>description` 形式で出力して exit
-pytest --env=all --env-strict     # ある env だけ exit 5 (no tests collected) を 1 に昇格
+pytest --qgis-env=smoke                # smoke env で回す（smoke の印のテストと、印の無いテスト）
+pytest --qgis-env=with_auth -k login   # 標準 -k と併用可
+pytest --qgis-env=smoke,with_auth      # 2 つの env を順次実行
+pytest --qgis-env=all                  # 全 env を順次実行（meta-parent モード）
+pytest --qgis-list-envs                # 利用可能な env を `name<TAB>description` 形式で出力して exit
+pytest --qgis-env=all --qgis-env-strict     # ある env だけ exit 5 (no tests collected) を 1 に昇格
 ```
 
-- `qgis_env` の印の無いテストは、`strategy = "named"` なら選んだ env で動く（`--env` を
-  省けば `default_name` の env、`--env=all` / `--env=A,B` ならどの env でも動く）。
+- `qgis_env` の印の無いテストは、`strategy = "named"` なら選んだ env で動く（`--qgis-env` を
+  省けば `default_name` の env、`--qgis-env=all` / `--qgis-env=A,B` ならどの env でも動く）。
   `strategy = "fail"` なら、印の無いテストがあるとテストを回す前に止まる。
-- `qgis_env` に `environments.toml` に無い名前や文字列でないものを渡すと、テストを回す前に
-  `UsageError` で止まる（`environments.toml` の無いプロジェクトでは印を見ない）。
-- `--list-envs` は `--env` 指定有無に関わらず使える（一覧を出してテストは走らせずに終わる）。
-- `--env-strict` は meta-parent モード専用。1 env でも「テストが拾えなかった」を fail 扱いにしたい CI 用途。**全 env が 5** のときは引き続き 5 のまま（CI が green と誤検知しないためのガード）。hard error（0 / 1 / 5 以外）は strict 関係なく即時伝播。
+- `qgis_env` に `qgis_environments.toml` に無い名前や文字列でないものを渡すと、テストを回す前に
+  `UsageError` で止まる（`qgis_environments.toml` の無いプロジェクトでは印を見ない）。
+- `--qgis-list-envs` は `--qgis-env` 指定有無に関わらず使える（一覧を出してテストは走らせずに終わる）。
+- `--qgis-env-strict` は meta-parent モード専用。1 env でも「テストが拾えなかった」を fail 扱いにしたい CI 用途。**全 env が 5** のときは引き続き 5 のまま（CI が green と誤検知しないためのガード）。hard error（0 / 1 / 5 以外）は strict 関係なく即時伝播。
 
-`--env=all` / `--env=A,B` は meta-parent モード。親 invocation が env ごとに
+`--qgis-env=all` / `--qgis-env=A,B` は meta-parent モード。親 invocation が env ごとに
 子 `pytest.main()` を順次起動し、各 env の exit code を集約する:
 
 | 状況 | 親の最終 exit code |
@@ -535,7 +535,7 @@ pytest --env=all --env-strict     # ある env だけ exit 5 (no tests collected
 | env を回す前に親が止まった（Ctrl+C、テストの収集の失敗など） | 親の exit code のまま。env は 1 つも走らない（`summary.json` の `skipped_reason` は `not_run_due_to_parent_exit`）。`--continue-on-collection-errors` なら収集の失敗があっても回す |
 
 artifacts は `outputs/<env_name>/diagnostics/` に env 別に分離される。
-同じ設定が何か所にもあるときは `CLI > 環境変数 > environments.toml > ini` の順に効く。
+同じ設定が何か所にもあるときは `CLI > 環境変数 > qgis_environments.toml > ini` の順に効く。
 
 #### JUnit XML を env ごとにまとめる
 
@@ -552,12 +552,12 @@ meta-parent モードで `--junit-xml=report.xml` を付けると、全 env の�
   として入る。どちらも黙って抜け落ちない。
 
 子の pytest は `outputs/<env_name>/junit.xml` に書き、全 env が終わった後で親がまとめる。
-`--env=smoke` のように env を 1 つだけ選んだときは、pytest の普通の JUnit XML のまま
+`--qgis-env=smoke` のように env を 1 つだけ選んだときは、pytest の普通の JUnit XML のまま
 （prefix は付かない）。
 
 #### `--maxfail` の env 横断累積
 
-`--env=all --maxfail=N` のとき、parent 側で各 env の fail 数を足していき、
+`--qgis-env=all --maxfail=N` のとき、parent 側で各 env の fail 数を足していき、
 累積 fail が N に達した時点で残り env を skip する。次の child を
 spawn する直前に `--maxfail=<remaining>` を inject するので、child 単体での
 fail-fast 挙動も活きる。skip された env は `summary.json` 内で
@@ -597,7 +597,7 @@ def test_auth_skip_bad_layers(qgis):
 ほかの引数や型の違う値は、テストを回す前に止める。
 
 宛先の切り替えは `qgis` fixture が自動で行う: spawn 後の Worker `instance_id` を
-`automation_client.use_instance(...)` でセットし、test 終了時に元の default に戻す。
+`qgis_client.use_instance(...)` でセットし、test 終了時に元の default に戻す。
 
 fresh の QGIS のラベル（`list_instances` やログに出る名前）は `fresh-<テスト名>`。
 パラメータの値が長くてラベルの上限（128 文字）を超えるときは、値の代わりに
@@ -635,8 +635,8 @@ qgis_auto_fresh_after_failure = "session"   # または "true"
   失敗は数えない
 - `session` でも、失敗したテストが `fresh_qgis` だった場合は起こし直さない
   （session の QGIS を使っていないため）
-- 起こし直した QGIS は instance_id が変わる。`qgis` / `automation_client` は
-  そのまま新しい QGIS に届くが、`hub_ready` fixture の値（最初の instance_id）は古くなる
+- 起こし直した QGIS は instance_id が変わる。`qgis` / `qgis_client` は
+  そのまま新しい QGIS に届くが、`qgis_hub_ready` fixture の値（最初の instance_id）は古くなる
 - 起こし直しの呼び出し（閉じる依頼、起動の待ち）は、次のテストの操作記録に入らない
 - 起こし直せなかったときは、そのテストを error にして、次に `qgis` を使うテストで
   もう一度試す
@@ -645,6 +645,8 @@ qgis_auto_fresh_after_failure = "session"   # または "true"
   次の 1 本が `fresh_qgis` のテストと同じく skip される
 - conftest から自分で起こし直すこともできる。`qgis_process` fixture の値
   （`SessionQgis`）の `restart()` を呼ぶ
+- QGIS を終了する操作のテストでは、操作のあとに `qgis_process.wait_for_exit(timeout_s=30)` で、終わるのを待つ
+  （終わらなければ `TimeoutError`。閉じる依頼はしない）。続けて QGIS を使うなら `restart()` で起こす
 - 失敗の後でなくても、決まったテストの前に起こし直したいときは、印
   `@pytest.mark.qgis_restart_before` を付ける（例: データベースに書くテストの前）。
   `qgis_auto_fresh_after_failure` の設定に関わらず効く。`fresh_qgis` のテストでは
@@ -659,25 +661,25 @@ qgis_auto_fresh_after_failure = "session"   # または "true"
 `spawn_qgis()` context manager を直接使う:
 
 ```python
-from pytest_qgis_puppeteer.spawn import spawn_qgis
+from pytest_qgis_puppeteer import spawn_qgis
 
 QGIS_BIN = "C:/Program Files/QGIS 3.34.6/bin/qgis-ltr-bin.exe"
 
-def test_two_workers_compare(automation_client):
+def test_two_workers_compare(qgis_client):
     with spawn_qgis(
-        automation_client=automation_client,
+        automation_client=qgis_client,
         qgis_bin=QGIS_BIN,
         args=["--profile", "A"],
         label="worker-A",
     ) as worker_a, spawn_qgis(
-        automation_client=automation_client,
+        automation_client=qgis_client,
         qgis_bin=QGIS_BIN,
         args=["--profile", "B"],
         label="worker-B",
     ) as worker_b:
         # per-call の instance routing
-        snap_a = automation_client.snapshot_ui(instance=worker_a.instance_id)
-        snap_b = automation_client.snapshot_ui(instance=worker_b.instance_id)
+        snap_a = qgis_client.snapshot_ui(instance=worker_a.instance_id)
+        snap_b = qgis_client.snapshot_ui(instance=worker_b.instance_id)
         # 比べ方はテストが決める。ここでは見えている窓の題名を比べる
         titles_a = sorted(d.get("title", "") for d in snap_a["visible_dialogs"])
         titles_b = sorted(d.get("title", "") for d in snap_b["visible_dialogs"])
@@ -790,7 +792,7 @@ def pytest_qgis_before_spawn(config, kind):
 ```
 
 - `args` は `qgis_args` の後ろ（`qgis_command` を使うときはそのコマンドの後ろ）に、
-  `env` は環境（`environments.toml` の `env`）に足す。環境や `fresh_qgis` の印の
+  `env` は環境（`qgis_environments.toml` の `env`）に足す。環境や `fresh_qgis` の印の
   `env` で既に決めている変数は、そちらが勝つ（明示した設定を優先。ログに出る）。
   いくつかの conftest が返したものは合わせる。同じ環境変数に違う値を返すと
   `UsageError`
@@ -858,13 +860,13 @@ QGIS 3.34 で、session・起こし直し・`fresh_qgis` のそれぞれが別�
 
 ```python
 import pytest
-from pytest_qgis_puppeteer.spawn import spawn_qgis
+from pytest_qgis_puppeteer import spawn_qgis
 
 @pytest.fixture(scope="session")
-def qgis_process(automation_client):
+def qgis_process(qgis_client):
     # QPUPPETEER_HUB_FILE などは spawn_qgis が足す。渡すのはホスト固有の env だけ
     with spawn_qgis(
-        automation_client=automation_client,
+        automation_client=qgis_client,
         command=["scripts/launcher.bat", "--name", "e2e"],
         env={"MYAPP_CONFIG": "e2e"},
     ) as worker:
@@ -876,7 +878,7 @@ def qgis_process(automation_client):
 `cmd.exe`）だけで、QGIS は残る。QGIS に付いてくる `qgis-ltr.bat` のように `start` で
 QGIS を起こす launcher はすぐ終わるので、`taskkill /T` でも QGIS まで届かない。
 
-`hub_process` / `automation_client` / `qgis` fixture はそのまま使える。
+`qgis_hub_process` / `qgis_client` / `qgis` fixture はそのまま使える。
 
 ---
 
@@ -1829,8 +1831,8 @@ action は Qt のイベントループに積んで行う（action の中でホ�
 - `action`: `"accept"` / `"reject"` / `"close"` / `"button"` のいずれか
 - `button` (`action="button"` のとき必須): 押すボタン。標準ボタン名（`"Ok"` /
   `"Yes"` / `"No"` / `"Cancel"` / `"Save"` / `"Discard"` など）か、ボタンの文言
-- `once` (optional): True で 1 度発火したら自動 unregister。既定は False（何度でも答える）。
-  pytest のクライアントの口は既定が True（下の「pytest からの利用例」）
+- `once` (optional): 既定の `true` は、1 度答えたら外れる。何度でも答えさせるなら `false`（外し忘れると、
+  関係のない確認にも答え続ける）
 
 ### `accept` は QMessageBox の「OK」ではない
 
@@ -1895,7 +1897,7 @@ with qgis.dialog_handler({"title": "削除の確認"}, button="Yes"):
 
 ### pytest からの利用例
 
-pytest のクライアント（`qgis` / `automation_client`）は、RPC を包んだ口を持つ:
+pytest のクライアント（`qgis` / `qgis_client`）は、RPC を包んだ口を持つ:
 
 | メソッド | 用途 |
 |---|---|
@@ -1930,15 +1932,15 @@ QGIS が応答せず外せなかった handler は、次のテストの始めに
 
 ```python
 @pytest.fixture(scope="session", autouse=True)
-def auto_dismiss_bad_layers(automation_client):
-    name = automation_client.register_dialog_handler(
+def auto_dismiss_bad_layers(qgis_client):
+    name = qgis_client.register_dialog_handler(
         {"title": "利用できないレイヤを処理する"}, action="accept", once=False, persist=True
     )
     yield
-    automation_client.unregister_dialog_handler(name)
+    qgis_client.unregister_dialog_handler(name)
 ```
 
-`qgis` fixture を使わず `automation_client` だけを使うテストで登録したものは、後片付けで
+`qgis` fixture を使わず `qgis_client` だけを使うテストで登録したものは、後片付けで
 外さない（自分で外すか、`with` を使う）。
 
 ### Claude Desktop からの利用例
@@ -1953,8 +1955,7 @@ def auto_dismiss_bad_layers(automation_client):
 await client.call("qgis_register_dialog_handler", {
     "name": "auto-close-msgbox",
     "predicate": {"class": "QMessageBox"},
-    "action": "close",
-    "once": True,  # 1 度だけ
+    "action": "close",  # 1 度だけ。何度も閉じるなら "once": False
 })
 ```
 
@@ -2059,12 +2060,12 @@ def test_combo_emits_currentIndexChanged(qgis):
 
 ### `wait_for_signal` で「特定の発火を待つ」
 
-非同期処理完了の通知を待つケース。`timeout_ms` 既定 5000:
+非同期処理完了の通知を待つケース。`timeout_s` の既定は 5 秒:
 
 ```python
 def test_async_load(qgis):
     qgis.locator({"object_name": "load_btn"}).click()
-    result = qgis.wait_for_signal({"object_name": "loader"}, "loadFinished", timeout_ms=10000)
+    result = qgis.wait_for_signal({"object_name": "loader"}, "loadFinished", timeout_s=10)
     assert result["fired"] is True
     assert result["timed_out"] is False
 ```
@@ -2167,7 +2168,7 @@ canvas.wheel((-40500.0, 11500.0), 1)         # その位置で拡大
 |---|---|
 | `click(point, button=)` | その位置へ動かす → 押す → 離す（`right_click` は右ボタン） |
 | `dblclick(point)` | press → release → doubleClick → release |
-| `press(point)` / `release(point)` / `move(point)` | 1 つずつ（長押しや、押したまま別の操作をするとき） |
+| `mouse_down(point)` / `mouse_up(point)` / `move(point)` | 1 つずつ（長押しや、押したまま別の操作をするとき） |
 | `drag(points, steps=5)` | 最初の点で押し、点から点へ `steps` 回ずつ動かして、最後の点で離す |
 | `wheel(point, delta)` | ホイールを `delta` ノッチ（正で奥へ＝拡大） |
 | `press_key(key, action=)` | キー（`"Escape"` / `"Backspace"` / `"Return"` / `"Space"` / `"F2"` など Qt のキーの名前か 1 文字）。`action="press"` / `"release"` で押しっぱなし（スペースキーを押している間のパンなど） |
@@ -2274,10 +2275,10 @@ qgis.locator({"title": form["title"], "scope": "any"}).locator(
 from pathlib import Path
 
 
-def test_parcels_style(automation_client, tmp_path):
-    parcels_layer_id = automation_client.get_layer_info("parcels")["id"]
+def test_parcels_style(qgis_client, tmp_path):
+    parcels_layer_id = qgis_client.get_layer_info("parcels")["id"]
     out = tmp_path / "parcels.png"
-    res = automation_client.render_map(
+    res = qgis_client.render_map(
         output_path=str(out),
         extent=(139.70, 35.65, 139.72, 35.67),
         crs="EPSG:4326",
@@ -2535,7 +2536,7 @@ session の QGIS、起こし直した QGIS、`fresh_qgis` の QGIS のそれぞ�
   入る（起動の後もプロジェクトの読み込みが続くことがあるため）
 - QGIS Puppeteer プラグインが読み込まれる前に出たメッセージは入らない
   （プラグインは名前順に読まれる）
-- `qgis` を使わず `automation_client` だけを使うテストでは取らない。dev モードでは空
+- `qgis` を使わず `qgis_client` だけを使うテストでは取らない。dev モードでは空
 
 **ホストの準備を待ってから取る**: ホストのプラグインがプロジェクトを開いたあとに
 ログイン画面を出すなど、テストに使えるまでに準備が要るときは、conftest で
@@ -2626,7 +2627,7 @@ qgis_leftover_warn = editing map_tool layer_tree
   読む。fixture が作って fixture が片付けたもの（足して消したレイヤ、選んで戻した
   選択など）、ホストが始めから開いている窓などは出ない。マップツールも「Pan 以外」
   ではなく「始めと違う」で見る（ホストによって既定のツールが違うため）。`qgis` を
-  使わず `automation_client` だけを使うテストは、call の直前に読む
+  使わず `qgis_client` だけを使うテストは、call の直前に読む
 - 項目ごとに失敗か警告かを選べる。直す前の製品の不具合で残ることが分かっている項目は
   `qgis_leftover_warn` に入れておき、直したら `qgis_leftover_fail` に上げる、など
 - 決まったテストがいつも残すと分かっている項目は、そのテストに印を付けて判定から外す。
@@ -2672,7 +2673,7 @@ qgis_leftover_warn = editing map_tool layer_tree
 - テストやその fixture が足したレイヤの表示や凡例は、始めに無かったので `layer_tree`
   には出ない（残ったこと自体は `layers` が知らせる）。始めからあるレイヤ（プロジェクトの
   レイヤ、前のテストまでに足したもの）の変化は出る
-- 見ないもの：`qgis` / `automation_client` を使わないテスト、`fresh_qgis` のテスト
+- 見ないもの：`qgis` / `qgis_client` を使わないテスト、`fresh_qgis` のテスト
   （その QGIS は捨てる）、dev モード
 - 毎テスト 2 回、選んだ項目だけを読む（1 往復ずつ）
 - MCP からは `qgis_get_leftover_state`（作業の前と後で読み比べる）
@@ -2798,13 +2799,13 @@ await client.call("qgis_list_layers", instance="A")  # ← A の layers
 ある前提）。Locator は作るときに `instance=` を渡す:
 
 ```python
-def test_cross_instance(automation_client):
-    automation_client.click_widget({"object_name": "open_btn"}, instance="A")
-    automation_client.locator({"object_name": "save_btn"}, instance="B").click()
+def test_cross_instance(qgis_client):
+    qgis_client.click_widget({"object_name": "open_btn"}, instance="A")
+    qgis_client.locator({"object_name": "save_btn"}, instance="B").click()
 ```
 
-`automation_client.use_instance(...)` でも以後の宛先を固定できる。ただし固定は
-クライアント 1 つにつき 1 つで、`automation_client` は session で 1 つしかない。
+`qgis_client.use_instance(...)` でも以後の宛先を固定できる。ただし固定は
+クライアント 1 つにつき 1 つで、`qgis_client` は session で 1 つしかない。
 「A 用」「B 用」の fixture を 1 つのテストで両方使うと、後から準備した方の
 宛先に揃ってしまう。2 台を交互に操作するときは `instance=` を使う。
 
@@ -3171,7 +3172,7 @@ pytest-qgis-puppeteer の設定は `pyproject.toml` の `[tool.pytest.ini_option
 ### QGIS の起動
 
 この 4 つは CLI 引数・環境変数でも渡せる。効く順は
-**CLI 引数 > 環境変数 > `environments.toml` の env > ini**。
+**CLI 引数 > 環境変数 > `qgis_environments.toml` の env > ini**。
 
 | ini | CLI 引数 | 環境変数 | 用途 |
 |---|---|---|---|
@@ -3191,7 +3192,7 @@ ini・CLI 引数・環境変数・marker の値の書き間違いは、テスト
 
 | ini | 既定 | 用途 |
 |---|---|---|
-| `qgis_diag_dir` | `outputs/diagnostics` | [診断バンドル](#2-失敗時の診断バンドル)の出力先。`environments.toml` の env で動くときは、最後のフォルダの前に env 名が入る（`outputs/<env 名>/diagnostics`） |
+| `qgis_diag_dir` | `outputs/diagnostics` | [診断バンドル](#2-失敗時の診断バンドル)の出力先。`qgis_environments.toml` の env で動くときは、最後のフォルダの前に env 名が入る（`outputs/<env 名>/diagnostics`） |
 | `qgis_diag_capture_screenshots` | `true` | 呼び出しのたびにキャンバスを撮り、失敗したテストの診断バンドルに入れる。`false` で撮らない |
 
 ### テストの判定
@@ -3209,15 +3210,15 @@ ini・CLI 引数・環境変数・marker の値の書き間違いは、テスト
 
 | CLI 引数 | 用途 |
 |---|---|
-| `--env` | `environments.toml` の env を選ぶ。`--env=NAME` / `--env=A,B`（順に回す）/ `--env=all`（[Test Environments](#3-test-environments複数-qgis-構成の宣言的切替)） |
-| `--list-envs` | `environments.toml` の env を一覧して終わる |
-| `--env-strict` | `--env=A,B` / `--env=all` のとき、テストが 1 つも集まらなかった env を失敗として数える |
+| `--qgis-env` | `qgis_environments.toml` の env を選ぶ。`--qgis-env=NAME` / `--qgis-env=A,B`（順に回す）/ `--qgis-env=all`（[Test Environments](#3-test-environments複数-qgis-構成の宣言的切替)） |
+| `--qgis-list-envs` | `qgis_environments.toml` の env を一覧して終わる |
+| `--qgis-env-strict` | `--qgis-env=A,B` / `--qgis-env=all` のとき、テストが 1 つも集まらなかった env を失敗として数える |
 
 ### marker
 
 | marker | 用途 |
 |---|---|
-| `@pytest.mark.qgis_env(*names)` | テストを `environments.toml` の env に割り当てる。印を付けたテストは `--env` で選んだ env でだけ動く。印の無いテストは、`strategy = "named"` ならどの env でも動く（[Test Environments](#3-test-environments複数-qgis-構成の宣言的切替)） |
+| `@pytest.mark.qgis_env(*names)` | テストを `qgis_environments.toml` の env に割り当てる。印を付けたテストは `--qgis-env` で選んだ env でだけ動く。印の無いテストは、`strategy = "named"` ならどの env でも動く（[Test Environments](#3-test-environments複数-qgis-構成の宣言的切替)） |
 | `@pytest.mark.fresh_qgis(args=[...], env={...}, register_timeout_s=...)` | そのテストだけ新しい QGIS を起こして動かす（[`fresh_qgis`](#4-テスト中だけ-qgis-を再起動する-pytestmarkfresh_qgis)） |
 | `@pytest.mark.qgis_restart_before` | そのテストの前に session の QGIS を起こし直す。`fresh_qgis` のテスト、dev モード、`qgis_process` を上書きしたときは効かない |
 | `@pytest.mark.qgis_allow_message(pattern=None, *, tag=None, source=None)` | そのテストでは、当てはまるメッセージを `qgis_fail_on_message_level` で見ない（[pytest で落とす](#pytest-で落とすopt-in)） |
@@ -3408,7 +3409,7 @@ QGIS（session の QGIS・`fresh_qgis`・`spawn_qgis()`）には、立ってい�
 | `QPUPPETEER_QGIS_PYTHON` | QGIS 同梱 Python launcher（未指定なら `qgis_bin` の隣、次に `OSGEO4W_ROOT/bin` から探す） |
 | `QPUPPETEER_QGIS_ARGS` | 追加引数（shell-style） |
 | `QPUPPETEER_E2E_USE_RUNNING_QGIS` | `1` で既存 QGIS に相乗り（dev モード）。`0` で切る。ほかの書き方は [6.](#6-dev-モード既存-qgis-に相乗り) |
-| `QPUPPETEER_META_CHILD` | `--env=all` / `--env=A,B` の meta-parent から起動された子 invocation で `1` がセットされる（読み取り専用 signal） |
+| `QPUPPETEER_META_CHILD` | `--qgis-env=all` / `--qgis-env=A,B` の meta-parent から起動された子 invocation で `1` がセットされる（読み取り専用 signal） |
 
 ### MCP gateway
 
@@ -3590,7 +3591,7 @@ asyncio.run(main())
 `{"error": {"code": "instance_timeout", ...}}`、pytest なら `RequestError`）。
 メッセージに "QGIS did not reply to ... within N ms" とある。
 
-**原因**: QGIS が待つ時間（`timeout_ms`、既定 30 秒）の内に応答しなかった。
+**原因**: QGIS が待つ時間（既定 30 秒）の内に応答しなかった。
 modal ダイアログが開いたまま、または重い処理の途中で、QGIS がほかのことを
 受け付けていないことが多い。
 
@@ -3609,7 +3610,7 @@ modal ダイアログが開いたまま、または重い処理の途中で、QG
 |---|---|
 | MCP | `qgis_execute_python` / `qgis_execute_with_permission` / `qgis_render_map` の `timeout_s`（300 まで） |
 | pytest | `qgis.execute_python(code, timeout_s=120)`。`execute_python_detailed()` / `render_map()` / `call()` にもある |
-| Python スクリプト | `AutomationClient` の `call(..., timeout_ms=120_000)`。全部の呼び出しを伸ばすなら `AutomationClient(request_timeout=120)` |
+| Python スクリプト | `AutomationClient` の `call(..., timeout_s=120)`。全部の呼び出しを伸ばすなら `AutomationClient(request_timeout=120)` |
 
 5 分を超える処理には使えない。GUI が塞がって約 5 分応答しない QGIS を、Hub が切るため。短い処理に
 分けるか、QGIS のタスク（`QgsTask`）で裏に回し、終わったかを別の呼び出しで確かめる。MCP の
@@ -3698,7 +3699,7 @@ QGIS で 2 回走ることがある。送り直すのは、要求が Hub に届�
            return {"env": {"PYTHONFAULTHANDLER": ""}}
        ```
 
-       `environments.toml` の `env` で同じ変数を決めているときはそちらが勝つので、
+       `qgis_environments.toml` の `env` で同じ変数を決めているときはそちらが勝つので、
        そこに `PYTHONFAULTHANDLER = ""` と書く
 
 ### `label_conflict`（同時同 label）
@@ -3881,7 +3882,7 @@ GUI スレッドが塞がっているだけではこの error にならない（
 
 1. `qgis_list_instances` で現在の Worker 一覧を確認
 2. MCP なら `qgis_wait_ready`、スクリプト・pytest なら `wait_for_ready()` で「使える」まで
-   待つ（pytest の fixture 経由なら `hub_ready` / `spawn_qgis()` が内部で呼ぶ）
+   待つ（pytest の fixture 経由なら `qgis_hub_ready` / `spawn_qgis()` が内部で呼ぶ）
 3. 複数の QGIS のラベル衝突 → `QPUPPETEER_WORKER_LABEL` を変える
 
 ### `instance_ambiguous`
@@ -3968,7 +3969,7 @@ listen していない段階で呼んでも `timeout_s` の内で待つ（他の
 `hub_unreachable` を即返す）ので、QGIS 起動直後の最初の呼び出しにそのまま
 使える。
 
-pytest では `hub_ready` fixture と `spawn_qgis()` が内部で `wait_for_ready()`
+pytest では `qgis_hub_ready` fixture と `spawn_qgis()` が内部で `wait_for_ready()`
 を呼ぶので、テスト側で待つ必要はない。`wait_for_worker()` は「登録済みの
 active が居る」までしか見ない（往復は確認しない）ので、明示的に使う場合は
 その差に注意。
@@ -4212,7 +4213,7 @@ pytest 側と QGIS が、別の場所や別の時点のプラグインのフォ�
 
 - Worker は登録のときに指紋を送り、`list_instances` / MCP の `qgis_list_instances`
   の `source_fingerprint` に出る（旧プラグインは `null`）
-- pytest は session の QGIS が使える状態になったとき（`hub_ready`）に 1 回、
+- pytest は session の QGIS が使える状態になったとき（`qgis_hub_ready`）に 1 回、
   自分の qgis-puppeteer の指紋と比べる。食い違っていれば
   `pytest_qgis_puppeteer.QgisPluginMismatchWarning` を出す（失敗にはしない）。
   旧プラグインで指紋が無いときも、比べられないことを警告する。失敗にしたいときは

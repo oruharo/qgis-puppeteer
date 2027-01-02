@@ -732,7 +732,7 @@ value_not_applied（verify=false で比べない）。wait は qgis_fill と同�
                 ),
             ),
             Param("action", Literal["accept", "reject", "close", "button"]),
-            Param("once", bool, False),
+            Param("once", bool, True),
             Param("button", Optional[str], None),
         ),
         title="ダイアログ自動処理を登録",
@@ -740,10 +740,10 @@ value_not_applied（verify=false で比べない）。wait は qgis_fill と同�
         description="""\
 モーダルダイアログが出たときの自動処理を登録する。
 
-以後、predicate に一致する modal が現れるたびに action を適用する。
-同じ name で登録し直すと上書きされる。once=true なら 1 度発火した
-時点で自動的に解除される。wait=false の操作の確認に答えるなら、登録は操作の
-前でも後でもよい。
+以後、predicate に一致する modal が現れると action を適用する。
+同じ name で登録し直すと上書きされる。1 度発火した時点で自動的に
+解除される。何度も答えさせるなら once=false を渡す。wait=false の
+操作の確認に答えるなら、登録は操作の前でも後でもよい。
 
 action="button" は button のボタンを押す。button は標準ボタン名
 （"Ok" / "Yes" / "No" / "Cancel" / "Save" / "Discard" など）か、ボタンの
@@ -856,7 +856,7 @@ seq / ts / level / tag / message / source / thread、結果の last_seq は
     Command("test.signal_spy_count", (Param("spy_id", int),)),
     Command("test.signal_spy_stop", (Param("spy_id", int),)),
     Command(
-        "test.wait_for_signal", (SELECTOR, Param("signal", str), Param("timeout_ms", int, 5000))
+        "test.wait_for_signal", (SELECTOR, Param("signal", str), Param("timeout_s", float, 5.0))
     ),
 )
 

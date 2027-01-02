@@ -26,12 +26,12 @@ CLI 引数 > 環境変数 > pyproject.toml の `[tool.pytest.ini_options]`
 ## fixture 依存順
 
 ```
-hub_file → hub_process → automation_client → qgis_process → hub_ready
+qgis_hub_file → qgis_hub_process → qgis_client → qgis_process → qgis_hub_ready
                                                                │
                                                             function: qgis
 ```
 
-`automation_client` は Client 接続として Hub に残り続け、Hub の idle shutdown
+`qgis_client` は Client 接続として Hub に残り続け、Hub の idle shutdown
 発火を抑止する（Worker 起動が遅延しても Hub が落ちない保険）。
 
 ## dev モード
@@ -47,15 +47,15 @@ from pytest_qgis_puppeteer._plugin.checks import QgisCheckSkippedWarning
 from pytest_qgis_puppeteer._plugin.fixtures_client import (
     _per_test_action_recorder,
     _qgis_routing,
-    action_recorder,
-    automation_client,
     pytest_fixture_post_finalizer,
     pytest_fixture_setup,
+    qgis_action_recorder,
+    qgis_client,
 )
-from pytest_qgis_puppeteer._plugin.fixtures_hub import hub_file, hub_process
+from pytest_qgis_puppeteer._plugin.fixtures_hub import qgis_hub_file, qgis_hub_process
 from pytest_qgis_puppeteer._plugin.fixtures_qgis import (
-    hub_ready,
     qgis,
+    qgis_hub_ready,
     qgis_process,
     qgis_startup_messages,
 )
@@ -83,11 +83,11 @@ __all__ = [
     "_per_test_action_recorder",
     "_qgis_leftover_check",
     "_qgis_routing",
-    "action_recorder",
-    "automation_client",
-    "hub_file",
-    "hub_process",
-    "hub_ready",
+    "qgis_action_recorder",
+    "qgis_client",
+    "qgis_hub_file",
+    "qgis_hub_process",
+    "qgis_hub_ready",
     "pytest_addhooks",
     "pytest_addoption",
     "pytest_collection_modifyitems",

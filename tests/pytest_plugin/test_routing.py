@@ -45,8 +45,8 @@ def test_switch(qgis, qgis_process):
 def test_next(qgis, qgis_process):
     assert qgis.ping() == qgis_process.worker.instance_id
 
-def test_client_only(automation_client):
-    assert automation_client.default is None
+def test_client_only(qgis_client):
+    assert qgis_client.default is None
 """
         )
         failed = int(end != "pass")
@@ -79,12 +79,12 @@ def test_switch(qgis, opened):
             """
 from conftest import fake_spawn
 
-def test_switch(automation_client):
-    with fake_spawn(automation_client=automation_client) as w:
-        automation_client.use_instance(w.instance_id)
+def test_switch(qgis_client):
+    with fake_spawn(automation_client=qgis_client) as w:
+        qgis_client.use_instance(w.instance_id)
 
-def test_next(automation_client):
-    assert automation_client.default is None
+def test_next(qgis_client):
+    assert qgis_client.default is None
 """,
             2,
         )
@@ -95,20 +95,20 @@ class TestModuleScopedQgis:
         _passes(
             run,
             """
-def test_before(qgis, hub_ready): assert qgis.ping() == hub_ready
+def test_before(qgis, qgis_hub_ready): assert qgis.ping() == qgis_hub_ready
 
 def test_other(other_client): assert other_client.ping() == "lost-test-2"
 
-def test_session(qgis, hub_ready): assert qgis.ping() == hub_ready
+def test_session(qgis, qgis_hub_ready): assert qgis.ping() == qgis_hub_ready
 
 def test_both_fixtures(qgis, other_client): assert qgis.ping() == "lost-test-2"
 
 @pytest.mark.usefixtures("other_client")
 def test_usefixtures(qgis): assert qgis.ping() == "lost-test-2"
 
-def test_session_again(qgis, hub_ready): assert qgis.ping() == hub_ready
+def test_session_again(qgis, qgis_hub_ready): assert qgis.ping() == qgis_hub_ready
 
-def test_client_only(automation_client): assert automation_client.default is None
+def test_client_only(qgis_client): assert qgis_client.default is None
 """,
             7,
             conftest=_MODULE_QGIS,
@@ -123,9 +123,9 @@ import conftest
 
 def test_other(other_client): assert other_client.ping() == "lost-test-1"
 
-def test_session(qgis, hub_ready):
-    assert hub_ready == "lost-test-2"
-    assert qgis.ping() == hub_ready
+def test_session(qgis, qgis_hub_ready):
+    assert qgis_hub_ready == "lost-test-2"
+    assert qgis.ping() == qgis_hub_ready
     assert conftest.READY == [("lost-test-2", "lost-test-2", "session")]
 
 def test_both(qgis, other_client): assert qgis.ping() == "lost-test-1"
@@ -144,13 +144,13 @@ def pytest_qgis_ready(config, client, instance_id, kind):
         _passes(
             run,
             """
-def test_session(qgis, other_worker, hub_ready): assert qgis.ping() == hub_ready
+def test_session(qgis, other_worker, qgis_hub_ready): assert qgis.ping() == qgis_hub_ready
 
 def test_switch(qgis, other_worker):
     qgis.use_instance(other_worker.instance_id)
     assert qgis.ping() == other_worker.instance_id
 
-def test_next(qgis, hub_ready): assert qgis.ping() == hub_ready
+def test_next(qgis, qgis_hub_ready): assert qgis.ping() == qgis_hub_ready
 """,
             3,
             conftest=_MODULE_QGIS,
@@ -159,19 +159,19 @@ def test_next(qgis, hub_ready): assert qgis.ping() == hub_ready
     def test_a_fixture_that_never_restores(self, run: Any, pytester: Any) -> None:  # noqa: F811
         """``use_instance`` したきりの fixture も、片付いたら前の宛先に戻る。"""
         pytester.makepyfile(
-            test_later="def test_later(automation_client): assert automation_client.default is None"
+            test_later="def test_later(qgis_client): assert qgis_client.default is None"
         )
         _passes(
             run,
             """
 @pytest.fixture(scope="module")
-def routed(automation_client, other_worker):
-    automation_client.use_instance(other_worker.instance_id)
-    return automation_client
+def routed(qgis_client, other_worker):
+    qgis_client.use_instance(other_worker.instance_id)
+    return qgis_client
 
 def test_routed(routed, qgis): assert qgis.ping() == "lost-test-2"
 
-def test_session(qgis, hub_ready): assert qgis.ping() == hub_ready
+def test_session(qgis, qgis_hub_ready): assert qgis.ping() == qgis_hub_ready
 """,
             3,
             conftest=_MODULE_QGIS,
@@ -187,7 +187,7 @@ def test_b(second_client): assert second_client.ping() == "lost-test-2"
 
 def test_a_again(other_client): assert other_client.ping() == "lost-test-1"
 
-def test_session(qgis, hub_ready): assert qgis.ping() == hub_ready == "lost-test-3"
+def test_session(qgis, qgis_hub_ready): assert qgis.ping() == qgis_hub_ready == "lost-test-3"
 
 def test_b_again(second_client, qgis): assert qgis.ping() == "lost-test-2"
 """,
@@ -207,7 +207,7 @@ def test_fresh(other_client, qgis): assert qgis.ping() == "lost-test-3"
 
 def test_other_again(other_client): assert other_client.ping() == "lost-test-2"
 
-def test_session(qgis, hub_ready): assert qgis.ping() == hub_ready
+def test_session(qgis, qgis_hub_ready): assert qgis.ping() == qgis_hub_ready
 """,
             4,
             conftest=_MODULE_QGIS,
@@ -230,7 +230,7 @@ def test_restart(qgis, opened, qgis_process):
 
 def test_next(qgis): assert qgis.ping() == "lost-test-2"
 
-def test_client_only(automation_client): assert automation_client.default is None
+def test_client_only(qgis_client): assert qgis_client.default is None
 """,
             3,
         )
@@ -286,7 +286,7 @@ def test_a_failed_ready_hook_restores_the_target(run: Any) -> None:  # noqa: F81
         """
 def test_session(qgis): pass
 
-def test_client_only(automation_client): assert automation_client.default is None
+def test_client_only(qgis_client): assert qgis_client.default is None
 """,
         conftest="""
 def pytest_qgis_ready(config, client, instance_id, kind):

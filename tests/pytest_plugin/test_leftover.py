@@ -204,7 +204,7 @@ _CONFTEST = textwrap.dedent(
 
 
     @pytest.fixture(scope="session")
-    def automation_client():
+    def qgis_client():
         return FakeClient()
 
 
@@ -231,10 +231,10 @@ def test_a_leftover_in_a_fail_item_errors_the_test_at_teardown(pytester: pytest.
         """
         from conftest import STATE, win
 
-        def test_leaves_a_dialog(automation_client):
+        def test_leaves_a_dialog(qgis_client):
             STATE["dialogs"].append(win("Delete?", modal=True, cls="QMessageBox"))
 
-        def test_cleans_up(automation_client):
+        def test_cleans_up(qgis_client):
             STATE["dialogs"].clear()
         """,
     )
@@ -253,7 +253,7 @@ def test_what_a_fixture_makes_and_cleans_up_is_not_reported(pytester: pytest.Pyt
         pytester,
         "qgis_leftover_fail = dialogs\n",
         """
-        def test_uses_the_window(automation_client, search_window):
+        def test_uses_the_window(qgis_client, search_window):
             pass
         """,
     )
@@ -267,7 +267,7 @@ def test_a_warn_item_only_warns(pytester: pytest.Pytester) -> None:
         """
         from conftest import STATE
 
-        def test_leaves_a_layer_editing(automation_client):
+        def test_leaves_a_layer_editing(qgis_client):
             STATE["editing"].append({"id": "1", "name": "roads", "modified": False, "undo": 0})
             STATE["editing_modified"] = STATE["editing"]
             STATE["map_tool"] = "QgsMapToolIdentify"
@@ -291,7 +291,7 @@ def test_a_leftover_failure_asks_for_a_restart(pytester: pytest.Pytester) -> Non
         """
         from conftest import STATE, win
 
-        def test_leaves_a_dialog(automation_client):
+        def test_leaves_a_dialog(qgis_client):
             STATE["dialogs"].append(win("X"))
 
         def test_next(request):
@@ -310,7 +310,7 @@ def test_tests_without_the_client_or_without_items_are_not_checked(
         """
         from conftest import CALLS, STATE, win
 
-        def test_no_items(automation_client):
+        def test_no_items(qgis_client):
             STATE["dialogs"].append(win("X"))
 
         def test_no_calls_were_made():
@@ -328,7 +328,7 @@ def test_a_test_that_failed_gets_a_warning_not_a_second_error(pytester: pytest.P
         """
         from conftest import STATE, win
 
-        def test_fails_and_leaves_a_dialog(automation_client):
+        def test_fails_and_leaves_a_dialog(qgis_client):
             STATE["dialogs"].append(win("Delete?", modal=True))
             assert False, "the test itself failed"
         """,
@@ -347,10 +347,10 @@ def test_an_unreadable_state_is_reported_for_every_test(pytester: pytest.Pyteste
 
         BROKEN.append(True)
 
-        def test_a(automation_client):
+        def test_a(qgis_client):
             pass
 
-        def test_b(automation_client):
+        def test_b(qgis_client):
             pass
         """,
     )
@@ -394,11 +394,11 @@ def test_an_expected_leftover_is_not_reported(pytester: pytest.Pytester) -> None
         from conftest import STATE, win
 
         @pytest.mark.qgis_leftover_expected("map_tool", "dialogs", reason="S-1")
-        def test_known(automation_client):
+        def test_known(qgis_client):
             STATE["map_tool"] = "QgsMapToolIdentify"
             STATE["dialogs"].append(win("Known"))
 
-        def test_unmarked(automation_client):
+        def test_unmarked(qgis_client):
             STATE["map_tool"] = "QgsMapToolSelect"
         """,
     )
@@ -420,11 +420,11 @@ def test_an_expected_leftover_that_did_not_happen_warns(pytester: pytest.Pyteste
         pytestmark = pytest.mark.qgis_leftover_expected("map_tool", reason="S-78")
 
         @pytest.mark.qgis_leftover_expected("dialogs")
-        def test_fixed(automation_client):
+        def test_fixed(qgis_client):
             STATE["dialogs"].append(win("Still here"))
 
         @pytest.mark.qgis_leftover_expected("layers", reason="not looked at")
-        def test_unchecked_item(automation_client):
+        def test_unchecked_item(qgis_client):
             STATE["map_tool"] = "QgsMapToolPan2"
         """,
     )
@@ -449,7 +449,7 @@ def test_a_failed_test_does_not_say_its_expected_leftover_did_not_happen(
         import pytest
 
         @pytest.mark.qgis_leftover_expected("map_tool")
-        def test_stops_early(automation_client):
+        def test_stops_early(qgis_client):
             assert False
         """,
     )

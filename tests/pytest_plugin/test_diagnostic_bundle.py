@@ -112,8 +112,8 @@ class _FakeItem:
     ) -> None:
         self.nodeid = nodeid
         self.config = config
-        self.fixturenames = ["automation_client"] if client is not None else []
-        self.funcargs: dict[str, Any] = {"automation_client": client} if client is not None else {}
+        self.fixturenames = ["qgis_client"] if client is not None else []
+        self.funcargs: dict[str, Any] = {"qgis_client": client} if client is not None else {}
 
 
 @dataclass
@@ -393,7 +393,7 @@ class TestDumpDiagnosticBundle:
             config=config,
             client=None,
         )
-        # automation_client fixture を要求していない → no-op で抜ける
+        # qgis_client fixture を要求していない → no-op で抜ける
         dump_diagnostic_bundle(item)  # type: ignore[arg-type]
         assert not (tmp_path / "diag").exists()
 
@@ -411,7 +411,7 @@ class TestDumpDiagnosticBundle:
         assert len(bundles) == 1
 
     def test_skips_hub_logs_when_buffers_absent(self, tmp_path: Path) -> None:
-        """hub_process が走っていない（dev mode 等）ケースは hub log を書かない。"""
+        """qgis_hub_process が走っていない（dev mode 等）ケースは hub log を書かない。"""
         item, _, _ = self._make_setup(tmp_path, with_hub_logs=False)
         report = _FakeReport()
         dump_diagnostic_bundle(item, report=report)  # type: ignore[arg-type]

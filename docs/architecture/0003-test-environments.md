@@ -3,6 +3,7 @@
 - **Status**: Accepted
 - **Date**: 2026-04-26 (Accepted: 2026-04-28)
 - **Deciders**: qgis-puppeteer maintainers
+- **名前**: 本文の fixture・オプション・ファイルの名前は、ADR-0009 D5 で決めた今の名前（`qgis_client`、`--qgis-env`、`qgis_environments.toml` など）に書き直してある
 - **Supersedes**: [ADR-0002 §14 "Test Environments"](0002-e2e-test-architecture.md#14-test-environmentspartition-モデル) — 旧 Playwright `projects` 準拠の cartesian モデル
 - **Related**:
   - ADR-0002 §10.4 `@pytest.mark.fresh_qgis` — 個別テスト単位の QGIS 再起動
@@ -78,12 +79,12 @@ QGIS は **partition モデル**（テストは特定 env に所属する）の�
 
 ## Detailed Design
 
-### 環境定義（`environments.toml`）
+### 環境定義（`qgis_environments.toml`）
 
 プロジェクトルートまたは `test_e2e/` 配下に配置。`pyproject.toml` 内インライン記法も検討可。
 
 ```toml
-# test_e2e/environments.toml
+# test_e2e/qgis_environments.toml
 
 [[environments]]
 name = "smoke"
@@ -163,19 +164,19 @@ def test_unmarked(qgis):
 処理する。理由:
 
 - `-m "qgis_env(with_authentication)"` のような expression 評価では env table の
-  存在チェック（typo 検出）や `--env` CLI との突合せができない
-- 独立経路なら、`--env` を受けて該当 marker の test だけを残す処理を
+  存在チェック（typo 検出）や `--qgis-env` CLI との突合せができない
+- 独立経路なら、`--qgis-env` を受けて該当 marker の test だけを残す処理を
   `pytest_collection_modifyitems` で完結できる
 - ユーザーが `-m "qgis_env"` で「env marker が付いてる test 全部」を選びたい場合は、
   pytest 標準経路でも従来通り動く（marker は registered なので衝突しない）
 
 つまり `qgis_env` marker は **二重に解釈される**:
-- `--env=<name>` 経路: env name 一致をフィルタ条件にする（独自実装）
+- `--qgis-env=<name>` 経路: env name 一致をフィルタ条件にする（独自実装）
 - `-m "<expr>"` 経路: 単純な marker 存在チェック（pytest 標準）
 
-両者は直交し、`pytest --env=with_authentication -m "smoke"` のような併用も自然に動く。
+両者は直交し、`pytest --qgis-env=with_authentication -m "smoke"` のような併用も自然に動く。
 
-`environments.toml` があるとき、定義に無い名前や文字列でない引数の marker は、テストを回す前に
+`qgis_environments.toml` があるとき、定義に無い名前や文字列でない引数の marker は、テストを回す前に
 `UsageError` にする（書き間違えたテストがどの env でも選ばれず、黙って抜けるため）。toml の
 知らないキーも `ValueError` にする。
 
@@ -186,17 +187,17 @@ def test_unmarked(qgis):
 pytest
 
 # 特定 env のテストのみ実行
-pytest --env=with_authentication
+pytest --qgis-env=with_authentication
 
 # 複数 env を順次実行
-pytest --env=with_authentication,offline_mode
+pytest --qgis-env=with_authentication,offline_mode
 
 # 全 env を順次実行
-pytest --env=all
+pytest --qgis-env=all
 
 # env と pytest 標準フィルタの併用
-pytest --env=with_authentication -k "login"
-pytest --env=all tests/test_smoke.py
+pytest --qgis-env=with_authentication -k "login"
+pytest --qgis-env=all tests/test_smoke.py
 ```
 
 ### 実行モデル
@@ -208,18 +209,18 @@ pytest 起動引数を見て **2 つのモード**のいずれかに入る。判
 
 | 起動形 | モード | 親 invocation の挙動 |
 |---|---|---|
-| `pytest`（`--env` 未指定） | **single-env** | 通常 collection あり。`default_environment` 設定に従い env 1 つを使ってテスト実行 |
-| `pytest --env=<name>` | **single-env** | 通常 collection あり。指定 env の marker を持つ test だけにフィルタして実行 |
-| `pytest --env=a,b` または `--env=all` | **meta-parent** | 親側は collection 0 件で素通し。`pytest_sessionfinish` で env ごとに子 `pytest.main()` を順次起動。集約 exit code を `session.exitstatus` に設定 |
+| `pytest`（`--qgis-env` 未指定） | **single-env** | 通常 collection あり。`default_environment` 設定に従い env 1 つを使ってテスト実行 |
+| `pytest --qgis-env=<name>` | **single-env** | 通常 collection あり。指定 env の marker を持つ test だけにフィルタして実行 |
+| `pytest --qgis-env=a,b` または `--qgis-env=all` | **meta-parent** | 親側は collection 0 件で素通し。`pytest_sessionfinish` で env ごとに子 `pytest.main()` を順次起動。集約 exit code を `session.exitstatus` に設定 |
 
 子 invocation（meta-parent から起動された）は常に **single-env** モードで動作する。
 `QPUPPETEER_QGIS_ENV` 等の env 変数を子に渡して env 名を伝える。
 
 #### single-env モード
 
-`--env=<name>` 指定時:
+`--qgis-env=<name>` 指定時:
 
-1. environments.toml をロードして対象 env を確定
+1. qgis_environments.toml をロードして対象 env を確定
 2. `pytest_collection_modifyitems` で該当 env の marker を持つ test だけ残す
 3. session fixture が env の構成で QGIS を spawn
 4. tests を実行
@@ -228,7 +229,7 @@ pytest 起動引数を見て **2 つのモード**のいずれかに入る。判
 
 #### meta-parent モード
 
-`--env=all` または `--env=a,b` 指定時:
+`--qgis-env=all` または `--qgis-env=a,b` 指定時:
 
 各 env について上記 1〜6 を順次実行。pytest の collection を env ごとに再構築するために **複数 session を内部実行する**:
 
@@ -251,7 +252,7 @@ exit code: 全 env で 0 なら 0、いずれか fail なら非 0
 `qgis_env` marker が無いテストの扱いは設定で選べる:
 
 ```toml
-# environments.toml
+# qgis_environments.toml
 [default_environment]
 strategy = "named"           # 指定名を使う（既定。default_name 必須）
 default_name = "smoke"
@@ -259,7 +260,7 @@ default_name = "smoke"
 ```
 
 既定を `strategy="named"` にしたのは、TOML の宣言順依存（`strategy="first"`）が
-fragile なため。`environments.toml` の上から 1 番目が意図通りの env である保証は
+fragile なため。`qgis_environments.toml` の上から 1 番目が意図通りの env である保証は
 無く、env を追加・並べ替えしただけでデフォルトが変わると事故が起きやすい。
 
 `default_name` を必須にすることで「明示宣言された env が default」という不変が保たれる。
@@ -267,25 +268,25 @@ env が増えて全テストに marker を付ける運用に移行したら `str
 
 ### 既定 env
 
-`environments.toml` が無い、または `--env` 未指定の場合:
+`qgis_environments.toml` が無い、または `--qgis-env` 未指定の場合:
 
-- `environments.toml` 無し: 従来通り `qgis_command` / `qgis_bin` ini を使う（後方互換）
-- `environments.toml` 有り + `--env` 未指定: `default_environment.strategy` に従う
+- `qgis_environments.toml` 無し: 従来通り `qgis_command` / `qgis_bin` ini を使う（後方互換）
+- `qgis_environments.toml` 有り + `--qgis-env` 未指定: `default_environment.strategy` に従う
 
 ### env 設定 と 既存 ini / env / CLI の優先順位
 
-`environments.toml` 有りの状態で env 解決後にも、既存の CLI / 環境変数 / ini が
-評価される。優先順位は **CLI > 環境変数 > environments.toml の env 定義 > 既存 ini**:
+`qgis_environments.toml` 有りの状態で env 解決後にも、既存の CLI / 環境変数 / ini が
+評価される。優先順位は **CLI > 環境変数 > qgis_environments.toml の env 定義 > 既存 ini**:
 
 | ソース | 例 | 優先度 |
 |---|---|---|
 | CLI 引数 | `--qgis-command "x.bat"` | 1（最優先） |
 | 環境変数 | `QPUPPETEER_QGIS_COMMAND=x.bat` | 2 |
-| `environments.toml` の env table | `[[environments]] qgis_command=...` | 3 |
+| `qgis_environments.toml` の env table | `[[environments]] qgis_command=...` | 3 |
 | `pyproject.toml` の `[tool.pytest.ini_options]` | `qgis_command = [...]` | 4（最下位） |
 
 意図: env 定義は「テスト群ごとの既定構成」、CLI / 環境変数は「その場限りの上書き」。
-CI で `--env=with_authentication` を指定しつつローカル debug で
+CI で `--qgis-env=with_authentication` を指定しつつローカル debug で
 `QPUPPETEER_QGIS_BIN` を一時的に差し替える、といった運用が成立する。
 
 排他ルール（既存と同一）: いずれか 1 つでも `qgis_command` が解決されたら、
@@ -295,12 +296,12 @@ CI で `--env=with_authentication` を指定しつつローカル debug で
 
 | 組み合わせ | 挙動 |
 |---|---|
-| `pytest --env=all -k "smoke"` | 全 env で `-k` フィルタを適用 |
-| `pytest --env=with_authentication tests/test_login.py` | 指定 env で指定ファイルのみ |
-| `pytest --env=all -x` | env 内で fail-fast。次 env には進む |
-| `pytest --env=all --maxfail=3` | 全 env 累計で 3 回 fail で停止 |
+| `pytest --qgis-env=all -k "smoke"` | 全 env で `-k` フィルタを適用 |
+| `pytest --qgis-env=with_authentication tests/test_login.py` | 指定 env で指定ファイルのみ |
+| `pytest --qgis-env=all -x` | env 内で fail-fast。次 env には進む |
+| `pytest --qgis-env=all --maxfail=3` | 全 env 累計で 3 回 fail で停止 |
 
-`--env=all` 内の各 env は独立 session として扱うため、fixture state は env を跨いで持ち越されない。
+`--qgis-env=all` 内の各 env は独立 session として扱うため、fixture state は env を跨いで持ち越されない。
 
 **`--maxfail` 累計の実装方針**: Approach (b) では子 `pytest.main()` は親の累計 fail 数を
 知らない。親側で以下を実装する:
@@ -338,7 +339,7 @@ outputs/
 
 ### artifacts / JUnit の衝突回避
 
-opt-in cartesian（marker に複数 env 列挙）または `--env=all` で同一テストが複数 env で
+opt-in cartesian（marker に複数 env 列挙）または `--qgis-env=all` で同一テストが複数 env で
 走る場合の衝突回避ルール:
 
 - **diagnostic bundle**: `outputs/<env_name>/diagnostics/<test_name>_<timestamp>/` で
@@ -351,7 +352,7 @@ opt-in cartesian（marker に複数 env 列挙）または `--env=all` で同一
   最終段で `coverage combine` する想定。`COVERAGE_FILE` env 変数を子 invocation で
   切り替えることで実現。
 
-### `--env=all` の exit code 集約ルール
+### `--qgis-env=all` の exit code 集約ルール
 
 pytest の標準 exit code（`0` pass / `1` fail / `2` interrupt / `3` internal error /
 `4` usage / `5` no tests collected）に対する集約:
@@ -367,8 +368,8 @@ pytest の標準 exit code（`0` pass / `1` fail / `2` interrupt / `3` internal 
 | 5 と他の組み合わせ | 5 を無視し他のルールを適用 |
 | **全 env が 5** | **5 を返す**（CI が green と誤検知するのを防ぐガード。1 件もテストが走らない実行は明示的にエラーにする） |
 
-`--env=all` の "no tests collected" 全 env 共通は希なので、5 の吸収を既定とする。
-明示的にエラーにしたいユーザー向けに `--env-strict` フラグを将来追加検討（Phase 4）。
+`--qgis-env=all` の "no tests collected" 全 env 共通は希なので、5 の吸収を既定とする。
+明示的にエラーにしたいユーザー向けに `--qgis-env-strict` フラグを将来追加検討（Phase 4）。
 
 ### `@pytest.mark.fresh_qgis` との関係
 
@@ -398,12 +399,12 @@ def test_pristine_state(qgis):
 
 ### pytest-xdist との相互作用
 
-`hub_process` / `qgis_process` は session-scoped で port / QGIS プロセスを握っているため、
+`qgis_hub_process` / `qgis_process` は session-scoped で port / QGIS プロセスを握っているため、
 xdist worker ごとに独立した Hub + QGIS が必要。Phase 1 時点での方針:
 
-- **`--env=<single>` × `-n N`（xdist あり）**: xdist worker ごとに `_free_port()` で
+- **`--qgis-env=<single>` × `-n N`（xdist あり）**: xdist worker ごとに `_free_port()` で
   別 port を取得し、env 構成で QGIS を spawn。env 設定はすべての xdist worker で共通。
-- **`--env=all` × `-n N`**: env は **順次実行**（envごとに別 pytest invocation）、
+- **`--qgis-env=all` × `-n N`**: env は **順次実行**（envごとに別 pytest invocation）、
   各 invocation 内で xdist が test 並列。env 並列は Phase 1 では非対応。
   理由: Hub port / artifacts ディレクトリの分離は env 内で完結している方が単純。
   env 並列が必要になったら Phase 4 以降で `pytest-xdist` の dist mode 拡張として検討。
@@ -435,33 +436,33 @@ xdist worker ごとに独立した Hub + QGIS が必要。Phase 1 時点での�
 
 ### Approach (a): pytest 内で展開（`pytest_collection_modifyitems` 拡張）
 
-各 test を marker に応じてフィルタし、`--env=all` の場合は内部で env 数だけ collection を再構築・順次実行する。
+各 test を marker に応じてフィルタし、`--qgis-env=all` の場合は内部で env 数だけ collection を再構築・順次実行する。
 
 ```python
 # pytest_qgis_puppeteer/_environments.py
 def pytest_addoption(parser):
-    parser.addoption("--env", default=None)
+    parser.addoption("--qgis-env", default=None)
 
 def pytest_collection_modifyitems(config, items):
     selected = _selected_envs(config)  # 1 env or list
     items[:] = _filter_by_env_markers(items, selected)
 
 def pytest_sessionstart(session):
-    if session.config.getoption("--env") == "all":
+    if session.config.getoption("--qgis-env") == "all":
         # ここで全 env を内部 invocation で順次実行する仕組みが必要
         ...
 ```
 
-**メリット**: ユーザーが `pytest --env=all` で自然に動かせる。`-k` などの標準フィルタが効く。
+**メリット**: ユーザーが `pytest --qgis-env=all` で自然に動かせる。`-k` などの標準フィルタが効く。
 **デメリット**: pytest の collection / session lifecycle に深く介入する必要があり、内部 invocation の実装が複雑。
 
 ### Approach (b): pytest を env ごとに subprocess で再呼び出し
 
-`--env=all` を受けたら pytest plugin が `pytest.main()` を env 数分呼び出す。各 invocation は単一 env で完結。
+`--qgis-env=all` を受けたら pytest plugin が `pytest.main()` を env 数分呼び出す。各 invocation は単一 env で完結。
 
 ```python
 def pytest_configure(config):
-    env_arg = config.getoption("--env")
+    env_arg = config.getoption("--qgis-env")
     if env_arg == "all":
         envs = _load_environments(config)
         results = []
@@ -489,25 +490,25 @@ pytest-qgis-puppeteer-run --envs=all tests/
 
 ### 推奨: (b) を選択
 
-ユーザー体験（`pytest --env=all` 1 つで動く）と実装の素直さの両立を狙う。
+ユーザー体験（`pytest --qgis-env=all` 1 つで動く）と実装の素直さの両立を狙う。
 (a) は `pytest_sessionstart` 以降で `pytest.main()` を呼んで親 session を抜けるのが
 pytest lifecycle 上不自然（親側で collection / plugin manager / capture / logging が
 既に立ち上がっている）で、collection を捨てて再構築するコードパスは罠が多い。
-(b) は `pytest_configure` の早期段階で `--env=all` を検出し、env を子 invocation に
+(b) は `pytest_configure` の早期段階で `--qgis-env=all` を検出し、env を子 invocation に
 分配したうえで親をそのまま `sys.exit` で終了させる。各 env が独立 session として
 分離され、(a) の lifecycle 課題を回避できる。
 
 具体的な実装ポイント:
 
-- `pytest_configure(config)` の冒頭で `--env=all` または comma 列挙を検出
+- `pytest_configure(config)` の冒頭で `--qgis-env=all` または comma 列挙を検出
 - 検出した場合は env ごとに `pytest.main(_argv_for_env(env))` を順次呼び出し
-  （`--env=<name>` を 1 つずつ渡す形に書き換えた argv）
+  （`--qgis-env=<name>` を 1 つずつ渡す形に書き換えた argv）
 - 親 invocation の collection / fixture は使わない。`pytest_configure` で早期分岐し、
   全 env 終了後に `sys.exit(_aggregate_exit_codes(results))` する
 - 単一 env の `pytest.main()` 内では Approach (a) 的に
   `pytest_collection_modifyitems` で marker フィルタするだけ
 - artifacts ディレクトリは子 invocation の `pytest_configure` で env 別パスに切り替える
-- exit code 集約は §"`--env=all` の exit code 集約ルール" に従う
+- exit code 集約は §"`--qgis-env=all` の exit code 集約ルール" に従う
 
 `pytest.main()` の再帰呼び出しは pytest 公式にサポートされている（plugin manager は
 独立に立ち上がる）。pytest-cov / pytest-xdist など子側で必要な plugin は子 argv に
@@ -517,7 +518,7 @@ pytest lifecycle 上不自然（親側で collection / plugin manager / capture 
 親側の `pytest_unconfigure` フックがスキップされ、cov / cacheprovider などの finalize
 （coverage の書き出し、cache の永続化）が漏れる。回避策:
 
-1. `pytest_configure` 内で `--env=all` を検出したら即 `sys.exit` せず、フラグを
+1. `pytest_configure` 内で `--qgis-env=all` を検出したら即 `sys.exit` せず、フラグを
    `config._qgis_puppeteer_meta_envs` 等で立てるだけにする
 2. `pytest_collection` フック（または `pytest_collection_modifyitems`）で「親はテスト
    を 1 件も collect しない」状態を作る
@@ -571,21 +572,21 @@ def pytest_sessionfinish(session, exitstatus):
 ### Neutral
 
 - ADR-0002 §14 の Playwright モデルを廃案にする（cartesian を望むユーザーには `qgis_env` marker の複数列挙を案内）
-- `environments.toml` を新規ファイルとして導入（または `pyproject.toml` インライン）
+- `qgis_environments.toml` を新規ファイルとして導入（または `pyproject.toml` インライン）
 
 ## Open Questions
 
 1. **設定ファイルの形式**
-   - 単独 `environments.toml` vs `pyproject.toml` 内 `[tool.qgis_puppeteer.environments]`
+   - 単独 `qgis_environments.toml` vs `pyproject.toml` 内 `[tool.qgis_puppeteer.environments]`
    - 推奨: 単独ファイル（多 env の見通しが良い）+ `pyproject.toml` 内記述もサポート（小規模時）
 
-2. **`--env` の形式**
-   - `--env=a,b` の comma 区切り vs `--env a --env b` の繰り返し
+2. **`--qgis-env` の形式**
+   - `--qgis-env=a,b` の comma 区切り vs `--qgis-env a --qgis-env b` の繰り返し
    - 推奨: 両方サポート（pytest 標準は繰り返し、Playwright は comma）
 
 3. **デフォルト env の暗黙適用範囲**
-   - marker 無しテストは `default_environment.default_name` で実行されるが、`--env=all` 時にデフォルト env のみ実行される（重複なし）か
-   - 推奨: `--env=all` 時はデフォルト env が含まれる（marker 無しテストは default_env でのみ実行）
+   - marker 無しテストは `default_environment.default_name` で実行されるが、`--qgis-env=all` 時にデフォルト env のみ実行される（重複なし）か
+   - 推奨: `--qgis-env=all` 時はデフォルト env が含まれる（marker 無しテストは default_env でのみ実行）
 
 4. **Marker 名の衝突回避**
    - `qgis_env` は他 plugin との衝突リスクが完全には無い名前ではない
@@ -600,19 +601,19 @@ def pytest_sessionfinish(session, exitstatus):
 
 以下は当初 Open Question だったが、Critical issue を踏まえて Decision に組み込んだ:
 
-- **`environments.toml` 不在時の挙動** → §"既定 env" で「既存 ini に透過動作」と明記
+- **`qgis_environments.toml` 不在時の挙動** → §"既定 env" で「既存 ini に透過動作」と明記
 - **未指定 marker の既定値** → §"未指定 marker の扱い" で `strategy="named"` + `default_name` 必須に決定
 - **xdist 並列との組み合わせ** → §"pytest-xdist との相互作用" で Phase 1 方針を明記
-- **CLI / env / ini と environments.toml の優先順位** → §"env 設定 と 既存 ini / env / CLI の優先順位" で表として明記
+- **CLI / env / ini と qgis_environments.toml の優先順位** → §"env 設定 と 既存 ini / env / CLI の優先順位" で表として明記
 - **マーカーの処理経路（独立 vs `-m` syntactic sugar）** → §"Marker による env 所属" で「独立経路。`-m` 経路とは直交、両者併用可」と明記
 
 ## Roadmap
 
 実装順:
 
-1. **Phase 1**（ベース、✅ 実装済）: `--env=<single_name>` のみサポート + `qgis_env`
+1. **Phase 1**（ベース、✅ 実装済）: `--qgis-env=<single_name>` のみサポート + `qgis_env`
    marker フィルタ + artifacts 分離 + 優先順位ルール（CLI/env/ini > env table）
-2. **Phase 2**（✅ 実装済）: `--env=all` / `--env=a,b` の内部 invocation 実装
+2. **Phase 2**（✅ 実装済）: `--qgis-env=all` / `--qgis-env=a,b` の内部 invocation 実装
    （Approach (b)、`pytest_sessionfinish(tryfirst=True)`）+ exit code 集約
    （`aggregate_exit_codes`）+ `pytest_unconfigure` finalize 対応。
    `--maxfail` 累計は **Phase 3 へ繰り延べ**（実装時に JUnit / report-plugin
@@ -630,17 +631,17 @@ def pytest_sessionfinish(session, exitstatus):
    レポートの無い env は error を 1 件持つ testsuite にする。parent 自身の
    （テスト 0 件の）レポートより後に書くため、書き出しは `pytest_unconfigure`
    （trylast）。stdlib `xml.etree.ElementTree` で実装し追加依存なし
-4. **Phase 4**（一部 ✅ 実装済）: `--env-strict` フラグ ✅、`extends` 継承 ✅、
-   `--list-envs` ✅、env 並列実行（**未実装**、xdist 実機検証と併せて Phase 5 相当
+4. **Phase 4**（一部 ✅ 実装済）: `--qgis-env-strict` フラグ ✅、`extends` 継承 ✅、
+   `--qgis-list-envs` ✅、env 並列実行（**未実装**、xdist 実機検証と併せて Phase 5 相当
    に繰り延べ）。実装メモ:
    - `extends`: TOML の各 env が `extends = "<name>"` で base を指定可能。
      forward reference / self-reference / 不明な base は ValueError。継承規則は
      `qgis_args` のみ concat（base 先行）、`env` table は shallow merge（child 優先）、
      scalar フィールド（`qgis_bin` / `qgis_python` / `qgis_command`）は明示があれば
      上書き、無ければ継承
-   - `aggregate_exit_codes(results, strict=True)`: `--env-strict` が立っていると
+   - `aggregate_exit_codes(results, strict=True)`: `--qgis-env-strict` が立っていると
      「ある env だけ 5 (no tests collected)」を吸収せず 1 (fail) に格上げする
-   - `_print_envs_and_exit(envs_config)`: `--list-envs` で TSV 形式
+   - `_print_envs_and_exit(envs_config)`: `--qgis-list-envs` で TSV 形式
      （`name<TAB>description`）を stdout に出して `pytest.exit(0)`
 
 各フェーズで非破壊的に追加できる設計（後方互換は常に保持）。
@@ -660,7 +661,7 @@ def pytest_sessionfinish(session, exitstatus):
   - `parse_env_arg(value) -> (mode, names)`: `"none" | "single" | "multi" | "all"` に正規化
   - `aggregate_exit_codes(results)`: ADR-0003 §exit code 表に従って 1 つの code に集約
   - `is_hard_exit_code(code)`: 0 / 1 / 5 以外を「hard error」として break 判定
-  - `strip_env_args(argv)`: 子 invocation 用に親 argv から `--env=...` / `--env <val>` を除去
+  - `strip_env_args(argv)`: 子 invocation 用に親 argv から `--qgis-env=...` / `--qgis-env <val>` を除去
 - `plugin.py`:
   - `pytest_configure`: 値を `parse_env_arg` で分類。`multi` / `all` を検出したら env 名を
     `_qgis_puppeteer_meta_envs` に保存し、active env は None にする

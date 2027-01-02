@@ -102,7 +102,7 @@ class DialogHandlerRegistry:
         name: str,
         predicate: dict,
         action: str,
-        once: bool = False,
+        once: bool = True,
         button: str | None = None,
     ) -> None:
         """Handler を登録する（既存 name は上書き）。

@@ -265,11 +265,10 @@ async def call_command(
     """
     gateway = gateway_of(ctx)
     target = resolve_target(gateway, instance)
-    timeout_ms = None if timeout_s is None else max(1, int(timeout_s * 1000))
 
     async def op(client: AutomationClient) -> str | CallToolResult:
         try:
-            result = await client.call(command, params, instance=target, timeout_ms=timeout_ms)
+            result = await client.call(command, params, instance=target, timeout_s=timeout_s)
         except RequestError as e:
             return request_error_result(e)
         return failure_result(command, result) or present(result)

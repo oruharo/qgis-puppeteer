@@ -179,6 +179,6 @@
   "test.wait_for_signal": [
     "selector",
     "signal",
-    "timeout_ms"
+    "timeout_s"
   ]
 }

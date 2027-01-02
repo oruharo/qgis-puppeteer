@@ -127,7 +127,7 @@ def shutdown_registered_workers(client: E2EAutomationClient) -> None:
 
 
 @pytest.fixture(scope="session")
-def hub_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def qgis_hub_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Hub が接続の token を書く Hub ファイル（``qgis_puppeteer.hub_file``）。
 
     pytest が起こす Hub は session の一時フォルダに書く（ほかの Hub と取り合わない）。
@@ -143,7 +143,7 @@ def hub_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def _resolve_hub_qgis_python(config: pytest.Config, active_env: EnvironmentSpec | None) -> str:
     """Hub を起こす QGIS 付属の Python launcher を決める。
 
-    設定（CLI > 環境変数 > environments.toml > ini）が無ければ探す。``qgis_bin`` を
+    設定（CLI > 環境変数 > qgis_environments.toml > ini）が無ければ探す。``qgis_bin`` を
     設定していればその隣（``qgis-ltr-bin.exe`` なら ``python-qgis-ltr.bat``、
     ``qgis-bin.exe`` なら ``python-qgis.bat``）、次に ``OSGEO4W_ROOT/bin``。
     """
@@ -161,7 +161,7 @@ def _resolve_hub_qgis_python(config: pytest.Config, active_env: EnvironmentSpec 
             raise pytest.UsageError(f"qgis_python does not exist: {qgis_python}")
         return qgis_python
 
-    from qgis_puppeteer import find_qgis_python_launcher
+    from qgis_puppeteer.qgis_env import find_qgis_python_launcher
 
     qgis_bin = resolve_qgis_setting(
         cli_value=config.getoption("qgis_bin", default=None),
@@ -186,8 +186,8 @@ def _resolve_hub_qgis_python(config: pytest.Config, active_env: EnvironmentSpec 
 
 
 @pytest.fixture(scope="session")
-def hub_process(
-    pytestconfig: pytest.Config, hub_file: Path
+def qgis_hub_process(
+    pytestconfig: pytest.Config, qgis_hub_file: Path
 ) -> Iterator[subprocess.Popen[bytes] | None]:
     """Hub を QGIS 付属 Python launcher 経由で spawn し、つながるのを確かめてから yield。
 
@@ -196,24 +196,24 @@ def hub_process(
     `QPUPPETEER_QGIS_PYTHON` env / `--qgis-python` CLI で指定するか、
     `qgis_bin` の隣から見つける（`_resolve_hub_qgis_python`）。
 
-    Hub は空いているポートで待ち受け、`hub_file` にアドレスと token を書く。
-    つなぐ側（automation_client・QGIS の Worker）はそのファイルを読む。
+    Hub は空いているポートで待ち受け、`qgis_hub_file` にアドレスと token を書く。
+    つなぐ側（qgis_client・QGIS の Worker）はそのファイルを読む。
 
-    dev モードでは spawn せず、`hub_file` の Hub が生きていることだけ確かめる。
+    dev モードでは spawn せず、`qgis_hub_file` の Hub が生きていることだけ確かめる。
     """
     from qgis_puppeteer.hub_file import ENV_HUB_FILE
     from qgis_puppeteer.hub_probe import describe_hub_file, find_live_hub, split_address
 
     if is_dev_mode():
         address = hub_address(pytestconfig)
-        if find_live_hub(hub_file, address=address) is None:
+        if find_live_hub(qgis_hub_file, address=address) is None:
             at = f" at {address} (--qgis-hub-address)" if address is not None else ""
             raise RuntimeError(
                 f"Dev mode: no live Hub{at} behind the Hub file "
-                f"{describe_hub_file(hub_file)}. Start the Hub-bearing QGIS first, "
+                f"{describe_hub_file(qgis_hub_file)}. Start the Hub-bearing QGIS first, "
                 f"or set {ENV_HUB_FILE} to its Hub file."
             )
-        logger.info("Dev mode: using the live Hub of %s", describe_hub_file(hub_file))
+        logger.info("Dev mode: using the live Hub of %s", describe_hub_file(qgis_hub_file))
         yield None
         return
 
@@ -222,7 +222,7 @@ def hub_process(
         qgis_python,
         str(_hub_bootstrap_path()),
         "--hub-file",
-        os.path.abspath(hub_file),
+        os.path.abspath(qgis_hub_file),
     ]
     logger.info("Spawning Hub: %s", " ".join(cmd))
     # 利用者の設定した QGIS の Python で、Hub をシェルを通さずに起こす
@@ -260,7 +260,7 @@ def hub_process(
             )
             t.start()
             drain_threads.append(t)
-        info = _wait_hub_ready(proc, hub_file, timeout_s=DEFAULT_HUB_LISTEN_TIMEOUT_S)
+        info = _wait_hub_ready(proc, qgis_hub_file, timeout_s=DEFAULT_HUB_LISTEN_TIMEOUT_S)
         hub_port = split_address(info.addresses[0])[1]
     except (TimeoutError, RuntimeError) as exc:
         _stop_hub_now_if_interrupted(proc, process_guard)
@@ -269,14 +269,14 @@ def hub_process(
             t.join(timeout=1.0)
         err_text = "\n".join(hub_stderr_buf) or "<no stderr captured>"
         raise RuntimeError(
-            f"Hub subprocess did not become reachable through {hub_file}: {exc}\n"
+            f"Hub subprocess did not become reachable through {qgis_hub_file}: {exc}\n"
             f"stderr:\n{err_text}"
         ) from None
     except BaseException:
         # 待つ間の Ctrl+C など。Hub を残さない
         _stop_hub_now_if_interrupted(proc, process_guard)
         raise
-    logger.info("Hub is up: %s", describe_hub_file(hub_file))
+    logger.info("Hub is up: %s", describe_hub_file(qgis_hub_file))
     try:
         yield proc
     finally:

@@ -300,7 +300,7 @@ class TestWorkerIntegration:
 
                 async def client_call() -> Any:
                     async with AutomationClient() as client:
-                        return await client.call("echo", {"v": 123}, timeout_ms=5_000)
+                        return await client.call("echo", {"v": 123}, timeout_s=5)
 
                 t = _asyncio_in_thread(client_call, result_holder)
                 _spin_while_thread(app, t)

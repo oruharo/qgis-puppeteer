@@ -98,7 +98,7 @@ class ActionRecorder:
     def set_screenshot_dir(self, path: Path | None) -> None:
         """per-action screenshot の保存先を設定する（None で無効化）。
 
-        path が non-None なら、各 ``record()`` の前後で `automation_client` 側が
+        path が non-None なら、各 ``record()`` の前後で `qgis_client` 側が
         screenshot を撮って ``<path>/<seq>.png`` に保存する想定（実際の撮影と
         保存は client 側責務、recorder は保存先の合意点を保つだけ）。
         """

@@ -1,6 +1,6 @@
 # ADR-0009: 公開前に、部品の探し方・命令の定義・公開する名前を 1 つずつにそろえる
 
-- **Status**: Accepted（A と B は実装済み。C はこれから）
+- **Status**: Accepted（実装済み。本物の QGIS の画面での確かめはこれから）
 - **Date**: 2027-01-02
 - **Deciders**: qgis-puppeteer maintainers
 - **Related**:
@@ -178,10 +178,11 @@ Hub・Worker・client の分かれ方も保たれている。
 | `environments.toml` | `qgis_environments.toml` |
 | fixture の `automation_client` | `qgis_client` |
 | fixture の `hub_file`、`hub_process`、`hub_ready`、`action_recorder` | `qgis_hub_file`、`qgis_hub_process`、`qgis_hub_ready`、`qgis_action_recorder` |
-| `wait_for_signal(timeout_ms=…)` | `wait_for_signal(timeout_s=…)`（利用者が書く時間は全部、秒） |
+| `wait_for_signal(timeout_ms=…)`、`AutomationClient.call(timeout_ms=…)` | `timeout_s=…`（利用者が書く時間は全部、秒。通信の中の `timeout_ms` は変えない） |
 | `Canvas.press`、`Canvas.release`（マウスのボタン） | `Canvas.mouse_down`、`Canvas.mouse_up`（`Locator.press` はキーなので分ける） |
 
-`qgis`・`qgis_process`・`qgis_startup_messages` と、`qgis_` で始まる設定は変えない。
+`qgis`・`qgis_process`・`qgis_startup_messages` と、`qgis_` で始まる設定は変えない。`spawn_qgis()` の引数
+`automation_client` も変えない（渡すのは fixture とは限らず、クラスの名前とそろっている）。
 
 `import` してよい名前は、次の 2 つの `__all__` だけと文書に書く。ほかのモジュールは中のもので、予告なく変える。
 
@@ -191,7 +192,7 @@ Hub・Worker・client の分かれ方も保たれている。
   （どれも `AutomationClient` が上げる）。QGIS が呼ぶ `classFactory` は、`__all__` に入れずに残す
 - `pytest_qgis_puppeteer`（24 個 → 28 個）：`Canvas`・`ModalBlockedError`・`QgisNotAnsweringError`・`RequestError` を
   足す。利用者が受け取るのに、公開していなかったもの。fixture の `qgis_process` が返す `SessionQgis` も足し、
-  QGIS が終わるまで待つメソッドを付ける。D1 で要らなくなる `LiveOnlySelectorError` は外す
+  QGIS が終わるまで待つメソッド（`wait_for_exit()`）を付ける。D1 で要らなくなる `LiveOnlySelectorError` は外す
 
 ### D6. 大きいファイルを分け、依存の向きをテストで守る
 

@@ -82,7 +82,7 @@ class Routes:
     """session の client の宛先を変えた fixture のうち、まだ片付けていないもの。"""
 
     def __init__(self) -> None:
-        # automation_client fixture の値。override されたものも同じ
+        # qgis_client fixture の値。override されたものも同じ
         self.client: Any = None
         self._client_fixture: Any = None
         self._active: list[_Route] = []

@@ -191,7 +191,7 @@ def world() -> Iterator[Any]:
 class TestReopened:
     def test_a_window_reopened_between_two_ticks_is_answered_again(self, world: Any) -> None:
         dialog = world.dialog()
-        world.registry.register("h", {"title": "確認"}, "reject")
+        world.registry.register("h", {"title": "確認"}, "reject", once=False)
         for _ in range(3):
             dialog.show()  # 見回りより先に、閉じてすぐ開き直される
             assert world.tools.tick()["applied"] is True
@@ -201,7 +201,7 @@ class TestReopened:
     def test_a_window_that_stays_open_is_answered_once(self, world: Any) -> None:
         dialog = world.dialog()
         dialog.on_answer = lambda: None
-        world.registry.register("h", {}, "reject")
+        world.registry.register("h", {}, "reject", once=False)
         dialog.show()
         for _ in range(3):
             world.tools.tick()
@@ -215,7 +215,7 @@ class TestReopened:
         """答えで開いた確認が閉じても、閉じなかった下の窓には答え直さない。"""
         below, confirm = world.dialog(title="下"), world.dialog(title="確認")
         below.on_answer = confirm.show
-        world.registry.register("h", {}, "reject")
+        world.registry.register("h", {}, "reject", once=False)
         below.show()
         for _ in range(4):
             world.tools.tick()
@@ -230,7 +230,7 @@ class TestReopened:
 
     def test_an_unmatched_window_reopened_with_another_title(self, world: Any) -> None:
         dialog = world.dialog(title="別の窓")
-        world.registry.register("h", {"title": "確認"}, "reject")
+        world.registry.register("h", {"title": "確認"}, "reject", once=False)
         dialog.show()
         assert world.tools.tick()["applied"] is False
         dialog.hide()
@@ -255,7 +255,7 @@ class TestReopened:
         assert dialog.answers == ["reject"]
 
     def test_watchers_do_not_pile_up(self, world: Any) -> None:
-        world.registry.register("h", {}, "reject")
+        world.registry.register("h", {}, "reject", once=False)
         for _ in range(5):
             world.dialog().show()
             world.tools.tick()

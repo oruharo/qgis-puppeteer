@@ -8,8 +8,12 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import subprocess
+import sys
 import textwrap
+import threading
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -67,6 +71,38 @@ class TestSessionQgis:
         session.stop()
         session.stop()
         assert spawn.events == ["start 1", "stop 1"]
+
+
+class TestWaitForExit:
+    """終了の操作のテストで、QGIS が自分で終わるのを待つ。プロセスは本物（眠るだけの Python）。"""
+
+    @staticmethod
+    def _session(seconds: float) -> tuple[SessionQgis, subprocess.Popen[bytes]]:
+        proc = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({seconds})"])
+        worker = SimpleNamespace(pid=proc.pid, instance_id="w")
+        session = SessionQgis(lambda: contextlib.nullcontext(worker))
+        session.start()
+        return session, proc
+
+    def test_returns_when_qgis_has_ended(self) -> None:
+        session, proc = self._session(0.3)
+        threading.Thread(target=proc.wait, daemon=True).start()  # posix では親が回収する
+        session.wait_for_exit(timeout_s=20)
+        assert proc.wait(timeout=5) == 0
+
+    def test_a_qgis_that_stays_is_a_timeout_and_is_not_closed(self) -> None:
+        session, proc = self._session(60)
+        try:
+            with pytest.raises(TimeoutError, match=f"pid {proc.pid}.*0.2s"):
+                session.wait_for_exit(timeout_s=0.2)
+            assert proc.poll() is None
+        finally:
+            proc.kill()
+            proc.wait()
+
+    def test_a_stopped_session_does_not_wait(self) -> None:
+        session = SessionQgis(contextlib.nullcontext)
+        session.wait_for_exit(timeout_s=0)
 
 
 class TestRestartSessionQgis:

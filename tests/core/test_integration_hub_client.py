@@ -229,7 +229,7 @@ class TestHubClientIntegration:
                         assert instances[0].label == "solo"
                         assert instances[0].pid == 1111
 
-                        result = await client.call("qgis_ping", {"foo": "bar"}, timeout_ms=5_000)
+                        result = await client.call("qgis_ping", {"foo": "bar"}, timeout_s=5)
                         deadline = result.pop("deadline")
                         assert result == {
                             "command": "qgis_ping",
@@ -409,7 +409,7 @@ class TestHubClientIntegration:
                         await asyncio.sleep(0.05)
                         started = time.monotonic()
                         with pytest.raises(RequestError) as excinfo:
-                            await client.call("qgis_click", timeout_ms=500)
+                            await client.call("qgis_click", timeout_s=0.5)
                         elapsed = time.monotonic() - started
                     assert excinfo.value.code == ErrorCode.INSTANCE_TIMEOUT
                     assert excinfo.value.error.details == {
@@ -628,7 +628,7 @@ class TestCallerRoleIntegration:
                 try:
                     async with AutomationClient(role=Role.MCP_GATEWAY) as c:
                         await asyncio.sleep(0.05)
-                        result = await c.call("ping", instance="w1", timeout_ms=5_000)
+                        result = await c.call("ping", instance="w1", timeout_s=5)
                     assert result["caller_role"] == "mcp_gateway"
                 finally:
                     await worker.stop()
@@ -649,7 +649,7 @@ class TestCallerRoleIntegration:
                 try:
                     async with AutomationClient(role=Role.AUTOMATION_CLIENT) as c:
                         await asyncio.sleep(0.05)
-                        result = await c.call("ping", instance="w2", timeout_ms=5_000)
+                        result = await c.call("ping", instance="w2", timeout_s=5)
                     assert result["caller_role"] == "automation_client"
                 finally:
                     await worker.stop()

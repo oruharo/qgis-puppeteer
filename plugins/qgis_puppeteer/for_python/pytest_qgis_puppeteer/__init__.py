@@ -22,6 +22,15 @@ Public API:
       ``NonSerializableResultError`` — ``execute_python`` が Worker 側コード例外 /
       confirm ゲート / 非直列化 result で上げる例外
 
+    - ``Canvas`` — ``qgis.canvas()`` が返す地図。クリック、作図、キー
+    - ``SessionQgis`` — ``qgis_process`` fixture の値。QGIS を起こし直す、終わるのを待つ
+    - ``ModalBlockedError`` — ``wait_for_ready`` の間に、モーダルが開いて進めない
+    - ``QgisNotAnsweringError`` — 前に応答しなかった QGIS に、続けて頼んだ
+    - ``RequestError`` — Hub か Worker が要求を断った（時間切れ、QGIS が居ない、など）
+
+ここの ``__all__`` にある名前だけが、変えないと約束するもの。ほかのモジュールは中のもので、
+予告なく変える。
+
 pytest plugin は ``entry_points`` 経由で auto-load されるため、テストコードから
 ``import pytest_qgis_puppeteer.plugin`` する必要はない。fixture は自動で利用可能。
 """
@@ -31,6 +40,7 @@ from __future__ import annotations
 from qgis_puppeteer.client import (
     ConfirmationRequiredError,
     NonSerializableResultError,
+    RequestError,
     WorkerCodeError,
 )
 from qgis_puppeteer.selector_match import InvalidSelectorError
@@ -39,13 +49,17 @@ from pytest_qgis_puppeteer._asking import SelectorAmbiguousError
 from pytest_qgis_puppeteer._expect import expect
 from pytest_qgis_puppeteer._leftover import QgisLeftoverWarning
 from pytest_qgis_puppeteer._message_check import unexpected_messages
+from pytest_qgis_puppeteer._plugin.state import SessionQgis
+from pytest_qgis_puppeteer._routing import QgisNotAnsweringError
 from pytest_qgis_puppeteer.automation_client import (
     E2EAutomationClient,
     ExecResult,
+    ModalBlockedError,
     QgisCommandError,
     QgisUnusedDialogHandlerWarning,
     WidgetOperationError,
 )
+from pytest_qgis_puppeteer.canvas import Canvas
 from pytest_qgis_puppeteer.locator import (
     Locator,
     WidgetNotActionableError,
@@ -61,14 +75,23 @@ from pytest_qgis_puppeteer.spawn import (
 )
 
 __all__ = [
+    "Canvas",
     "ConfirmationRequiredError",
     "E2EAutomationClient",
     "ExecResult",
     "InvalidSelectorError",
     "Locator",
+    "ModalBlockedError",
     "NonSerializableResultError",
+    "QgisCheckSkippedWarning",
     "QgisCommandError",
+    "QgisLeftoverWarning",
+    "QgisNotAnsweringError",
+    "QgisPluginMismatchWarning",
+    "QgisUnusedDialogHandlerWarning",
+    "RequestError",
     "SelectorAmbiguousError",
+    "SessionQgis",
     "SpawnedWorker",
     "WidgetNotActionableError",
     "WidgetOperationError",
@@ -78,10 +101,6 @@ __all__ = [
     "WorkerRegisterTimeout",
     "expect",
     "spawn_qgis",
-    "unexpected_messages",
-    "QgisCheckSkippedWarning",
-    "QgisLeftoverWarning",
-    "QgisPluginMismatchWarning",
-    "QgisUnusedDialogHandlerWarning",
     "spawn_qgis_fixture",
+    "unexpected_messages",
 ]

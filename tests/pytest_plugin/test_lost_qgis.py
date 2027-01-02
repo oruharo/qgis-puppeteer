@@ -4,7 +4,7 @@
 - 未捕捉例外を照会できなかったら知らせ、QGIS が落ちていたらテストを落とす
 - 準備で落ちたテストも「落ちた」に数えて、QGIS を起こし直す
 
-QGIS も Hub も使わない。``automation_client`` を、QGIS の一覧を持つ代役にする。
+QGIS も Hub も使わない。``qgis_client`` を、QGIS の一覧を持つ代役にする。
 """
 
 from __future__ import annotations
@@ -126,20 +126,20 @@ spawn.spawn_qgis = fake_spawn
 
 
 @pytest.fixture(scope="session")
-def automation_client():
+def qgis_client():
     return Client()
 
 
 @pytest.fixture(scope="session")
-def qgis_process(automation_client):
-    session = SessionQgis(lambda: fake_spawn(automation_client=automation_client))
+def qgis_process(qgis_client):
+    session = SessionQgis(lambda: fake_spawn(automation_client=qgis_client))
     session.start()
     yield session
     session.stop()
 
 
 @pytest.fixture(scope="session")
-def hub_ready(qgis_process):
+def qgis_hub_ready(qgis_process):
     return qgis_process.worker.instance_id
 """
 
@@ -170,10 +170,10 @@ def test_before(qgis): qgis.ping()
 @pytest.mark.fresh_qgis
 def test_fresh(qgis): qgis.ping()
 
-def test_after(qgis, automation_client, request):
+def test_after(qgis, qgis_client, request):
     from pytest_qgis_puppeteer._plugin.state import CONFIG_ATTR_ACTIVE_FRESH_WORKERS
-    assert automation_client.default == "lost-test-1"  # session の QGIS
-    assert automation_client.states["lost-test-2"] == "crashed"  # 止めてある
+    assert qgis_client.default == "lost-test-1"  # session の QGIS
+    assert qgis_client.states["lost-test-2"] == "crashed"  # 止めてある
     assert getattr(request.config, CONFIG_ATTR_ACTIVE_FRESH_WORKERS) == {}
     qgis.ping()
 """,
@@ -215,8 +215,8 @@ def test_not_carried_over(qgis, second):
 """,
             conftest="""
 @pytest.fixture(scope="module")
-def second(automation_client):
-    with fake_spawn(automation_client=automation_client) as worker:
+def second(qgis_client):
+    with fake_spawn(automation_client=qgis_client) as worker:
         yield worker
 """,
         )
@@ -229,9 +229,9 @@ def second(automation_client):
     def test_a_crashed_qgis_fails_the_test_that_used_it(self, run: Any) -> None:
         result = run(
             """
-def test_crash(qgis, hub_ready): qgis.states[hub_ready] = "crashed"
+def test_crash(qgis, qgis_hub_ready): qgis.states[qgis_hub_ready] = "crashed"
 
-def test_next(automation_client): pass
+def test_next(qgis_client): pass
 """
         )
         # 前のテストで落ちた QGIS のことで、次のテストは落とさない
@@ -242,9 +242,9 @@ def test_next(automation_client): pass
     def test_a_crash_is_seen_even_if_another_qgis_answers(self, run: Any) -> None:
         result = run(
             """
-def test_crash(qgis, hub_ready):
+def test_crash(qgis, qgis_hub_ready):
     qgis.states["other"] = "active"
-    qgis.states[hub_ready] = "crashed"
+    qgis.states[qgis_hub_ready] = "crashed"
 """
         )
         result.assert_outcomes(failed=1)
@@ -268,7 +268,7 @@ def test_next(qgis): qgis.ping()
             # spawn した QGIS を宛先にしたまま終わる
             "with fake_spawn(automation_client=qgis) as w: qgis.use_instance(w.instance_id)",
             # QGIS が自分で閉じる（メニューから終了する、など）
-            'qgis.states[hub_ready] = "closed"',
+            'qgis.states[qgis_hub_ready] = "closed"',
         ],
         ids=["restart", "stop", "spawn-ended", "closed"],
     )
@@ -277,7 +277,7 @@ def test_next(qgis): qgis.ping()
             f"""
 from conftest import fake_spawn
 
-def test_close(qgis, qgis_process, hub_ready):
+def test_close(qgis, qgis_process, qgis_hub_ready):
     {body}
 """
         )
@@ -289,8 +289,8 @@ def test_close(qgis, qgis_process, hub_ready):
             """
 from conftest import fake_spawn
 
-def test_inline(automation_client):
-    with fake_spawn(automation_client=automation_client):
+def test_inline(qgis_client):
+    with fake_spawn(automation_client=qgis_client):
         pass
 """
         )
@@ -347,7 +347,7 @@ def test_2(request):
 """,
             conftest="""
 @pytest.fixture(scope="session")
-def qgis_process(automation_client):
+def qgis_process(qgis_client):
     raise TimeoutError("did not register")
 """,
             ini=self.INI,

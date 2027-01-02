@@ -5,12 +5,12 @@
 
 検証する観点:
 
-- ``--env=<name>`` で marker 一致テストだけが selected され、それ以外が deselected
-- ``environments.toml`` が無いプロジェクトでは ``--env`` を渡すと UsageError
+- ``--qgis-env=<name>`` で marker 一致テストだけが selected され、それ以外が deselected
+- ``qgis_environments.toml`` が無いプロジェクトでは ``--qgis-env`` を渡すと UsageError
 - ``strategy="fail"`` で marker 無しテストがあると UsageError
-- ``--env`` 未指定時は ``default_name`` の env が active になる
+- ``--qgis-env`` 未指定時は ``default_name`` の env が active になる
 - ``qgis_env`` marker が登録されていて ``--strict-markers`` でも通る
-- ``--env=all --junit-xml`` で env ごとの testsuite が 1 つのファイルにまとまる
+- ``--qgis-env=all --junit-xml`` で env ごとの testsuite が 1 つのファイルにまとまる
 
 QGIS spawn が要るテスト（``qgis_process`` fixture を解決するもの）は対象外。
 ここでは ``--collect-only`` モードや「fixture を要求しないテスト」だけで挙動を見る。
@@ -29,10 +29,10 @@ pytest_plugins = ["pytester"]
 
 
 def _write_basic_envs_toml(pytester: pytest.Pytester) -> None:
-    """共通の environments.toml を temp dir に書く。"""
+    """共通の qgis_environments.toml を temp dir に書く。"""
     pytester.makefile(
         ".toml",
-        environments=textwrap.dedent(
+        qgis_environments=textwrap.dedent(
             """
             [[environments]]
             name = "smoke"
@@ -56,7 +56,7 @@ def _write_basic_envs_toml(pytester: pytest.Pytester) -> None:
 
 
 class TestEnvFilterBasic:
-    """``--env=<name>`` で marker 一致テストだけが selected される。"""
+    """``--qgis-env=<name>`` で marker 一致テストだけが selected される。"""
 
     def test_env_matches_filter(self, pytester: pytest.Pytester) -> None:
         _write_basic_envs_toml(pytester)
@@ -79,7 +79,7 @@ class TestEnvFilterBasic:
                 """
             )
         )
-        result = pytester.runpytest("--env=smoke", "--collect-only", "-q")
+        result = pytester.runpytest("--qgis-env=smoke", "--collect-only", "-q")
         # smoke と both が selected、auth_only は deselected
         result.stdout.fnmatch_lines(
             [
@@ -93,27 +93,27 @@ class TestEnvFilterBasic:
     def test_unknown_env_raises_usage_error(self, pytester: pytest.Pytester) -> None:
         _write_basic_envs_toml(pytester)
         pytester.makepyfile("def test_dummy(): pass")
-        result = pytester.runpytest("--env=nonexistent")
+        result = pytester.runpytest("--qgis-env=nonexistent")
         assert result.ret != 0
         result.stderr.fnmatch_lines(["*does not match any environment*"])
 
 
 # ============================================================
-# environments.toml 不在時の振る舞い（後方互換）
+# qgis_environments.toml 不在時の振る舞い（後方互換）
 # ============================================================
 
 
 class TestNoEnvironmentsToml:
-    """``environments.toml`` 不在時は ``--env`` 指定を error、未指定なら no-op。"""
+    """``qgis_environments.toml`` 不在時は ``--qgis-env`` 指定を error、未指定なら no-op。"""
 
     def test_env_flag_without_toml_fails(self, pytester: pytest.Pytester) -> None:
         pytester.makepyfile("def test_dummy(): pass")
-        result = pytester.runpytest("--env=anything")
+        result = pytester.runpytest("--qgis-env=anything")
         assert result.ret != 0
-        result.stderr.fnmatch_lines(["*environments.toml was not found*"])
+        result.stderr.fnmatch_lines(["*qgis_environments.toml was not found*"])
 
     def test_no_toml_no_env_flag_runs_normally(self, pytester: pytest.Pytester) -> None:
-        """toml 無し + ``--env`` 未指定 → 既存 ini 経路で動く（後方互換）。"""
+        """toml 無し + ``--qgis-env`` 未指定 → 既存 ini 経路で動く（後方互換）。"""
         pytester.makepyfile(
             test_normal=textwrap.dedent(
                 """
@@ -168,7 +168,7 @@ class TestDefaultEnvironment:
     def test_strategy_fail_with_unmarked_raises(self, pytester: pytest.Pytester) -> None:
         pytester.makefile(
             ".toml",
-            environments=textwrap.dedent(
+            qgis_environments=textwrap.dedent(
                 """
                 [[environments]]
                 name = "smoke"
@@ -192,7 +192,7 @@ class TestDefaultEnvironment:
                 """
             )
         )
-        result = pytester.runpytest("--env=smoke")
+        result = pytester.runpytest("--qgis-env=smoke")
         assert result.ret != 0
         result.stderr.fnmatch_lines(["*strategy='fail'*no @pytest.mark.qgis_env marker*"])
 
@@ -260,20 +260,20 @@ class TestOptInCartesian:
             )
         )
         # smoke で run できる
-        r1 = pytester.runpytest("--env=smoke", "--collect-only", "-q")
+        r1 = pytester.runpytest("--qgis-env=smoke", "--collect-only", "-q")
         r1.stdout.fnmatch_lines(["*test_both*"])
         # auth でも run できる
-        r2 = pytester.runpytest("--env=auth", "--collect-only", "-q")
+        r2 = pytester.runpytest("--qgis-env=auth", "--collect-only", "-q")
         r2.stdout.fnmatch_lines(["*test_both*"])
 
 
 # ============================================================
-# Phase 2: --env=all / --env=a,b の meta-parent モード
+# Phase 2: --qgis-env=all / --qgis-env=a,b の meta-parent モード
 # ============================================================
 
 
 class TestMetaParentAll:
-    """``--env=all`` で全 env を順次実行する meta-parent モード。"""
+    """``--qgis-env=all`` で全 env を順次実行する meta-parent モード。"""
 
     def test_all_runs_each_env_in_child_invocation(self, pytester: pytest.Pytester) -> None:
         """各 env で対応する marker のテストが 1 回ずつ走る。"""
@@ -295,7 +295,7 @@ class TestMetaParentAll:
         )
         # subprocess モードで起動（in-process だと pytest.main 再帰の挙動が
         # pytester 内部状態と干渉する可能性があるため、確実な側に倒す）
-        result = pytester.runpytest_subprocess("--env=all", "-v")
+        result = pytester.runpytest_subprocess("--qgis-env=all", "-v")
         # 親 invocation の summary は 0 件（全 deselect）だが、子 invocation の
         # summary が標準出力に流れる：smoke で test_smoke_only が PASS、
         # auth で test_auth_only が PASS
@@ -306,7 +306,7 @@ class TestMetaParentAll:
         assert result.ret == 0
 
     def test_multi_form_runs_specified_envs(self, pytester: pytest.Pytester) -> None:
-        """``--env=a,b`` で 2 つの env を順次実行できる。"""
+        """``--qgis-env=a,b`` で 2 つの env を順次実行できる。"""
         _write_basic_envs_toml(pytester)
         pytester.makepyfile(
             test_two=textwrap.dedent(
@@ -323,7 +323,7 @@ class TestMetaParentAll:
                 """
             )
         )
-        result = pytester.runpytest_subprocess("--env=smoke,auth", "-v")
+        result = pytester.runpytest_subprocess("--qgis-env=smoke,auth", "-v")
         out = result.stdout.str()
         assert "test_smoke" in out
         assert "test_auth" in out
@@ -333,7 +333,7 @@ class TestMetaParentAll:
         """未知 env 名を含む multi 指定は usage error。"""
         _write_basic_envs_toml(pytester)
         pytester.makepyfile("def test_dummy(): pass")
-        result = pytester.runpytest_subprocess("--env=smoke,nonexistent")
+        result = pytester.runpytest_subprocess("--qgis-env=smoke,nonexistent")
         assert result.ret != 0
         result.stderr.fnmatch_lines(["*unknown environment*nonexistent*"])
 
@@ -355,7 +355,7 @@ class TestMetaParentAll:
                 """
             )
         )
-        result = pytester.runpytest_subprocess("--env=all")
+        result = pytester.runpytest_subprocess("--qgis-env=all")
         # smoke=0, auth=1 → 集約 1
         assert result.ret == 1
 
@@ -363,7 +363,7 @@ class TestMetaParentAll:
         """全 env で該当するテストが無いときは 5（ADR ガード）。"""
         _write_basic_envs_toml(pytester)
         pytester.makepyfile(test_no_match="def test_other(): pass")
-        result = pytester.runpytest_subprocess("--env=all", "-k", "nothing_matches")
+        result = pytester.runpytest_subprocess("--qgis-env=all", "-k", "nothing_matches")
         # smoke / auth どちらの child invocation も 0 件 (rc=5)
         # → aggregate も 5（CI 誤検知防止のガード）
         assert result.ret == 5
@@ -383,7 +383,7 @@ class TestMetaParentAll:
             )
         )
         # smoke=0 (1 件 pass) + auth=5 (collect 0 件) → aggregate=0
-        result = pytester.runpytest_subprocess("--env=all")
+        result = pytester.runpytest_subprocess("--qgis-env=all")
         assert result.ret == 0
 
 
@@ -403,12 +403,12 @@ _TWO_ENV_TESTS = textwrap.dedent(
 
 
 class TestMetaParentJunitXml:
-    """``--env=all --junit-xml`` で、env ごとの結果が 1 つのファイルにまとまる。"""
+    """``--qgis-env=all --junit-xml`` で、env ごとの結果が 1 つのファイルにまとまる。"""
 
     def test_one_testsuite_per_env(self, pytester: pytest.Pytester) -> None:
         _write_basic_envs_toml(pytester)
         pytester.makepyfile(test_two=_TWO_ENV_TESTS)
-        result = pytester.runpytest_subprocess("--env=all", "--junit-xml=report.xml")
+        result = pytester.runpytest_subprocess("--qgis-env=all", "--junit-xml=report.xml")
         assert result.ret == 1
 
         root = ET.parse(pytester.path / "report.xml").getroot()
@@ -428,7 +428,9 @@ class TestMetaParentJunitXml:
         _write_basic_envs_toml(pytester)
         pytester.makepyfile(test_two=_TWO_ENV_TESTS)
         # smoke の 1 件の失敗で --maxfail に達し、auth は回らない
-        result = pytester.runpytest_subprocess("--env=all", "--maxfail=1", "--junit-xml=report.xml")
+        result = pytester.runpytest_subprocess(
+            "--qgis-env=all", "--maxfail=1", "--junit-xml=report.xml"
+        )
         assert result.ret == 1
 
         root = ET.parse(pytester.path / "report.xml").getroot()
@@ -440,7 +442,7 @@ class TestMetaParentJunitXml:
     def test_single_env_writes_plain_report(self, pytester: pytest.Pytester) -> None:
         _write_basic_envs_toml(pytester)
         pytester.makepyfile(test_two=_TWO_ENV_TESTS)
-        result = pytester.runpytest_subprocess("--env=auth", "--junit-xml=report.xml")
+        result = pytester.runpytest_subprocess("--qgis-env=auth", "--junit-xml=report.xml")
         assert result.ret == 0
 
         root = ET.parse(pytester.path / "report.xml").getroot()
@@ -452,7 +454,7 @@ class TestMetaParentParentDeselectsAll:
     """meta-parent モードでは親 invocation で全テスト deselect される。"""
 
     def test_parent_collects_zero(self, pytester: pytest.Pytester) -> None:
-        """``--env=all --collect-only`` 時、親側 collection は 0 件 (deselected)。
+        """``--qgis-env=all --collect-only`` 時、親側 collection は 0 件 (deselected)。
 
         ``--collect-only`` 中は ``pytest_sessionfinish`` で子を起動しても
         ``--collect-only`` がそのまま伝播するので、親の summary 行で件数を確認する。
@@ -470,6 +472,6 @@ class TestMetaParentParentDeselectsAll:
             )
         )
         # in-process でも親側の deselect は確定的なのでこれは inprocess で OK
-        result = pytester.runpytest("--env=all", "--collect-only", "-q")
+        result = pytester.runpytest("--qgis-env=all", "--collect-only", "-q")
         # 親 invocation の deselect が起きていればこのフレーズが出る
         assert "deselected" in result.stdout.str().lower()

@@ -8,6 +8,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `pytest_qgis_puppeteer` exports `Canvas`, `ModalBlockedError`, `QgisNotAnsweringError`,
+  `RequestError` and `SessionQgis` (the value of the `qgis_process` fixture).
+  `SessionQgis.wait_for_exit(timeout_s=30)` waits until QGIS has ended by itself.
+
 - `qgis_render_map` and `qgis_screenshot` return `skipped_layers`: the layers
   that were not drawn, and why (broken, out of the scale, time or z range,
   outside the extent, no features).
@@ -539,7 +543,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`qgis_puppeteer._fingerprint`; line endings do not count). The Worker sends it on registration, `list_instances`
   and `qgis_list_instances` return it as `source_fingerprint`, the MCP gateway
   names its own in its startup line, and pytest compares them once per
-  session in `hub_ready`, raising `QgisPluginMismatchWarning` (also when an
+  session in `qgis_hub_ready`, raising `QgisPluginMismatchWarning` (also when an
   older plugin sends none). It does not fail the run unless asked with `-W
   error`. Checked on QGIS 3.34: no warning for a matching plugin, a warning
   after one line of the plugin copy was edited.
@@ -647,7 +651,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `wait_for_worker()`, which only checks that an active instance is listed.
   The MCP side measured 20s between "listed" and "all layers loaded". The E2E
   client now has the same two-step wait (state=active plus a cheap read-only
-  round trip, optionally `require_project=True`), and `hub_ready` and
+  round trip, optionally `require_project=True`), and `qgis_hub_ready` and
   `spawn_qgis()` go through it. Raise the `qgis_startup_timeout` ini (or
   `register_timeout_s`) for heavy projects.
 
@@ -730,6 +734,28 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   fires too late to capture import-time lines and would silently under-report.
 
 ### Changed (breaking)
+
+- **Names that could clash with other tools were changed, and every time a user writes
+  is in seconds.** The old names are gone.
+
+  | Before | Now |
+  |---|---|
+  | `--env`, `--list-envs`, `--env-strict` | `--qgis-env`, `--qgis-list-envs`, `--qgis-env-strict` |
+  | `environments.toml` | `qgis_environments.toml` |
+  | fixture `automation_client` | `qgis_client` |
+  | fixtures `hub_file`, `hub_process`, `hub_ready`, `action_recorder` | `qgis_hub_file`, `qgis_hub_process`, `qgis_hub_ready`, `qgis_action_recorder` |
+  | `wait_for_signal(timeout_ms=5000)` | `wait_for_signal(timeout_s=5)` |
+  | `AutomationClient.call(..., timeout_ms=5000)` | `call(..., timeout_s=5)` |
+  | `qgis.canvas().press()` / `.release()` | `.mouse_down()` / `.mouse_up()` |
+
+  `spawn_qgis(automation_client=...)` keeps its name: pass it the `qgis_client` fixture.
+
+- **Only the names in `qgis_puppeteer.__all__` and `pytest_qgis_puppeteer.__all__` are
+  public.** `qgis_puppeteer` has 13 names instead of 64 (the client, its exceptions,
+  `ErrorCode` and `InstanceInfo`). Everything else is internal.
+
+- **A dialog handler answers once by default**, also when it is registered over MCP or
+  with `qgis_register_dialog_handler`. Pass `once=false` to answer every time.
 
 - In recordings and test reports, arguments of commands added by other plugins are
   no longer hidden because they are called `value`, `text`, `key` or `expected`.
@@ -921,7 +947,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   WebSocket close code and reason, also available as `close_code` and
   `close_reason`.
 
-- **Misspelled environments stop pytest.** With an `environments.toml`, a
+- **Misspelled environments stop pytest.** With a `qgis_environments.toml`, a
   `qgis_env` marker that names an unknown environment or passes something other
   than strings is a usage error, and so is an unknown key in the file. Such
   tests and settings were silently ignored.
@@ -1508,7 +1534,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`Button`, `EditableText`, `ComboBox`, ...); widgets to which Qt gives no
   particular role (`Client`) have none.
 
-- **`pytest --list-envs` works without an `environments.toml`.** It ended in an
+- **`pytest --qgis-list-envs` works without a `qgis_environments.toml`.** It ended in an
   `AttributeError`; it now prints nothing and exits with 0.
 
 - **A failing test item of another pytest plugin no longer breaks the report.**
@@ -1657,19 +1683,19 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in `observed`. A widget that is found but has no such value still reads as
   None.
 
-- **`--env=all --junit-xml` wrote a report with no tests.** Each env's child
+- **`--qgis-env=all --junit-xml` wrote a report with no tests.** Each env's child
   pytest wrote to the same file, overwriting the one before, and then the
   parent, which runs no tests itself, wrote its own empty report over all of
   them, so a CI reading the file saw zero tests and no failures. The
   `<env>::` prefix on `classname` that the guide described was never applied
-  either: it ran before pytest wrote the file. With `--env=all` or
-  `--env=A,B`, each child now writes to `outputs/<env>/junit.xml`, and the
+  either: it ran before pytest wrote the file. With `--qgis-env=all` or
+  `--qgis-env=A,B`, each child now writes to `outputs/<env>/junit.xml`, and the
   parent merges them into the `--junit-xml` file: one `<testsuite>` per env,
   named after it, each `classname` prefixed with `<env>::`, and the totals on
   `<testsuites>`. An env that did not run (cumulative `--maxfail`, or a hard
   error in an earlier env) appears as a testsuite with one skipped test, and
   one that ran but left no readable report as a testsuite with one error, so
-  no env drops out silently. A single `--env` still writes pytest's own
+  no env drops out silently. A single `--qgis-env` still writes pytest's own
   report, without the prefix.
 
 - **Code run in trusted mode was not recorded anywhere.** With
@@ -2138,13 +2164,13 @@ end-to-end with a Playwright-style API.
 
 ### Added — Test environments (ADR-0003)
 
-- **`environments.toml` partition model** — define environments with
+- **`qgis_environments.toml` partition model** — define environments with
   `qgis_bin` / `qgis_args` / `qgis_command` / `env`, tag tests with
-  `@pytest.mark.qgis_env(<name>)`, select with `pytest --env=<name>`.
-  4-tier precedence: CLI > env vars > `environments.toml` env spec > ini.
+  `@pytest.mark.qgis_env(<name>)`, select with `pytest --qgis-env=<name>`.
+  4-tier precedence: CLI > env vars > `qgis_environments.toml` env spec > ini.
   Strategies for the no-env case: `default_environment="named"` +
   `default_name=...`, or `fail`.
-- **`--env=all` / `--env=A,B` meta-parent mode** — run multiple
+- **`--qgis-env=all` / `--qgis-env=A,B` meta-parent mode** — run multiple
   environments sequentially in one `pytest` invocation. The parent
   deselects all items and dispatches a child `pytest.main()` per env via
   `pytest_sessionfinish(tryfirst=True)`. Aggregation: any `1` → `1`,
@@ -2155,18 +2181,18 @@ end-to-end with a Playwright-style API.
   concatenated, `env` is shallow-merged with child winning, scalar
   fields are taken from base unless overridden. Forward-references and
   cycles raise `ValueError` at TOML load.
-- **`--list-envs` CLI option** prints all environments as TSV.
-- **`--env-strict` CLI option** — treat per-env "no tests collected"
+- **`--qgis-list-envs` CLI option** prints all environments as TSV.
+- **`--qgis-env-strict` CLI option** — treat per-env "no tests collected"
   (exit 5) as a real failure when meta-parent dispatching.
 - **`outputs/<env_name>/_env_stats.json`** per child run (schema v1) and
-  **`outputs/summary.json`** aggregated across `--env=all` runs (totals
+  **`outputs/summary.json`** aggregated across `--qgis-env=all` runs (totals
   + per-env stats + parent exit code).
 - **JUnit env-prefix post-processing** — every
   `<testcase classname="X.Y">` is rewritten to `<env_name>::X.Y` at
   child session finish (idempotent; uses stdlib
   `xml.etree.ElementTree`). Lets CI tools merge per-env JUnit files
   into a single report without losing test identity.
-- **`--maxfail` accumulation across envs** — `pytest --env=all
+- **`--maxfail` accumulation across envs** — `pytest --qgis-env=all
   --maxfail=N` now stops after a total of N failures, not N per env.
   Parent reads each child's `_env_stats.json`, tracks
   `cumulative_fails`, and injects `--maxfail=<remaining>` into the next
@@ -2185,7 +2211,7 @@ end-to-end with a Playwright-style API.
 - **`spawn_qgis_fixture(*, scope, ...)` factory** — wrap `spawn_qgis()`
   in any pytest scope (function / class / module / session) via a
   single factory call in `conftest.py`. Supports `yield_client=True`
-  for an `automation_client` (with `use_instance(...)` already wired)
+  for an `qgis_client` (with `use_instance(...)` already wired)
   or `yield_client=False` (default) for a raw `SpawnedWorker`.
 - **`@pytest.mark.fresh_qgis(args=[...], env={...})`** — spawn a
   brand-new QGIS for a single test without disturbing the session

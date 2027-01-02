@@ -24,19 +24,19 @@ logger = logging.getLogger(__name__)
 
 
 @pytest.fixture(scope="session")
-def automation_client(
+def qgis_client(
     pytestconfig: pytest.Config,
-    hub_process: subprocess.Popen[bytes] | None,
-    hub_file: Path,
-    action_recorder: ActionRecorder,
+    qgis_hub_process: subprocess.Popen[bytes] | None,
+    qgis_hub_file: Path,
+    qgis_action_recorder: ActionRecorder,
 ) -> Iterator[E2EAutomationClient]:
-    del hub_process
-    client = E2EAutomationClient(hub_file=hub_file, address=hub_address(pytestconfig))
+    del qgis_hub_process
+    client = E2EAutomationClient(hub_file=qgis_hub_file, address=hub_address(pytestconfig))
     client.connect()
     # ADR-0002 §13 / B5a: 各 ``call(...)`` を timeline に記録し、test 失敗時の
     # diagnostic bundle に ``actions.jsonl`` として吐き出す。test 単位の clear は
     # ``_per_test_action_recorder`` (autouse) で行う。
-    client.set_recorder(action_recorder)
+    client.set_recorder(qgis_action_recorder)
     try:
         yield client
     finally:
@@ -44,7 +44,7 @@ def automation_client(
 
 
 @pytest.fixture(scope="session")
-def action_recorder() -> ActionRecorder:
+def qgis_action_recorder() -> ActionRecorder:
     """E2E test の Worker call timeline を蓄積する recorder。
 
     session 1 つに 1 instance。autouse の function-scope fixture
@@ -57,13 +57,13 @@ def action_recorder() -> ActionRecorder:
 @pytest.fixture(autouse=True)
 def _per_test_action_recorder(
     request: pytest.FixtureRequest,
-    action_recorder: ActionRecorder,
+    qgis_action_recorder: ActionRecorder,
     pytestconfig: pytest.Config,
 ) -> Iterator[None]:
     """各 test の冒頭で recorder を ``clear()`` する autouse fixture。
 
     session-scope の recorder を test 単位の timeline として使うための仕掛け。
-    ``automation_client`` が要求されない test では recorder は使われないので、
+    ``qgis_client`` が要求されない test では recorder は使われないので、
     clear のコスト（list を空にする O(n)）だけ。
 
     B5b: ini の ``qgis_diag_capture_screenshots`` が true（既定）なら、test 単位の
@@ -74,9 +74,9 @@ def _per_test_action_recorder(
     diagnostic bundle dump（``dump_diagnostic_bundle``）は本 fixture とは独立に、
     ``pytest_runtest_makereport`` フックから recorder を直接参照して書き出す。
     """
-    action_recorder.clear()
+    qgis_action_recorder.clear()
     # step stack も念のため reset（前 test が step 中に SystemExit 等で死んだ保険）
-    action_recorder.reset_step_stack()
+    qgis_action_recorder.reset_step_stack()
 
     # B5b: per-action screenshot capture
     pending_dir: Path | None = None
@@ -84,17 +84,17 @@ def _per_test_action_recorder(
         pending_dir = pending_screenshot_dir(pytestconfig, request.node)
         try:
             pending_dir.mkdir(parents=True, exist_ok=True)
-            action_recorder.set_screenshot_dir(pending_dir)
+            qgis_action_recorder.set_screenshot_dir(pending_dir)
         except OSError:
             logger.warning("Could not create pending screenshot dir %s", pending_dir, exc_info=True)
             pending_dir = None
-            action_recorder.set_screenshot_dir(None)
+            qgis_action_recorder.set_screenshot_dir(None)
 
     try:
         yield
     finally:
         # capture を解除（fixture teardown 後の call が pending に書き残さないように）
-        action_recorder.set_screenshot_dir(None)
+        qgis_action_recorder.set_screenshot_dir(None)
         # 成功時のみ pending dir を削除。失敗時は ``dump_diagnostic_bundle`` が
         # 既に bundle/screenshots/ へ rename しているので存在しない。
         if pending_dir is not None and pending_dir.exists():
@@ -119,7 +119,7 @@ def pytest_fixture_setup(
     """``use_instance`` で宛先を変えた fixture を覚える（`_qgis_routing`）。"""
     routes = routes_of(request.config)
     name = fixturedef.argname
-    if name == "automation_client":
+    if name == "qgis_client":
         outcome = yield
         if outcome.excinfo is None:
             routes.set_client(fixturedef, outcome.get_result())
@@ -139,14 +139,14 @@ def pytest_fixture_post_finalizer(fixturedef: Any, request: pytest.FixtureReques
 
 @pytest.fixture(autouse=True)
 def _qgis_routing(request: pytest.FixtureRequest) -> Iterator[None]:
-    """テストごとに、``automation_client`` の宛先を決めて、終わりに戻す。
+    """テストごとに、``qgis_client`` の宛先を決めて、終わりに戻す。
 
     module や session の fixture（``spawn_qgis_fixture(yield_client=True)`` など）が
     ``use_instance`` で決めた宛先は、その fixture を引数に書いたテストにだけ効かせる。
     テストの中で ``use_instance`` した宛先も、次のテストに残さない。
     """
     routes = routes_of(request.config)
-    client = routes.client if "automation_client" in request.fixturenames else None
+    client = routes.client if "qgis_client" in request.fixturenames else None
     if client is None:
         yield
         return

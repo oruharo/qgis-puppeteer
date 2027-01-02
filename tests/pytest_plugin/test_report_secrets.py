@@ -58,11 +58,11 @@ class Inner(AutomationClient):
 
 
 @pytest.fixture(scope="session")
-def automation_client(action_recorder):
+def qgis_client(qgis_action_recorder):
     client = E2EAutomationClient(hub_file="x")
     client._client = Inner()
     client._loop = asyncio.new_event_loop()
-    client.set_recorder(action_recorder)
+    client.set_recorder(qgis_action_recorder)
     yield client
     client._loop.close()
 """
@@ -139,8 +139,7 @@ def _assert_hidden(texts: dict[str, str], secret: str) -> None:
 def test_a_failed_fill_hides_the_value(run: Any, style: str, how: str, secret: str) -> None:
     value = _SECRETS[secret]
     result, texts = run(
-        f"def test_login(automation_client):\n    c = automation_client\n"
-        f"    {_ACTIONS['locator-fill']}\n",
+        f"def test_login(qgis_client):\n    c = qgis_client\n    {_ACTIONS['locator-fill']}\n",
         value,
         how,
         _STYLES[style],
@@ -155,7 +154,7 @@ def test_a_failed_fill_hides_the_value(run: Any, style: str, how: str, secret: s
 def test_every_way_to_type_it(run: Any, action: str, secret: str) -> None:
     value = _SECRETS[secret]
     result, texts = run(
-        f"def test_login(automation_client):\n    c = automation_client\n    {_ACTIONS[action]}\n",
+        f"def test_login(qgis_client):\n    c = qgis_client\n    {_ACTIONS[action]}\n",
         value,
         "timeout",
         ["-l", "-vv", "--tb=long"],
@@ -168,8 +167,7 @@ def test_every_way_to_type_it(run: Any, action: str, secret: str) -> None:
 def test_interrupted_with_ctrl_c(run: Any, style: str) -> None:
     value = _SECRETS["plain"]
     result, texts = run(
-        f"def test_login(automation_client):\n    c = automation_client\n"
-        f"    {_ACTIONS['locator-fill']}\n",
+        f"def test_login(qgis_client):\n    c = qgis_client\n    {_ACTIONS['locator-fill']}\n",
         value,
         "interrupt",
         _STYLES[style],
@@ -184,15 +182,15 @@ def test_a_failure_while_preparing_or_cleaning_up(run: Any) -> None:
     result, texts = run(
         f"""
 @pytest.fixture
-def logged_in(automation_client):
-    c = automation_client
+def logged_in(qgis_client):
+    c = qgis_client
     with c.unrecorded():
         {_ACTIONS["client-fill"]}
 
 @pytest.fixture
-def cleaned(automation_client):
+def cleaned(qgis_client):
     yield
-    c = automation_client
+    c = qgis_client
     {_ACTIONS["client-fill"]}
 
 def test_setup(logged_in): pass
@@ -212,10 +210,10 @@ def test_a_later_failure_hides_what_was_typed_before(run: Any) -> None:
     value = _SECRETS["plain"]
     result, texts = run(
         """
-def test_login(automation_client):
+def test_login(qgis_client):
     password = os.environ["SRC_PW"]
-    automation_client.fill({"object_name": "pw"}, password)
-    assert automation_client is None
+    qgis_client.fill({"object_name": "pw"}, password)
+    assert qgis_client is None
 """,
         value,
         "ok",
@@ -228,7 +226,7 @@ def test_login(automation_client):
 def test_the_expected_exception_of_an_xfail_hides_it_too(run: Any) -> None:
     value = _SECRETS["plain"]
     _, texts = run(
-        f"@pytest.mark.xfail\ndef test_login(automation_client):\n    c = automation_client\n"
+        f"@pytest.mark.xfail\ndef test_login(qgis_client):\n    c = qgis_client\n"
         f"    {_ACTIONS['client-fill']}\n",
         value,
         "timeout",
@@ -347,8 +345,7 @@ def test_what_qgis_says_afterwards(run: Any, pytester: pytest.Pytester, leftover
     )
     value = _SECRETS["plain"]
     result, texts = run(
-        f"def test_login(automation_client):\n    c = automation_client\n"
-        f"    {_ACTIONS['client-fill']}\n",
+        f"def test_login(qgis_client):\n    c = qgis_client\n    {_ACTIONS['client-fill']}\n",
         value,
         "ok",
         [],
@@ -366,9 +363,9 @@ def test_a_password_of_an_earlier_test_is_hidden_too(run: Any, pytester: pytest.
     pytester.makeini("[pytest]\nqgis_fail_on_uncaught_exception = false\n")
     value = _SECRETS["plain"]
     result, texts = run(
-        f"def test_login(automation_client):\n    c = automation_client\n"
+        f"def test_login(qgis_client):\n    c = qgis_client\n"
         f"    {_ACTIONS['client-fill']}\n\n"
-        "def test_later(automation_client):\n    assert False\n",
+        "def test_later(qgis_client):\n    assert False\n",
         value,
         "ok",
         [],
@@ -384,8 +381,8 @@ def test_a_password_field_seen_before_the_timeout(run: Any) -> None:
     value = _SECRETS["plain"]
     _, texts = run(
         f"""
-def test_login(automation_client):
-    c = automation_client
+def test_login(qgis_client):
+    c = qgis_client
     try:
         {_ACTIONS["locator-fill"]}
     except Exception:
@@ -453,9 +450,9 @@ class TestUnsureValue:
         """部品が見つからないだけの失敗で、手がかりが読める。"""
         result, texts = run(
             """
-def test_layer(automation_client):
+def test_layer(qgis_client):
     layer = "C:/data/points/points.shp"
-    automation_client.fill({"object_name": "points_edit"}, os.environ["SRC_PW"])
+    qgis_client.fill({"object_name": "points_edit"}, os.environ["SRC_PW"])
 """,
             "points",
             "timeout",

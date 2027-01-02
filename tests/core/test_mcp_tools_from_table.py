@@ -14,12 +14,12 @@ from qgis_puppeteer.gateways.mcp import build_gateway
 
 class _Client:
     def __init__(self) -> None:
-        self.sent: list[tuple[str, dict[str, Any], str | None, int | None]] = []
+        self.sent: list[tuple[str, dict[str, Any], str | None, float | None]] = []
 
     async def call(
-        self, command: str, params: dict[str, Any], *, instance: str | None, timeout_ms: int | None
+        self, command: str, params: dict[str, Any], *, instance: str | None, timeout_s: float | None
     ) -> dict[str, Any]:
-        self.sent.append((command, params, instance, timeout_ms))
+        self.sent.append((command, params, instance, timeout_s))
         return {"success": True}
 
 
@@ -54,7 +54,7 @@ def test_a_required_argument_is_sent_even_when_it_is_null() -> None:
 
 def test_the_gateways_own_arguments_do_not_reach_the_worker() -> None:
     sent = _sent("qgis_render_map", {"include_image": False, "timeout_s": 90, "instance": "@a"})
-    assert sent == ("qgis_render_map", {}, "@a", 90000)
+    assert sent == ("qgis_render_map", {}, "@a", 90)
 
 
 @pytest.mark.parametrize("name", sorted(n for n, c in COMMANDS.items() if c.title is None))

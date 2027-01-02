@@ -1490,7 +1490,7 @@
   {
     "name": "qgis_register_dialog_handler",
     "title": "ダイアログ自動処理を登録",
-    "description": "モーダルダイアログが出たときの自動処理を登録する。\n\n以後、predicate に一致する modal が現れるたびに action を適用する。\n同じ name で登録し直すと上書きされる。once=true なら 1 度発火した\n時点で自動的に解除される。wait=false の操作の確認に答えるなら、登録は操作の\n前でも後でもよい。\n\naction=\"button\" は button のボタンを押す。button は標準ボタン名\n（\"Ok\" / \"Yes\" / \"No\" / \"Cancel\" / \"Save\" / \"Discard\" など）か、ボタンの\n文言。QMessageBox の「OK で進む」処理には accept ではなくこれを使う\n（accept では exec() が Ok を返さない）。ウィザードや進み具合の窓など、標準の\nボタン入れの無い窓は、見えているボタンを文言で探す。ボタンが無いか、同じ文言の\nボタンが 2 つ以上あれば何もせず、qgis_get_recent_exceptions に残る。\n\nポップアップ（QMenu.exec() のメニューなど）は predicate に \"popup\": true を\n書いた handler だけが扱う。action は \"button\"（button に選ぶ項目の文言）か\n\"close\"。",
+    "description": "モーダルダイアログが出たときの自動処理を登録する。\n\n以後、predicate に一致する modal が現れると action を適用する。\n同じ name で登録し直すと上書きされる。1 度発火した時点で自動的に\n解除される。何度も答えさせるなら once=false を渡す。wait=false の\n操作の確認に答えるなら、登録は操作の前でも後でもよい。\n\naction=\"button\" は button のボタンを押す。button は標準ボタン名\n（\"Ok\" / \"Yes\" / \"No\" / \"Cancel\" / \"Save\" / \"Discard\" など）か、ボタンの\n文言。QMessageBox の「OK で進む」処理には accept ではなくこれを使う\n（accept では exec() が Ok を返さない）。ウィザードや進み具合の窓など、標準の\nボタン入れの無い窓は、見えているボタンを文言で探す。ボタンが無いか、同じ文言の\nボタンが 2 つ以上あれば何もせず、qgis_get_recent_exceptions に残る。\n\nポップアップ（QMenu.exec() のメニューなど）は predicate に \"popup\": true を\n書いた handler だけが扱う。action は \"button\"（button に選ぶ項目の文言）か\n\"close\"。",
     "input_schema": {
       "type": "object",
       "title": "qgis_register_dialog_handlerArguments",
@@ -1518,7 +1518,7 @@
         "once": {
           "type": "boolean",
           "title": "Once",
-          "default": false
+          "default": true
         },
         "button": {
           "anyOf": [

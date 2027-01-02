@@ -1,12 +1,12 @@
 """Test Environments（partition モデル）の実装（ADR-0003 Phase 1 / 2）。
 
-`environments.toml` をロードし、``--env=<name>`` CLI 指定 + ``@pytest.mark.qgis_env``
+`qgis_environments.toml` をロードし、``--qgis-env=<name>`` CLI 指定 + ``@pytest.mark.qgis_env``
 marker で「テスト群を env に partition する」仕組みを提供する。
 
 Phase 1 のスコープ:
 
-- ``environments.toml`` の TOML loader（``EnvironmentSpec`` への deserialize）
-- ``--env=<single_name>`` CLI option の登録
+- ``qgis_environments.toml`` の TOML loader（``EnvironmentSpec`` への deserialize）
+- ``--qgis-env=<single_name>`` CLI option の登録
 - ``qgis_env`` marker の登録
 - ``pytest_collection_modifyitems`` での marker フィルタ
 - env 設定と既存 ``qgis_command`` / ``qgis_bin`` ini / CLI / 環境変数の優先順位解決
@@ -14,10 +14,10 @@ Phase 1 のスコープ:
 
 Phase 2 のスコープ（本モジュールに追加された pure 関数）:
 
-- ``parse_env_arg``: ``--env`` の値を ``("none"|"single"|"multi"|"all", names)`` に正規化
+- ``parse_env_arg``: ``--qgis-env`` の値を ``("none"|"single"|"multi"|"all", names)`` に正規化
 - ``aggregate_exit_codes``: env ごとの pytest exit code を ADR-0003 §exit code 集約ルールに
   従って 1 つに丸める
-- ``strip_env_args``: 子 invocation 用に argv から ``--env=...`` を削除
+- ``strip_env_args``: 子 invocation 用に argv から ``--qgis-env=...`` を削除
 
 実際の dispatch（``pytest.main()`` の再帰呼び出し）は plugin.py 側で実装する。
 
@@ -42,10 +42,10 @@ import pytest
 
 logger = logging.getLogger("pytest_qgis_puppeteer._environments")
 
-# `environments.toml` ファイル名のデフォルト探索順
+# `qgis_environments.toml` ファイル名のデフォルト探索順
 DEFAULT_FILENAMES: tuple[str, ...] = (
-    "environments.toml",
-    "test_e2e/environments.toml",
+    "qgis_environments.toml",
+    "test_e2e/qgis_environments.toml",
 )
 
 
@@ -87,7 +87,7 @@ class DefaultEnvironmentConfig:
 
 @dataclass(frozen=True)
 class EnvironmentsConfig:
-    """``environments.toml`` 全体の解析結果。"""
+    """``qgis_environments.toml`` 全体の解析結果。"""
 
     environments: tuple[EnvironmentSpec, ...]
     default: DefaultEnvironmentConfig
@@ -105,7 +105,7 @@ class EnvironmentsConfig:
 
 
 def find_environments_toml(rootpath: Path) -> Path | None:
-    """``rootpath`` 配下から ``environments.toml`` を探す（既定の探索順）。
+    """``rootpath`` 配下から ``qgis_environments.toml`` を探す（既定の探索順）。
 
     Phase 1 では単独ファイルのみサポート（``pyproject.toml`` インライン記法は
     Phase 2 以降）。
@@ -118,9 +118,9 @@ def find_environments_toml(rootpath: Path) -> Path | None:
 
 
 def load_environments(toml_path: Path) -> EnvironmentsConfig:
-    """``environments.toml`` をパースして ``EnvironmentsConfig`` に整形。
+    """``qgis_environments.toml`` をパースして ``EnvironmentsConfig`` に整形。
 
-    形式は ADR-0003 §"環境定義（environments.toml）" を参照。
+    形式は ADR-0003 §"環境定義（qgis_environments.toml）" を参照。
 
     Raises:
         ValueError: TOML の構造が不正、知らないキー、env 名重複、``strategy="named"`` で
@@ -185,7 +185,7 @@ def load_environments(toml_path: Path) -> EnvironmentsConfig:
     return EnvironmentsConfig(environments=tuple(parsed), default=default)
 
 
-# environments.toml で使えるキー
+# qgis_environments.toml で使えるキー
 _TOP_LEVEL_KEYS: tuple[str, ...] = ("environments", "default_environment")
 _ENVIRONMENT_KEYS: tuple[str, ...] = (
     "name",
@@ -339,7 +339,7 @@ def _parse_default_environment(raw: Any, *, toml_path: Path) -> DefaultEnvironme
 def resolve_active_env(
     config: EnvironmentsConfig, *, cli_env_name: str | None
 ) -> EnvironmentSpec | None:
-    """``--env=<name>`` の解決。
+    """``--qgis-env=<name>`` の解決。
 
     CLI で env 名が指定されていればそれを返す（存在チェック）。
     指定無しの場合は ``default_environment.strategy`` に従う:
@@ -352,7 +352,8 @@ def resolve_active_env(
         if env is None:
             available = ", ".join(e.name for e in config.environments)
             raise pytest.UsageError(
-                f"--env={cli_env_name!r} does not match any environment (available: {available})"
+                f"--qgis-env={cli_env_name!r} does not match any environment "
+                f"(available: {available})"
             )
         return env
 
@@ -441,7 +442,7 @@ def check_env_markers(items: Sequence[pytest.Item], config: EnvironmentsConfig) 
     if bad:
         more = "" if len(bad) <= 5 else f"\n  (and {len(bad) - 5} more)"
         raise pytest.UsageError(
-            "@pytest.mark.qgis_env takes the names of environments in environments.toml, "
+            "@pytest.mark.qgis_env takes the names of environments in qgis_environments.toml, "
             f'as strings: qgis_env("{available[0]}"). Not valid:\n'
             + "\n".join(bad[:5])
             + more
@@ -468,7 +469,7 @@ def resolve_qgis_setting(
 ) -> Any:
     """単一の設定項目について **CLI > env > toml(env_spec) > ini** で解決。
 
-    plugin.py の ``_resolve_setting`` と同じ semantics を `environments.toml` の
+    plugin.py の ``_resolve_setting`` と同じ semantics を `qgis_environments.toml` の
     値と統合する。空文字列 / 空 list / None は「未設定」扱い。
     """
     if _is_set(cli_value):
@@ -491,25 +492,25 @@ def _is_set(value: Any) -> bool:
 
 
 # ============================================================
-# Phase 2: --env=all / --env=a,b の引数解析と exit code 集約
+# Phase 2: --qgis-env=all / --qgis-env=a,b の引数解析と exit code 集約
 # ============================================================
 
 
-# `--env` の解釈モード。Phase 1 は "none" / "single" のみ、Phase 2 で "multi" / "all" を追加。
+# `--qgis-env` の解釈モード。Phase 1 は "none" / "single" のみ、Phase 2 で "multi" / "all" を追加。
 EnvArgMode = str  # Literal["none", "single", "multi", "all"]
 
 
 def parse_env_arg(cli_value: str | None) -> tuple[EnvArgMode, tuple[str, ...]]:
-    """``--env`` の値をモードと name 列に正規化する（pure 関数）。
+    """``--qgis-env`` の値をモードと name 列に正規化する（pure 関数）。
 
     返り値の tuple:
 
-    - ``("none", ())``: ``--env`` 未指定
-    - ``("single", (name,))``: 単一 env（``--env=foo``）
-    - ``("multi", (name, name, ...))``: 2 つ以上の env（``--env=a,b``）
-    - ``("all", ())``: 全 env（``--env=all``）
+    - ``("none", ())``: ``--qgis-env`` 未指定
+    - ``("single", (name,))``: 単一 env（``--qgis-env=foo``）
+    - ``("multi", (name, name, ...))``: 2 つ以上の env（``--qgis-env=a,b``）
+    - ``("all", ())``: 全 env（``--qgis-env=all``）
 
-    空白は trim する。``--env=foo,`` のように末尾 comma で 1 件になるケースは
+    空白は trim する。``--qgis-env=foo,`` のように末尾 comma で 1 件になるケースは
     ``"single"`` として扱う（実用上の親切ルール）。
     """
     if cli_value is None:
@@ -519,13 +520,13 @@ def parse_env_arg(cli_value: str | None) -> tuple[EnvArgMode, tuple[str, ...]]:
     if "," in cli_value:
         parts = tuple(p.strip() for p in cli_value.split(",") if p.strip())
         if len(parts) == 0:
-            raise ValueError(f"--env={cli_value!r}: empty value after splitting on comma")
+            raise ValueError(f"--qgis-env={cli_value!r}: empty value after splitting on comma")
         if len(parts) == 1:
             return ("single", parts)
         return ("multi", parts)
     name = cli_value.strip()
     if not name:
-        raise ValueError(f"--env={cli_value!r}: empty value")
+        raise ValueError(f"--qgis-env={cli_value!r}: empty value")
     return ("single", (name,))
 
 
@@ -549,7 +550,7 @@ def aggregate_exit_codes(
 ) -> int:
     """env ごとの exit code を ADR-0003 §exit code 集約ルールで丸める。
 
-    Rules（ADR-0003 §"`--env=all` の exit code 集約ルール"）:
+    Rules（ADR-0003 §"`--qgis-env=all` の exit code 集約ルール"）:
 
     - 全 env が 0 → 0
     - いずれかが 0 / 1 / 5 以外（hard error）→ そのまま伝播。pytest の 2 / 3 / 4 の
@@ -559,7 +560,7 @@ def aggregate_exit_codes(
     - **全 env** が 5 → 5（CI green 誤検知を防ぐガード）
     - results が空（env 0 件で呼ばれた）→ 5
 
-    ADR-0003 Phase 4 §"`--env-strict`": ``strict=True`` の時は「ある env が 5 →
+    ADR-0003 Phase 4 §"`--qgis-env-strict`": ``strict=True`` の時は「ある env が 5 →
     吸収」ルールを止め、5 を 1（fail）に格上げする。CI で「指定した env で実際に
     テストが走ったか」を保証したいユースケース向け。
 
@@ -604,15 +605,15 @@ def parent_allows_children(code: int, *, continue_on_collection_errors: bool) ->
 
 
 def strip_env_args(argv: Sequence[str]) -> list[str]:
-    """argv から ``--env=<value>`` および ``--env <value>`` を取り除く（pure 関数）。
+    """argv から ``--qgis-env=<value>`` および ``--qgis-env <value>`` を取り除く（pure 関数）。
 
     子 invocation には親が決めた single env name を 1 つだけ渡したいので、親の argv に
-    含まれる ``--env=...`` 系を除去してから ``--env=<name>`` を append する。
+    含まれる ``--qgis-env=...`` 系を除去してから ``--qgis-env=<name>`` を append する。
 
     対応形式:
-    - ``--env=value`` → 削除
-    - ``--env value`` → ``--env`` とその次の引数を削除
-    - ``-env`` のような短縮形は対象外（pytest plugin として ``--env`` のみ登録）
+    - ``--qgis-env=value`` → 削除
+    - ``--qgis-env value`` → ``--qgis-env`` とその次の引数を削除
+    - ``-env`` のような短縮形は対象外（pytest plugin として ``--qgis-env`` のみ登録）
     """
     out: list[str] = []
     skip_next = False
@@ -620,10 +621,10 @@ def strip_env_args(argv: Sequence[str]) -> list[str]:
         if skip_next:
             skip_next = False
             continue
-        if arg == "--env":
+        if arg == "--qgis-env":
             skip_next = True
             continue
-        if arg.startswith("--env="):
+        if arg.startswith("--qgis-env="):
             continue
         out.append(arg)
     return out

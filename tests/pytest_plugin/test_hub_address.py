@@ -93,7 +93,7 @@ class TestOption:
     def test_dev_mode_looks_for_the_hub_at_the_address(
         self, pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        """dev モードの ``hub_process`` は、その宛先で Hub ファイルの Hub を探す。"""
+        """dev モードの ``qgis_hub_process`` は、その宛先で Hub ファイルの Hub を探す。"""
         monkeypatch.setenv(ENV_DEV_MODE, "1")
         monkeypatch.setenv(ENV_HUB_FILE, str(tmp_path / "hub.json"))
         calls: list[tuple[Path, str | None]] = []
@@ -106,8 +106,8 @@ class TestOption:
         pytester.makepyfile(
             textwrap.dedent(
                 """
-                def test_uses_the_running_hub(hub_process):
-                    assert hub_process is None
+                def test_uses_the_running_hub(qgis_hub_process):
+                    assert qgis_hub_process is None
                 """
             )
         )
@@ -127,7 +127,7 @@ class TestOption:
             return None
 
         monkeypatch.setattr("qgis_puppeteer.hub_probe.find_live_hub", fake_find_live_hub)
-        pytester.makepyfile("def test_uses_the_running_hub(hub_process):\n    pass\n")
+        pytester.makepyfile("def test_uses_the_running_hub(qgis_hub_process):\n    pass\n")
         result = pytester.runpytest()
         result.assert_outcomes(errors=1)
         result.stdout.fnmatch_lines(["*no live Hub behind the Hub file*"])

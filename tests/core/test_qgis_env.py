@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from qgis_puppeteer import find_qgis_python_launcher
+from qgis_puppeteer.qgis_env import find_qgis_python_launcher
 
 # LTR 版の名前。通常版は python-qgis.bat
 _QGIS_PYTHON_LAUNCHER_BAT = "python-qgis-ltr.bat"

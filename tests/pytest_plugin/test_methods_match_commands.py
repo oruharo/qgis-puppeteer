@@ -32,7 +32,7 @@ KNOWN = {
     "qgis_render_map": {"overwrite"},
     "qgis_read_rows": {"cell"},  # read_cell にある
     "qgis_inspect_widget": {"operation"},
-    "qgis_register_dialog_handler": {"action", "name", "once"},
+    "qgis_register_dialog_handler": {"action", "name"},
     "test.signal_spy_start": {"signal"},  # signal_name
     "test.wait_for_signal": {"signal"},
 }

@@ -126,7 +126,7 @@ def is_dev_mode() -> bool:
 def locate_setting(config: pytest.Config, value: str, *, option: str, env_var: str) -> str:
     """設定に書いたプログラムの相対パスを、絶対パスにする。
 
-    ini と ``environments.toml`` は pytest の rootdir から、CLI 引数と環境変数は
+    ini と ``qgis_environments.toml`` は pytest の rootdir から、CLI 引数と環境変数は
     pytest を起動したフォルダから数える。そこに無ければ、もう一方も探す。
     """
     folders = [Path(str(config.rootpath)), Path.cwd()]

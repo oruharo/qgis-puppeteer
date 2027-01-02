@@ -692,7 +692,7 @@ class TestConnectionLoss:
                     # reader が切断に気づいたあとは、送る前に断る（届かない要求を
                     # 応答待ちの時間切れまで待たせない）
                     with pytest.raises(RequestNotSentError):
-                        await client.call("second", timeout_ms=5_000)
+                        await client.call("second", timeout_s=5)
                     assert [r["command"] for r in hub.received_requests] == ["first"]
                     # connect() で張り直せば、また送れる
                     await client.connect()
@@ -716,14 +716,14 @@ class TestConnectionLoss:
                 try:
                     async with AutomationClient() as client:
                         with pytest.raises(NotConnectedError) as exc_info:
-                            await client.call("cmd", timeout_ms=5_000)
+                            await client.call("cmd", timeout_s=5)
                         assert not isinstance(exc_info.value, RequestNotSentError)
                         assert len(hub.received_requests) == 1
                         # なぜ切れたかを追えるよう、閉じた番号と理由が分かる
                         assert exc_info.value.close_code == 1000
                         assert "code 1000" in str(exc_info.value)
                         with pytest.raises(RequestNotSentError) as not_sent:
-                            await client.call("next", timeout_ms=5_000)
+                            await client.call("next", timeout_s=5)
                         assert not_sent.value.close_code == 1000
                 finally:
                     await worker.stop()
@@ -919,7 +919,7 @@ class TestCall:
 
                 try:
                     async with AutomationClient() as client:
-                        result = await client.call("qgis_list_layers", {"x": 1}, timeout_ms=5_000)
+                        result = await client.call("qgis_list_layers", {"x": 1}, timeout_s=5)
                         assert result == {
                             "echo": {"x": 1},
                             "command": "qgis_list_layers",
@@ -1034,7 +1034,7 @@ class TestCall:
                 try:
                     async with AutomationClient(request_timeout=2.5) as client:
                         await client.call("cmd")
-                        await client.call("cmd", timeout_ms=700)
+                        await client.call("cmd", timeout_s=0.7)
                 finally:
                     await worker.stop()
                 assert [r["timeout_ms"] for r in hub.received_requests] == [2500, 700]
@@ -1052,7 +1052,7 @@ class TestCall:
                 try:
                     async with AutomationClient() as client:
                         with pytest.raises(RequestError) as excinfo:
-                            await client.call("cmd", timeout_ms=200)
+                            await client.call("cmd", timeout_s=0.2)
                     assert excinfo.value.code == ErrorCode.INSTANCE_TIMEOUT
                 finally:
                     await worker.stop()
@@ -1077,7 +1077,7 @@ class TestCall:
                 try:
                     async with AutomationClient() as client:
                         with pytest.raises(asyncio.TimeoutError):
-                            await client.call("cmd", timeout_ms=200)
+                            await client.call("cmd", timeout_s=0.2)
                 finally:
                     await worker.stop()
 

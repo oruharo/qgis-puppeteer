@@ -1,4 +1,4 @@
-"""環境（``environments.toml``）ごとに、子の pytest を起こす。"""
+"""環境（``qgis_environments.toml``）ごとに、子の pytest を起こす。"""
 
 from __future__ import annotations
 
@@ -35,10 +35,10 @@ logger = logging.getLogger(__name__)
 
 
 def print_envs_and_exit(envs_config: EnvironmentsConfig | None) -> None:
-    """``--list-envs`` 用に env 一覧を stdout に出して exit 0 する（ADR-0003 Phase 4）。
+    """``--qgis-list-envs`` 用に env 一覧を stdout に出して exit 0 する（ADR-0003 Phase 4）。
 
     pytest 外部からも grep / shell completion で読みやすい形式（``name<TAB>description``）。
-    description が空の env は名前のみを出す。environments.toml が無ければ何も出さない。
+    description が空の env は名前のみを出す。qgis_environments.toml が無ければ何も出さない。
     """
     lines: list[str] = []
     for env in envs_config.environments if envs_config is not None else ():
@@ -49,16 +49,16 @@ def print_envs_and_exit(envs_config: EnvironmentsConfig | None) -> None:
     output = "\n".join(lines) + "\n" if lines else ""
     sys.stdout.write(output)
     sys.stdout.flush()
-    pytest.exit(reason="--list-envs", returncode=0)
+    pytest.exit(reason="--qgis-list-envs", returncode=0)
 
 
 def _build_child_argv(parent_args: Sequence[str], *, env_name: str) -> list[str]:
-    """親 invocation の argv から ``--env=...`` を除去し、``--env=<env_name>`` を append。
+    """親 invocation の argv から ``--qgis-env=...`` を除去し、``--qgis-env=<env_name>`` を append。
 
     親の argv は ``config.invocation_params.args`` から取れる（pytest 公式 API）。
     """
     stripped = strip_env_args(parent_args)
-    return [*stripped, f"--env={env_name}"]
+    return [*stripped, f"--qgis-env={env_name}"]
 
 
 def run_envs_and_aggregate(config: pytest.Config, env_names: Sequence[str]) -> int:

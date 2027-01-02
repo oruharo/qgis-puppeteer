@@ -17,7 +17,7 @@ from qgis_puppeteer.dialog_handlers import (
 def test_forget_makes_a_reopened_modal_new() -> None:
     """見回りの間に閉じて開き直された窓（``open_ids`` にはずっと載っている）。"""
     reg = DialogHandlerRegistry()
-    reg.register("h", {}, "reject")
+    reg.register("h", {}, "reject", once=False)
     for other in ("m", "m"):
         assert reg.select_for_modal(other, {"title": "x"}, open_ids={"m"}) is not None
         assert reg.select_for_modal(other, {"title": "x"}, open_ids={"m"}) is None
@@ -26,7 +26,7 @@ def test_forget_makes_a_reopened_modal_new() -> None:
 
 def test_forget_leaves_the_other_modals_answered() -> None:
     reg = DialogHandlerRegistry()
-    reg.register("h", {}, "reject")
+    reg.register("h", {}, "reject", once=False)
     for modal in ("below", "above"):
         assert reg.select_for_modal(modal, {"title": "x"}, open_ids={"below", "above"})
     reg.forget("above")
@@ -47,7 +47,7 @@ class TestRegistryCrud:
         assert specs[0]["name"] == "dismiss-bad-layers"
         assert specs[0]["predicate"] == {"title": "Bad Layers"}
         assert specs[0]["action"] == "accept"
-        assert specs[0]["once"] is False
+        assert specs[0]["once"] is True  # 外し忘れて、関係のない窓に答え続けない
 
     def test_register_overwrites_existing_name(self) -> None:
         reg = DialogHandlerRegistry()
@@ -189,7 +189,7 @@ class TestSelectForModal:
 
     def test_returns_matching_handler(self) -> None:
         reg = DialogHandlerRegistry()
-        reg.register("h", {"title": "Bad Layers"}, "accept")
+        reg.register("h", {"title": "Bad Layers"}, "accept", once=False)
         spec = reg.select_for_modal(123, {"class": "QDialog", "title": "Bad Layers"})
         assert spec is not None
         assert spec.name == "h"
@@ -197,14 +197,14 @@ class TestSelectForModal:
 
     def test_no_match_returns_none(self) -> None:
         reg = DialogHandlerRegistry()
-        reg.register("h", {"title": "Bad Layers"}, "accept")
+        reg.register("h", {"title": "Bad Layers"}, "accept", once=False)
         spec = reg.select_for_modal(123, {"class": "QDialog", "title": "Other"})
         assert spec is None
 
     def test_same_modal_id_processed_only_once(self) -> None:
         """冪等性: 同じ modal を 2 回連続で評価しても 2 回目以降は None。"""
         reg = DialogHandlerRegistry()
-        reg.register("h", {"title": "Bad Layers"}, "accept")
+        reg.register("h", {"title": "Bad Layers"}, "accept", once=False)
         record = {"class": "QDialog", "title": "Bad Layers"}
 
         first = reg.select_for_modal(100, record)
@@ -217,7 +217,7 @@ class TestSelectForModal:
     def test_different_modal_id_re_evaluates(self) -> None:
         """異なる modal id (新しい modal が出てきた) なら再評価される。"""
         reg = DialogHandlerRegistry()
-        reg.register("h", {"title": "Bad Layers"}, "accept")
+        reg.register("h", {"title": "Bad Layers"}, "accept", once=False)
         record = {"class": "QDialog", "title": "Bad Layers"}
 
         assert reg.select_for_modal(100, record) is not None
@@ -229,7 +229,7 @@ class TestSelectForModal:
     def test_modal_close_resets_processed_state(self) -> None:
         """modal=None を観測したら、再度同じ id で開いても処理対象になる。"""
         reg = DialogHandlerRegistry()
-        reg.register("h", {"title": "X"}, "accept")
+        reg.register("h", {"title": "X"}, "accept", once=False)
         record = {"class": "QDialog", "title": "X"}
 
         assert reg.select_for_modal(100, record) is not None

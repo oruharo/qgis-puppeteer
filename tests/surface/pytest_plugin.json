@@ -5,9 +5,9 @@
     "--qgis-args": "None",
     "--qgis-command": "None",
     "--qgis-hub-address": "None",
-    "--env": "None",
-    "--list-envs": "False",
-    "--env-strict": "False"
+    "--qgis-env": "None",
+    "--qgis-list-envs": "False",
+    "--qgis-env-strict": "False"
   },
   "settings": {
     "qgis_args": "('args', [])",
@@ -36,7 +36,7 @@
       "scope": "function",
       "needs": [
         "request",
-        "action_recorder",
+        "qgis_action_recorder",
         "pytestconfig"
       ]
     },
@@ -52,47 +52,47 @@
         "request"
       ]
     },
-    "action_recorder": {
-      "scope": "session",
-      "needs": []
-    },
-    "automation_client": {
-      "scope": "session",
-      "needs": [
-        "pytestconfig",
-        "hub_process",
-        "hub_file",
-        "action_recorder"
-      ]
-    },
-    "hub_file": {
-      "scope": "session",
-      "needs": [
-        "tmp_path_factory"
-      ]
-    },
-    "hub_process": {
-      "scope": "session",
-      "needs": [
-        "pytestconfig",
-        "hub_file"
-      ]
-    },
-    "hub_ready": {
-      "scope": "session",
-      "needs": [
-        "pytestconfig",
-        "automation_client",
-        "qgis_process"
-      ]
-    },
     "qgis": {
       "scope": "function",
       "needs": [
         "request",
         "pytestconfig",
-        "automation_client",
-        "hub_ready",
+        "qgis_client",
+        "qgis_hub_ready",
+        "qgis_process"
+      ]
+    },
+    "qgis_action_recorder": {
+      "scope": "session",
+      "needs": []
+    },
+    "qgis_client": {
+      "scope": "session",
+      "needs": [
+        "pytestconfig",
+        "qgis_hub_process",
+        "qgis_hub_file",
+        "qgis_action_recorder"
+      ]
+    },
+    "qgis_hub_file": {
+      "scope": "session",
+      "needs": [
+        "tmp_path_factory"
+      ]
+    },
+    "qgis_hub_process": {
+      "scope": "session",
+      "needs": [
+        "pytestconfig",
+        "qgis_hub_file"
+      ]
+    },
+    "qgis_hub_ready": {
+      "scope": "session",
+      "needs": [
+        "pytestconfig",
+        "qgis_client",
         "qgis_process"
       ]
     },
@@ -100,7 +100,7 @@
       "scope": "session",
       "needs": [
         "pytestconfig",
-        "automation_client"
+        "qgis_client"
       ]
     },
     "qgis_startup_messages": {

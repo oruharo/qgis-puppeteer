@@ -383,7 +383,7 @@ def build_test_handlers(iface: Any | None = None) -> dict[str, Handler]:
       ``{found, count, emissions, next_index}``
     - ``test.signal_spy_count(spy_id)`` → ``{found, count}``
     - ``test.signal_spy_stop(spy_id)`` → ``{ok}``
-    - ``test.wait_for_signal(selector, signal, timeout_ms?)`` →
+    - ``test.wait_for_signal(selector, signal, timeout_s?)`` →
       ``{fired, args, timed_out}``
     """
     try:
@@ -428,7 +428,7 @@ def build_test_handlers(iface: Any | None = None) -> dict[str, Handler]:
         return signal_spy.stop_spy(int(params["spy_id"]))
 
     def _wait_for_signal(params: dict[str, Any]) -> dict[str, Any]:
-        # blocking wait（local QEventLoop）。timeout_ms 既定 5000ms。
+        # blocking wait（local QEventLoop）。timeout_s 既定 5 秒。
         from qgis.PyQt.QtCore import QEventLoop, QTimer  # type: ignore[import-not-found]
 
         widget, diag = _resolve_widget(params["selector"])
@@ -437,7 +437,7 @@ def build_test_handlers(iface: Any | None = None) -> dict[str, Handler]:
         signal = getattr(widget, params["signal"], None)
         if signal is None or not hasattr(signal, "connect"):
             raise ValueError(f"widget does not expose connectable signal {params['signal']!r}")
-        timeout_ms = int(params.get("timeout_ms", 5000))
+        timeout_ms = int(float(params.get("timeout_s", 5.0)) * 1000)
         captured: dict[str, Any] = {"fired": False, "args": None}
         loop = QEventLoop()
 

@@ -9,7 +9,7 @@ Pytest plugin for E2E testing QGIS (`pytest_qgis_puppeteer`).
 - **Web-first assertions** — `expect(locator).to_have_text(...)` with built-in retry
 - **Strict mode selector** — multi-match without `index` raises `SelectorAmbiguousError`
 - **Modal dialog support** — works inside `exec()` event loops
-- **Test environments** — partition tests by QGIS startup config via `environments.toml` + `@pytest.mark.qgis_env(...)`
+- **Test environments** — partition tests by QGIS startup config via `qgis_environments.toml` + `@pytest.mark.qgis_env(...)`
 - **Inline spawn helper** — `spawn_qgis()` context manager for tests where startup options *are* the test subject
 - **Diagnostic bundles** on failure (screenshots, UI snapshots, instance list)
 - **Multi-QGIS support** for parallel testing
@@ -95,12 +95,12 @@ teardown), override the `qgis_process` fixture in your `conftest.py`:
 import pytest
 
 @pytest.fixture(scope="session")
-def qgis_process(automation_client, my_custom_setup):
-    # QGIS finds the Hub through QPUPPETEER_HUB_FILE=automation_client.hub_file
+def qgis_process(qgis_client, my_custom_setup):
+    # QGIS finds the Hub through QPUPPETEER_HUB_FILE=qgis_client.hub_file
     # ... spawn QGIS your way, yield, teardown ...
 ```
 
-The other fixtures (`hub_process`, `automation_client`, `qgis`) continue to
+The other fixtures (`qgis_hub_process`, `qgis_client`, `qgis`) continue to
 work as-is.
 
 ## Test environments — partition different test groups by QGIS config
@@ -109,7 +109,7 @@ When different test groups need different QGIS startup configurations
 (e.g., authentication on vs off, LTR vs latest, online vs offline), use
 the **environments** feature.
 
-Define environments in `environments.toml` at your project root (or under
+Define environments in `qgis_environments.toml` at your project root (or under
 `test_e2e/`):
 
 ```toml
@@ -132,7 +132,7 @@ default_name = "smoke"
 ```
 
 Tag tests with `@pytest.mark.qgis_env(<name>)` to assign them to an
-environment. Tests are filtered by `--env=<name>`:
+environment. Tests are filtered by `--qgis-env=<name>`:
 
 ```python
 import pytest
@@ -147,15 +147,15 @@ def test_basic_open_project(qgis): ...
 ```
 
 ```bash
-pytest --env=smoke              # only tests assigned to "smoke"
-pytest --env=with_authentication  # only auth tests, run with auth env
+pytest --qgis-env=smoke              # only tests assigned to "smoke"
+pytest --qgis-env=with_authentication  # only auth tests, run with auth env
 pytest                            # default_name env (here: "smoke")
-pytest --env=smoke,with_authentication  # these envs, one after another
-pytest --env=all                  # every env, one after another
-pytest --list-envs                # print the envs and exit
+pytest --qgis-env=smoke,with_authentication  # these envs, one after another
+pytest --qgis-env=all                  # every env, one after another
+pytest --qgis-list-envs                # print the envs and exit
 ```
 
-A marker that names an environment missing from `environments.toml`, or an
+A marker that names an environment missing from `qgis_environments.toml`, or an
 unknown key in that file, stops pytest with a usage error before any test runs.
 
 With several envs, pytest runs each env in its own child run and combines
@@ -168,7 +168,7 @@ for the rules.
 When the test's purpose is to verify the QGIS startup option itself
 (e.g., does `--clean-canvas` actually clear state? does `--profile X`
 load the right plugins?), put the option directly in test code instead
-of hiding it behind a fixture or `environments.toml`:
+of hiding it behind a fixture or `qgis_environments.toml`:
 
 ```python
 from pytest_qgis_puppeteer import spawn_qgis
@@ -176,13 +176,13 @@ from pytest_qgis_puppeteer import spawn_qgis
 QGIS_BIN = "C:/Program Files/QGIS 3.34.6/bin/qgis-ltr-bin.exe"
 
 
-def test_clean_canvas_clears_layers(automation_client):
+def test_clean_canvas_clears_layers(qgis_client):
     with spawn_qgis(
-        automation_client=automation_client,
+        automation_client=qgis_client,
         qgis_bin=QGIS_BIN,
         args=["--clean-canvas"],
     ) as worker:
-        n = automation_client.execute_python(
+        n = qgis_client.execute_python(
             "_result = len(QgsProject.instance().mapLayers())",
             instance=worker.instance_id,
         )
@@ -203,7 +203,7 @@ def test_clean_canvas_clears_layers(automation_client):
 Each `spawn_qgis(...)` block reuses the session's Hub but spawns a fresh
 Worker. Multiple `spawn_qgis()` calls (or coexistence with the
 `qgis_process` fixture) all register to the same Hub — switch between
-them with `automation_client.use_instance(worker.instance_id)`. The choice
+them with `qgis_client.use_instance(worker.instance_id)`. The choice
 ends with the test: the next test's `qgis` goes to the session QGIS again.
 
 ## Minimal example
@@ -273,7 +273,7 @@ screenshots/              - a canvas image after each call (actions.jsonl points
 qgis-<name>/              - the same QGIS files for every other connected QGIS
 ```
 
-When using `--env=<name>` (see "Test environments" above), bundles are
+When using `--qgis-env=<name>` (see "Test environments" above), bundles are
 nested under the env name: `outputs/<env_name>/diagnostics/...`.
 
 Configurable via `[tool.pytest.ini_options]`:

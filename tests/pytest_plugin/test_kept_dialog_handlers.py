@@ -30,7 +30,7 @@ class _Inner(AutomationClient):
         self.error: ErrorCode | None = None
 
     async def call(self, command: str, params: Any = None, **options: Any) -> Any:
-        self.sent.append((command, options.get("timeout_ms")))
+        self.sent.append((command, options.get("timeout_s")))
         if self.error is not None:
             raise RequestError(Error(code=self.error, message="failed"))
         if command == "qgis_register_dialog_handler":
@@ -139,9 +139,9 @@ class Inner(AutomationClient):
             for n in WORKERS
         ]
 
-    async def call(self, command, params=None, *, instance=None, timeout_ms=None, **_):
+    async def call(self, command, params=None, *, instance=None, timeout_s=None, **_):
         name = instance or next(iter(WORKERS))
-        SENT.append([command, name, timeout_ms])
+        SENT.append([command, name, timeout_s])
         qgis = WORKERS[name]
         if qgis.hung:
             raise RequestError(Error(code=ErrorCode.INSTANCE_TIMEOUT, message="no reply"))
@@ -170,17 +170,17 @@ start.count = 1
 
 
 @pytest.fixture(scope="session")
-def automation_client(action_recorder):
+def qgis_client(qgis_action_recorder):
     client = E2EAutomationClient(hub_file="x")
     client._client = Inner()
     client._loop = asyncio.new_event_loop()
-    client.set_recorder(action_recorder)
+    client.set_recorder(qgis_action_recorder)
     yield client
     client._loop.close()
 
 
 @pytest.fixture(scope="session")
-def qgis_process(automation_client):
+def qgis_process(qgis_client):
     session = SessionQgis(start)
     session.start()
     yield session
@@ -188,7 +188,7 @@ def qgis_process(automation_client):
 
 
 @pytest.fixture(scope="session")
-def hub_ready(qgis_process):
+def qgis_hub_ready(qgis_process):
     return qgis_process.worker.instance_id
 
 
@@ -272,7 +272,7 @@ def test_after(qgis, qgis_process):
         result = self._run(
             pytester,
             """
-def test_client_only(automation_client): pass
+def test_client_only(qgis_client): pass
 
 def test_next(qgis, qgis_process):
     assert qgis_process.start_count == 2

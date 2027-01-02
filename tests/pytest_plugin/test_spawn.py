@@ -1338,7 +1338,7 @@ class TestSpawnQgisFixture:
         assert "spawn_qgis_fixture" in pytest_qgis_puppeteer.__all__
 
     def test_inner_fixture_signature(self) -> None:
-        """生成 fixture の inner function は ``automation_client`` を要求する。
+        """生成 fixture の inner function は ``qgis_client`` を要求する。
 
         pytest はこれを fixture name として解釈し、自動的に既存 plugin の同名
         fixture から injection する。
@@ -1350,7 +1350,7 @@ class TestSpawnQgisFixture:
         f = spawn_qgis_fixture(qgis_bin="x")
         inner = f._get_wrapped_function()
         params = inspect.signature(inner).parameters
-        assert set(params.keys()) == {"automation_client"}
+        assert set(params.keys()) == {"qgis_client"}
 
 
 # ============================================================

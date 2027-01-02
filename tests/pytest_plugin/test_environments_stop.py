@@ -30,7 +30,7 @@ default_name = "a"
 @pytest.fixture
 def envs(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> pytest.Pytester:
     monkeypatch.delenv("QPUPPETEER_META_CHILD", raising=False)
-    pytester.makefile(".toml", environments=_TOML)
+    pytester.makefile(".toml", qgis_environments=_TOML)
     return pytester
 
 
@@ -57,7 +57,7 @@ class TestExitCodes:
             def test_x(): pytest.exit("the database is down", returncode=10)
             """
         )
-        result = envs.runpytest("--env=all", "-p", "no:cacheprovider")
+        result = envs.runpytest("--qgis-env=all", "-p", "no:cacheprovider")
         assert result.ret == 10
         summary = _summary(envs)
         assert summary["exit_code"] == 10
@@ -77,7 +77,7 @@ class TestParentStoppedEarly:
             """
         )
         envs.makepyfile("def test_ok(): open('ran', 'w').close()")
-        result = envs.runpytest_subprocess("--env=all", "-p", "no:cacheprovider")
+        result = envs.runpytest_subprocess("--qgis-env=all", "-p", "no:cacheprovider")
         assert result.ret == 2
         assert not (envs.path / "ran").exists()
         summary = _summary(envs)
@@ -86,21 +86,21 @@ class TestParentStoppedEarly:
 
     def test_a_collection_error_runs_no_env(self, envs: pytest.Pytester) -> None:
         envs.makepyfile("import no_such_module")
-        result = envs.runpytest("--env=all", "-p", "no:cacheprovider")
+        result = envs.runpytest("--qgis-env=all", "-p", "no:cacheprovider")
         assert result.ret == 2
         assert _summary(envs)["exit_code"] == 2
 
     def test_continue_on_collection_errors_still_runs_the_envs(self, envs: pytest.Pytester) -> None:
         envs.makepyfile(test_bad="import no_such_module", test_good="def test_ok(): pass")
         result = envs.runpytest(
-            "--env=all", "--continue-on-collection-errors", "-p", "no:cacheprovider"
+            "--qgis-env=all", "--continue-on-collection-errors", "-p", "no:cacheprovider"
         )
         assert result.ret == 1
         assert _summary(envs)["totals"]["passed"] == 2
 
 
 class TestEnvMarkers:
-    @pytest.mark.parametrize("option", [[], ["--env=a"], ["--env=all"]])
+    @pytest.mark.parametrize("option", [[], ["--qgis-env=a"], ["--qgis-env=all"]])
     @pytest.mark.parametrize(
         ("marker", "shown"),
         [
@@ -142,7 +142,7 @@ class TestEnvMarkers:
             def test_b(): assert False
             """
         )
-        result = envs.runpytest("--env=a", "-p", "no:cacheprovider")
+        result = envs.runpytest("--qgis-env=a", "-p", "no:cacheprovider")
         result.assert_outcomes(passed=1, deselected=1)
 
     def test_without_environments_toml_the_marker_is_ignored(
@@ -182,13 +182,13 @@ class TestUnknownKeys:
         ids=["environment", "default", "top-level"],
     )
     def test_an_unknown_key_is_an_error(self, tmp_path: Path, text: str, where: str) -> None:
-        path = tmp_path / "environments.toml"
+        path = tmp_path / "qgis_environments.toml"
         path.write_text(text, encoding="utf-8")
         with pytest.raises(ValueError, match=rf"unknown key\(s\) in .*{where}.*\(allowed: "):
             load_environments(path)
 
     def test_env_variables_may_have_any_name(self, tmp_path: Path) -> None:
-        path = tmp_path / "environments.toml"
+        path = tmp_path / "qgis_environments.toml"
         path.write_text(
             '[[environments]]\nname = "a"\nenv = { "MY-VAR" = "1" }\n'
             '[default_environment]\ndefault_name = "a"\n',

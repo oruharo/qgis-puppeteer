@@ -34,7 +34,7 @@ class _Client:
 
     def __init__(self, result: Any) -> None:
         self.result = result
-        self.calls: list[tuple[str, dict[str, Any], int | None]] = []
+        self.calls: list[tuple[str, dict[str, Any], float | None]] = []
 
     async def call(
         self,
@@ -42,9 +42,9 @@ class _Client:
         params: dict[str, Any],
         *,
         instance: str | None = None,
-        timeout_ms: int | None = None,
+        timeout_s: float | None = None,
     ) -> Any:
-        self.calls.append((command, params, timeout_ms))
+        self.calls.append((command, params, timeout_s))
         if isinstance(self.result, BaseException):
             raise self.result
         return self.result
@@ -272,11 +272,11 @@ def test_checking_a_refused_selector_is_a_tool_error() -> None:
     ],
 )
 def test_timeout_s_is_how_long_to_wait_for_qgis(tool: str, args: dict[str, Any]) -> None:
-    cases: list[tuple[dict[str, Any], int | None]] = [({}, None), ({"timeout_s": 120}, 120_000)]
+    cases: list[tuple[dict[str, Any], float | None]] = [({}, None), ({"timeout_s": 120}, 120)]
     for given, expected in cases:
         _, client = _call(tool, {"success": True}, **args, **given)
-        [(_, params, timeout_ms)] = client.calls
-        assert timeout_ms == expected
+        [(_, params, timeout_s)] = client.calls
+        assert timeout_s == expected
         assert "timeout_s" not in params
     result, client = _call(tool, {"success": True}, **args, timeout_s=301)
     assert result.is_error

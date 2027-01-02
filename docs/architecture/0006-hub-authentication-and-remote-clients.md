@@ -5,7 +5,7 @@
 - **Deciders**: qgis-puppeteer maintainers
 - **Related**:
   - ADR-0001 §3「挨拶（hello と proof）」「エラーコード」、§4「Hub の起動競合回避」、§6「Hub の spawn と配置」、§9「セキュリティ境界」 — **本 ADR が決めたことの細部はそこに書いてある**（プロトコルの仕様は ADR-0001 §3 が正）
-  - ADR-0002「Hub / Worker の起動責務」（pytest の `hub_process` が Hub ファイルで Hub を起こす）
+  - ADR-0002「Hub / Worker の起動責務」（pytest の `qgis_hub_process` が Hub ファイルで Hub を起こす）
   - ADR-0005 `launch_token`（見捨てた launch の拒否を `launch_abandoned` にした）
 
 ## Context

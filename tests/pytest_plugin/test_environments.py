@@ -32,10 +32,10 @@ from pytest_qgis_puppeteer._environments import (
 
 
 class TestLoadEnvironments:
-    """``environments.toml`` のパース。"""
+    """``qgis_environments.toml`` のパース。"""
 
     def _write(self, tmp_path: Path, content: str) -> Path:
-        p = tmp_path / "environments.toml"
+        p = tmp_path / "qgis_environments.toml"
         p.write_text(content, encoding="utf-8")
         return p
 
@@ -214,13 +214,13 @@ default_name = "smoke"
 
 class TestFindEnvironmentsToml:
     def test_finds_at_root(self, tmp_path: Path) -> None:
-        (tmp_path / "environments.toml").write_text("# stub\n", encoding="utf-8")
+        (tmp_path / "qgis_environments.toml").write_text("# stub\n", encoding="utf-8")
         result = find_environments_toml(tmp_path)
-        assert result == tmp_path / "environments.toml"
+        assert result == tmp_path / "qgis_environments.toml"
 
     def test_finds_under_test_e2e(self, tmp_path: Path) -> None:
         (tmp_path / "test_e2e").mkdir()
-        target = tmp_path / "test_e2e" / "environments.toml"
+        target = tmp_path / "test_e2e" / "qgis_environments.toml"
         target.write_text("# stub\n", encoding="utf-8")
         result = find_environments_toml(tmp_path)
         assert result == target
@@ -235,7 +235,7 @@ class TestFindEnvironmentsToml:
 
 
 class TestResolveActiveEnv:
-    """``--env=<name>`` の解決。"""
+    """``--qgis-env=<name>`` の解決。"""
 
     def _config(
         self,
@@ -459,7 +459,7 @@ class TestResolveQgisSetting:
 
 
 class TestParseEnvArg:
-    """``--env`` の値を (mode, names) に正規化する。"""
+    """``--qgis-env`` の値を (mode, names) に正規化する。"""
 
     def test_none_when_not_specified(self) -> None:
         assert parse_env_arg(None) == ("none", ())
@@ -547,24 +547,24 @@ class TestIsHardExitCode:
 
 
 class TestStripEnvArgs:
-    """子 invocation 用 argv 構築のため ``--env=...`` を除去する。"""
+    """子 invocation 用 argv 構築のため ``--qgis-env=...`` を除去する。"""
 
     def test_no_env_flag_unchanged(self) -> None:
         argv = ["tests/", "-q", "-x"]
         assert strip_env_args(argv) == argv
 
     def test_strips_equals_form(self) -> None:
-        assert strip_env_args(["-q", "--env=smoke", "tests/"]) == ["-q", "tests/"]
+        assert strip_env_args(["-q", "--qgis-env=smoke", "tests/"]) == ["-q", "tests/"]
 
     def test_strips_space_form(self) -> None:
-        assert strip_env_args(["-q", "--env", "smoke", "tests/"]) == [
+        assert strip_env_args(["-q", "--qgis-env", "smoke", "tests/"]) == [
             "-q",
             "tests/",
         ]
 
     def test_strips_multiple_env_args(self) -> None:
-        # 複数 --env=... を全部消す
-        assert strip_env_args(["--env=a", "--env=b", "tests/"]) == ["tests/"]
+        # 複数 --qgis-env=... を全部消す
+        assert strip_env_args(["--qgis-env=a", "--qgis-env=b", "tests/"]) == ["tests/"]
 
     def test_does_not_strip_partial_match(self) -> None:
         # `--envoy` のような prefix 衝突しそうな別オプションは残す
@@ -618,9 +618,9 @@ class TestInjectMaxfail:
         assert inject_maxfail(["a"], -3) == ["a", "--maxfail=1"]
 
     def test_preserves_order_of_other_args(self) -> None:
-        argv = ["pytest", "-x", "--env=smoke", "tests/test_x.py", "--maxfail=2"]
+        argv = ["pytest", "-x", "--qgis-env=smoke", "tests/test_x.py", "--maxfail=2"]
         result = inject_maxfail(argv, 4)
-        assert result == ["pytest", "-x", "--env=smoke", "tests/test_x.py", "--maxfail=4"]
+        assert result == ["pytest", "-x", "--qgis-env=smoke", "tests/test_x.py", "--maxfail=4"]
 
 
 # ============================================================
@@ -630,7 +630,7 @@ class TestInjectMaxfail:
 
 class TestExtendsInheritance:
     def _write(self, tmp_path: Path, content: str) -> Path:
-        p = tmp_path / "environments.toml"
+        p = tmp_path / "qgis_environments.toml"
         p.write_text(content, encoding="utf-8")
         return p
 

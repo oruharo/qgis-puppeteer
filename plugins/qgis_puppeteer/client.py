@@ -570,7 +570,7 @@ class AutomationClient:
         params: dict[str, Any] | None = None,
         *,
         instance: str | None = None,
-        timeout_ms: int | None = None,
+        timeout_s: float | None = None,
     ) -> Any:
         """Worker にコマンドを送って結果を受け取る。
 
@@ -578,7 +578,7 @@ class AutomationClient:
             command: Worker 側で解釈するコマンド名
             params: コマンド引数
             instance: selector（launch_token / label / instance_id / project）
-            timeout_ms: 待つ時間（ミリ秒）。省略すると ``request_timeout``。Hub に
+            timeout_s: 待つ時間（秒）。省略すると ``request_timeout``。Hub に
                 渡し、Hub はこの時間が過ぎても QGIS が応答しなければ
                 ``instance_timeout`` を返す。QGIS がまだ読んでいなかった要求は
                 実行されずに捨てられる
@@ -604,8 +604,9 @@ class AutomationClient:
         """
         self._require_connected()
 
-        if timeout_ms is None:
-            timeout_ms = max(1, int(self._request_timeout * 1000))
+        if timeout_s is None:
+            timeout_s = self._request_timeout
+        timeout_ms = max(1, int(timeout_s * 1000))
         ws = self._ws
         req_id = self._new_id()
         fut = self._make_future(req_id)
@@ -801,7 +802,7 @@ class AutomationClient:
                         probe_command,
                         {},
                         instance=candidate.instance_id,
-                        timeout_ms=int(deadline.to_answer(at_least=_PROBE_ANSWER_S) * 1000),
+                        timeout_s=deadline.to_answer(at_least=_PROBE_ANSWER_S),
                     )
                     return candidate
                 except RequestError as e:

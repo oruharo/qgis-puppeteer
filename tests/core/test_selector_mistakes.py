@@ -114,7 +114,7 @@ class TestPredicate:
         """以前は {"window_title": ...} が {} と同じになり、どの窓にも答えていた。"""
         registry = DialogHandlerRegistry()
         with pytest.raises(DialogPredicateError) as excinfo:
-            registry.register("h", predicate, "button", button="Yes")
+            registry.register("h", predicate, "button", button="Yes", once=False)
         assert isinstance(excinfo.value, DialogHandlerError)
         assert len(registry) == 0
 
@@ -143,8 +143,8 @@ class TestAnsweredWindows:
 
     def _registry(self) -> DialogHandlerRegistry:
         registry = DialogHandlerRegistry()
-        registry.register("edit", {"title": "Edit"}, "reject")
-        registry.register("ask", {"title": "Discard?"}, "button", button="No")
+        registry.register("edit", {"title": "Edit"}, "reject", once=False)
+        registry.register("ask", {"title": "Discard?"}, "button", button="No", once=False)
         return registry
 
     def _names(
@@ -190,7 +190,7 @@ class TestAnsweredWindows:
     def test_registering_answers_the_open_windows_again(self) -> None:
         registry = self._registry()
         assert self._names(registry, [("a", _EDIT, {"a"})]) == ["edit"]
-        registry.register("other", {"title": "Other"}, "close")
+        registry.register("other", {"title": "Other"}, "close", once=False)
         assert self._names(registry, [("a", _EDIT, {"a"})]) == ["edit"]
 
     def test_keys_of_closed_windows_do_not_pile_up(self) -> None:

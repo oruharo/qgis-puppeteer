@@ -19,76 +19,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from qgis_puppeteer._version import __version__
-from qgis_puppeteer.hub_file import (
-    ENV_HUB_FILE,
-    HubFileError,
-    HubFileInfo,
-    default_hub_file_path,
-    read_hub_file,
-    resolve_hub_file_path,
-)
-from qgis_puppeteer.hub_probe import (
-    HubFingerprintError,
-    HubProbeError,
-    HubVersionError,
-    describe_hub_file,
-    find_live_hub,
-    greet_hub,
-)
-from qgis_puppeteer.hub_spawn import (
-    EnsureOutcome,
-    HubReady,
-    HubStartupError,
-    SpawnOutcome,
-    default_hub_command,
-    ensure_hub,
-    try_spawn_hub,
-)
-from qgis_puppeteer.hub_state import (
-    GRACE_SECONDS,
-    IDLE_SHUTDOWN_DELAY_SECONDS,
-    HubState,
-    RegisterOutcome,
-    ResolveOutcome,
-    WorkerEntry,
-    generate_auto_label,
-    generate_instance_id,
-    validate_label,
-    validate_origin,
-)
-from qgis_puppeteer.protocol import (
-    PROTOCOL_VERSION,
-    SUPPORTED_PROTOCOL,
-    AbandonLaunch,
-    Error,
-    ErrorCode,
-    Hello,
-    InstanceInfo,
-    ListInstancesRequest,
-    ListInstancesResponse,
-    Message,
-    MessageType,
-    ProtocolRange,
-    RegisterAck,
-    RegisterRequest,
-    RejectedRegistration,
-    Request,
-    Response,
-    Role,
-    decode_message,
-    encode_message,
-    error_code_value,
-)
-from qgis_puppeteer.qgis_env import find_qgis_python_launcher
-from qgis_puppeteer.worker_state import (
-    Handler,
-    WorkerConfig,
-    WorkerRegisterError,
-    WorkerState,
-)
+from qgis_puppeteer.hub_file import HubFileError
+from qgis_puppeteer.protocol import ErrorCode, InstanceInfo
 
 if TYPE_CHECKING:
     from qgis_puppeteer.client import (
+        AttributionAmbiguousError,
         AutomationClient,
         AutomationClientError,
         HubAuthError,
@@ -99,23 +35,28 @@ if TYPE_CHECKING:
         RequestNotSentError,
     )
 
-# client の公開名。参照されたときに import する。
-_CLIENT_EXPORTS = frozenset(
-    {
-        "AutomationClient",
-        "AutomationClientError",
-        "HubAuthError",
-        "NotConnectedError",
-        "RegisterError",
-        "RegistrationRejectedError",
-        "RequestError",
-        "RequestNotSentError",
-    }
-)
+# ここの名前だけが、変えないと約束するもの。ほかのモジュールは中のもので、予告なく変える
+# （ADR-0009 D5）。``classFactory`` は QGIS が呼ぶだけなので入れない
+__all__ = [
+    "AttributionAmbiguousError",
+    "AutomationClient",
+    "AutomationClientError",
+    "ErrorCode",
+    "HubAuthError",
+    "HubFileError",
+    "InstanceInfo",
+    "NotConnectedError",
+    "RegisterError",
+    "RegistrationRejectedError",
+    "RequestError",
+    "RequestNotSentError",
+    "__version__",
+]
 
 
 def __getattr__(name: str) -> Any:
-    if name in _CLIENT_EXPORTS:
+    """``client`` の名前は、最初に参照されたときに import する。"""
+    if name in __all__:
         from qgis_puppeteer import client
 
         return getattr(client, name)
@@ -133,84 +74,3 @@ def classFactory(iface: Any) -> Any:
     from qgis_puppeteer.qgis_plugin.plugin import QgisPuppeteerPlugin
 
     return QgisPuppeteerPlugin(iface)
-
-
-# McpGateway は `from qgis_puppeteer.gateways.mcp import build_gateway`
-# で直接利用してもらう（`python -m qgis_puppeteer.gateways.mcp` で走らせる
-# 際、ここでトップレベル import すると runpy の二重ロードで RuntimeWarning が
-# 出るため、トップレベル __init__.py からは export しない）。
-
-__all__ = [
-    "__version__",
-    # client（AutomationClient）
-    "AutomationClient",
-    "AutomationClientError",
-    "HubAuthError",
-    "NotConnectedError",
-    "RegisterError",
-    "RegistrationRejectedError",
-    "RequestError",
-    "RequestNotSentError",
-    # hub_file（Hub の接続情報）
-    "ENV_HUB_FILE",
-    "HubFileError",
-    "HubFileInfo",
-    "default_hub_file_path",
-    "read_hub_file",
-    "resolve_hub_file_path",
-    # hub_probe（生きた Hub の確かめ）
-    "HubFingerprintError",
-    "HubProbeError",
-    "HubVersionError",
-    "describe_hub_file",
-    "find_live_hub",
-    "greet_hub",
-    # hub_spawn（Hub 起動競合回避）
-    "EnsureOutcome",
-    "HubReady",
-    "HubStartupError",
-    "SpawnOutcome",
-    "default_hub_command",
-    "ensure_hub",
-    "try_spawn_hub",
-    # hub_state（Hub 純ロジック）
-    "GRACE_SECONDS",
-    "HubState",
-    "IDLE_SHUTDOWN_DELAY_SECONDS",
-    "PROTOCOL_VERSION",
-    "SUPPORTED_PROTOCOL",
-    "RegisterOutcome",
-    "ResolveOutcome",
-    "WorkerEntry",
-    "generate_auto_label",
-    "generate_instance_id",
-    "validate_label",
-    "validate_origin",
-    # qgis_env（QGIS 環境探索）
-    "find_qgis_python_launcher",
-    # protocol
-    "AbandonLaunch",
-    "Error",
-    "ErrorCode",
-    "Hello",
-    "InstanceInfo",
-    "ListInstancesRequest",
-    "ListInstancesResponse",
-    "Message",
-    "RejectedRegistration",
-    "MessageType",
-    "ProtocolRange",
-    "RegisterAck",
-    "RegisterRequest",
-    "Request",
-    "Response",
-    "Role",
-    "decode_message",
-    "encode_message",
-    "error_code_value",
-    # worker_state（Worker 純ロジック）
-    "Handler",
-    "WorkerConfig",
-    "WorkerRegisterError",
-    "WorkerState",
-]

@@ -474,7 +474,7 @@ class E2EAutomationClient:
         actual_params = params or {}
         options: dict[str, Any] = {"instance": effective_instance}
         if timeout_s is not None:
-            options["timeout_ms"] = max(1, int(timeout_s * 1000))
+            options["timeout_s"] = timeout_s
         # recorder が無い、または per-action screenshot 取得中の再帰呼び出しなら
         # 記録なしの素通しパス（既存 sync API と完全互換）。
         if recorder is None or self._capture_in_progress:
@@ -780,7 +780,7 @@ class E2EAutomationClient:
                             probe_command,
                             {},
                             instance=candidate.instance_id,
-                            timeout_ms=int(deadline.to_answer(at_least=_PROBE_ANSWER_S) * 1000),
+                            timeout_s=deadline.to_answer(at_least=_PROBE_ANSWER_S),
                         )
                     )
                     routed = True
@@ -1391,7 +1391,7 @@ class E2EAutomationClient:
         selector: dict[str, Any],
         signal_name: str,
         *,
-        timeout_ms: int = 5000,
+        timeout_s: float = 5.0,
         instance: str | None = None,
     ) -> dict[str, Any]:
         """``test.wait_for_signal``: signal が emit するまで blocking 待機。
@@ -1404,16 +1404,16 @@ class E2EAutomationClient:
         Raises:
             QgisCommandError: selector の書き間違い（``invalid_selector``）。
         """
-        # QGIS の中で timeout_ms だけ待つので、応答はそれに、ふつうの呼び出しの分を足して待つ
+        # QGIS の中で timeout_s だけ待つので、応答はそれに、ふつうの呼び出しの分を足して待つ
         return self._ask(
             "test.wait_for_signal",
             {
                 "selector": selector,
                 "signal": signal_name,
-                "timeout_ms": int(timeout_ms),
+                "timeout_s": timeout_s,
             },
             instance=instance,
-            timeout_s=int(timeout_ms) / 1000 + DEFAULT_REQUEST_TIMEOUT_SECONDS,
+            timeout_s=timeout_s + DEFAULT_REQUEST_TIMEOUT_SECONDS,
         )
 
     def get_recent_exceptions(
