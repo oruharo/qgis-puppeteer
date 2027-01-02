@@ -18,7 +18,7 @@ import importlib
 import logging
 import os
 import sys
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -53,7 +53,7 @@ ENV_HUB_LOG_FILE = "QPUPPETEER_HUB_LOG_FILE"
 # が `SET PYTHONPATH=` で消去するため、それを回避するための独自 env。
 # `_hub_bootstrap.py` がこの env を読んで自身の sys.path に prepend する。
 ENV_HUB_EXTRA_SYSPATH = "QPUPPETEER_HUB_EXTRA_SYSPATH"
-# 1 なら、テストの QGIS で OS のダイアログの代わりに Qt のダイアログを使う（#22）
+# 1 なら、テストの QGIS で OS のダイアログの代わりに Qt のダイアログを使う
 ENV_QT_DIALOGS = "QPUPPETEER_QT_DIALOGS"
 
 # QGIS 同梱の Python launcher (`python-qgis-ltr.bat` / `python-qgis.bat`) 探索ロジックは
@@ -216,7 +216,7 @@ def _build_hub_spawn_env() -> dict[str, str]:
 
 
 def _is_external_hub(env: Mapping[str, str]) -> bool:
-    """Hub を起こさずに、誰かが起こした Hub につなぐか（ADR-0001 §6 外部所有者モード）。
+    """Hub を起こさずに、誰かが起こした Hub につなぐか（外部所有者モード）。
 
     ``QPUPPETEER_HUB_FILE`` があれば、その Hub ファイルの Hub は持ち主
     （pytest、人が常駐させた Hub など）が起こす。プラグインは起こさない。
@@ -256,7 +256,7 @@ def _resolve_hub_log_file(hub_file: Path) -> Path:
 
 
 # ==============================================================
-# Extension discovery（ADR-0001 §12.3）
+# Extension discovery
 # ==============================================================
 
 # puppeteer_api モジュールが公開すべき関数名。
@@ -277,11 +277,13 @@ def discover_extensions(
     register: RegisterFn,
     *,
     skip: str = "qgis_puppeteer",
+    known: Collection[tuple[str, str]] = (),
 ) -> list[tuple[str, str]]:
     """各 QGIS プラグインの `puppeteer_api` モジュールを discover して登録する。
 
-    ADR-0001 §12.3 "Worker 側 pull discovery" の実装本体。Qt 非依存で、
-    plugin.py から呼ばれる際は `qgis.utils.plugins` dict を渡す。
+    相手から登録させずにこちらから探すので、相手は qgis_puppeteer を import せず、
+    プラグインを読み込む順番にも左右されない。Qt 非依存で、plugin.py から
+    呼ばれる際は `qgis.utils.plugins` dict を渡す。
 
     Args:
         plugin_names: 有効なプラグイン名の iterable（`qgis.utils.plugins` のキー）。
@@ -290,6 +292,7 @@ def discover_extensions(
             `(command: str, handler: Callable) -> None` を期待する。
             例外を投げた場合は該当ハンドラのみ skip して discover を続行する。
         skip: 処理から除外するプラグイン名（通常は自分自身）。
+        known: 前に登録した `(plugin_name, command_name)`。もう一度は登録しない。
 
     Returns:
         成功登録の `(plugin_name, command_name)` リスト。
@@ -301,10 +304,9 @@ def discover_extensions(
         module_path = f"{name}.{EXTENSION_MODULE_NAME}"
         try:
             mod = importlib.import_module(module_path)
-        except ImportError:
-            # 該当プラグインは puppeteer 拡張を提供していない。正常系。
-            continue
-        except Exception:
+        except Exception as e:
+            if isinstance(e, ModuleNotFoundError) and e.name in (name, module_path):
+                continue  # puppeteer_api.py が無いプラグイン。その中の import の失敗は知らせる
             logger.exception("Failed to import %s", module_path)
             continue
 
@@ -333,6 +335,8 @@ def discover_extensions(
             continue
 
         for command, handler in handlers.items():
+            if (name, command) in known:
+                continue
             if not callable(handler):
                 logger.warning(
                     "%s provided non-callable handler for %r; skipping",
@@ -356,7 +360,7 @@ def discover_extensions(
 
 
 # ==============================================================
-# 登録を断られた QGIS（#16）
+# 登録を断られた QGIS
 # ==============================================================
 
 # 自分で閉じ始めてから、閉じきれずに自分を強制終了するまでの時間。閉じる手順
@@ -365,7 +369,7 @@ CLOSE_UNWANTED_QGIS_EXIT_MS = 12_000
 
 
 def wants_qt_dialogs(env: Mapping[str, str]) -> bool:
-    """OS のファイルダイアログの代わりに Qt のダイアログを使うか（#22）。
+    """OS のファイルダイアログの代わりに Qt のダイアログを使うか。
 
     Windows で ``QFileDialog.getOpenFileName`` などを既定のまま呼ぶと、OS の
     ダイアログが出る。Qt のウィジェットではないので、UI の一覧にも自動応答にも
@@ -383,7 +387,7 @@ def wants_qt_dialogs(env: Mapping[str, str]) -> bool:
 
 
 def should_close_after_register_failure(instance_id: str | None, env: Mapping[str, str]) -> bool:
-    """登録を断られたこの QGIS を、自分で閉じるべきか（#16）。
+    """登録を断られたこの QGIS を、自分で閉じるべきか。
 
     pytest-qgis-puppeteer が起こした QGIS（``QPUPPETEER_CLOSE_IF_UNREGISTERED=1`` が付く）は、
     登録されなければ誰にも使われない。起こした側はもう待っていない

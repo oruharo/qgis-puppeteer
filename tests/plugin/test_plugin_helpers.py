@@ -316,7 +316,7 @@ class TestResolveHubLogFile:
 
 
 # ==============================================================
-# discover_extensions（ADR-0001 §12.3）
+# discover_extensions
 # ==============================================================
 
 
@@ -343,7 +343,7 @@ class TestDiscoverExtensions:
         def fake_import(name: str) -> object:
             if name in modules:
                 return modules[name]
-            raise ImportError(name)
+            raise ModuleNotFoundError(f"No module named {name!r}", name=name)
 
         monkeypatch.setattr(ph.importlib, "import_module", fake_import)
         return modules
@@ -392,6 +392,21 @@ class TestDiscoverExtensions:
         registered_commands = {cmd for cmd, _ in register_calls}
         assert registered_commands == {"sample.a", "sample.b", "extensions.region.c"}
         assert len(result) == 3
+
+    def test_a_failed_import_inside_puppeteer_api_is_logged(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """書いた人に分かるように、``puppeteer_api.py`` の中の import の失敗はログに出す。"""
+
+        def fake_import(name: str) -> object:
+            raise ModuleNotFoundError("No module named 'missing'", name="missing")
+
+        monkeypatch.setattr(ph.importlib, "import_module", fake_import)
+        result = ph.discover_extensions(
+            plugin_names=["sample_plugin"], iface=object(), register=lambda cmd, h: None
+        )
+        assert result == []
+        assert "Failed to import sample_plugin.puppeteer_api" in caplog.text
 
     def test_plugin_without_puppeteer_api_is_skipped(
         self, mock_importer: dict[str, object]
@@ -521,7 +536,7 @@ class TestIsExternalHub:
 
 
 class TestShouldCloseAfterRegisterFailure:
-    """#16: pytest が起こし、まだ一度も登録できていない QGIS だけが自分で閉じる。"""
+    """pytest が起こし、まだ一度も登録できていない QGIS だけが自分で閉じる。"""
 
     def test_started_for_a_test_and_never_registered(self) -> None:
         from qgis_puppeteer.qgis_plugin.plugin_helpers import should_close_after_register_failure
@@ -544,7 +559,7 @@ class TestShouldCloseAfterRegisterFailure:
 
 
 class TestWantsQtDialogs:
-    """#22: テストの QGIS で、頼まれたときだけ Qt のダイアログにする。"""
+    """テストの QGIS で、頼まれたときだけ Qt のダイアログにする。"""
 
     @pytest.mark.parametrize("value", ["1", "true", "YES", " on "])
     def test_asked_in_a_qgis_started_for_a_test(self, value: str) -> None:

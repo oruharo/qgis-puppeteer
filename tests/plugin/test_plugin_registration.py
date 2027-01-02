@@ -139,7 +139,7 @@ def _other_plugin(path: Path, folder: Path, version: str = "0.0.1") -> LauncherT
 
 
 class TestLauncher:
-    """起動ファイルの向きは、Hub につながった QGIS だけが変える（ADR-0008 D4）。"""
+    """起動ファイルの向きは、Hub につながった QGIS だけが変える。"""
 
     def test_a_refused_newer_plugin_leaves_it(
         self, qgis: _Qgis, launcher: Path, tmp_path: Path
@@ -245,3 +245,34 @@ class TestProjectLocation:
         worker.update_project = MagicMock()  # 開き直したときも同じ
         qgis.project_opened()
         worker.update_project.assert_called_once_with(shown)
+
+
+def test_commands_of_another_plugin_are_taken_once(
+    qgis: _Qgis, launcher: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """起動の間に 2 回探しても、登録できたコマンドの 2 回目の登録をしない（ERROR を出さない）。"""
+    plugins: dict[str, object] = {"early": object()}
+    utils = ModuleType("qgis.utils")
+    vars(utils)["plugins"] = plugins
+    monkeypatch.setitem(sys.modules, "qgis.utils", utils)
+    builds: list[str] = []
+    more: dict[str, object] = {}
+    for name in ("early", "late"):
+        api = ModuleType(f"{name}.puppeteer_api")
+        vars(api)["build_handlers"] = lambda iface, name=name: (
+            builds.append(name) or {f"{name}.run": dict} | (more if name == "early" else {})
+        )
+        monkeypatch.setitem(sys.modules, name, ModuleType(name))
+        monkeypatch.setitem(sys.modules, api.__name__, api)
+    worker = qgis.start()
+    registered: list[str] = []
+    worker.register_handler = lambda command, _handler: registered.append(command)  # type: ignore[attr-defined]
+
+    qgis._plugin._discover_extension_handlers()
+    plugins["late"] = object()
+    more["early.more"] = dict  # 1 回目には無かったコマンド
+    qgis._plugin._discover_extension_handlers()
+
+    assert builds == ["early", "early", "late"]
+    assert registered == ["early.run", "early.more", "late.run"]
+    assert not caplog.records

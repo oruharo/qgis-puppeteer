@@ -1,8 +1,7 @@
 """QgisPuppeteerPlugin — `qgis_puppeteer.Worker` の QGIS ラッパ。
 
-ADR-0001 §4 "Worker 側" に従って、プラグインロード時に `Worker` を生成し
-Hub へ逆向き接続する。QGIS 終了時は `aboutToQuit` + close 待機で
-`bye` フレームを確実に送る（graceful close）。
+プラグインロード時に `Worker` を生成し Hub へ逆向き接続する。QGIS 終了時は
+`aboutToQuit` + close 待機で `bye` フレームを確実に送る（graceful close）。
 
 ## 依存
 - `qgis_puppeteer` 本体。このモジュール自身がその中（`qgis_puppeteer/qgis_plugin/`）
@@ -11,7 +10,7 @@ Hub へ逆向き接続する。QGIS 終了時は `aboutToQuit` + close 待機で
 
 ## 設定（環境変数、全て任意）
 - `QPUPPETEER_HUB_FILE`     Hub ファイル（アドレスと token）。設定すると **外部所有者モード**
-  になり、Hub は起こさずにその Hub ファイルの Hub につなぐ（ADR-0001 §6）。
+  になり、Hub は起こさずにその Hub ファイルの Hub につなぐ。
   無ければ既定の Hub ファイルを使い、生きた Hub がいなければ起こす
 - `QPUPPETEER_WORKER_LABEL` Worker のラベル（未指定なら Hub が自動採番）
 - `QPUPPETEER_HUB_LOG_FILE`  起こした Hub の stdout/stderr 出力先
@@ -83,15 +82,15 @@ STATEFUL_TOOLS = (
 
 # ENV_HUB_LOG_FILE / ENV_HUB_PYTHON は plugin_helpers 側（PyQt5 非依存層）。
 ENV_WORKER_LABEL = "QPUPPETEER_WORKER_LABEL"
-# ADR-0005 D6: 公式 launch helper が注入する相関トークン。
+# 公式 launch helper が注入する相関トークン。
 ENV_LAUNCH_HANDLE = "QPUPPETEER_LAUNCH_TOKEN"
-# ADR-0005 D4: active 同 label 衝突ポリシーの env スイッチ。
+# active 同 label 衝突ポリシーの env スイッチ。
 ENV_WORKER_TAKEOVER = "QPUPPETEER_WORKER_TAKEOVER"
 ENV_WORKER_LABEL_SUFFIX = "QPUPPETEER_WORKER_LABEL_SUFFIX"
 
 
 def _resolve_conflict_policy() -> str | None:
-    """ADR-0005 D4: env から active 同 label 衝突ポリシーを決める。
+    """env から active 同 label 衝突ポリシーを決める。
 
     優先度: takeover > suffix > reject(None)。両方立っていれば takeover を採る
     （より確実に label を奪取したい開発ループ意図とみなす）。値は ``"1"`` /
@@ -124,6 +123,8 @@ class QgisPuppeteerPlugin:
         self.iface = iface
         self._worker: Worker | None = None
         self._instance_id: str | None = None
+        # 登録できた、ほかのプラグインのコマンド（プラグイン名、コマンド名）
+        self._extension_commands: set[tuple[str, str]] = set()
         self._keeps_launcher: bool = False
         self._about_to_quit_hooked: bool = False
         self._project_signal_hooked: bool = False
@@ -140,12 +141,12 @@ class QgisPuppeteerPlugin:
         sys.executable が QGIS 本体バイナリだとそれを起動してしまうため（新しい
         QGIS プロセスが立ち上がる）、`_resolve_hub_python()` で明示的に検出する。
 
-        ADR-0001 §6 "外部所有者モード"：`QPUPPETEER_HUB_FILE` が設定されている場合は
+        外部所有者モード：`QPUPPETEER_HUB_FILE` が設定されている場合は
         Hub 所有者が外部にあるので、auto-spawn を完全に抑制して接続のみ試行する
         （pytest が起こした QGIS など）。
         """
         if wants_qt_dialogs(os.environ):
-            # ファイルダイアログなどを OS のものではなく Qt のものにする（#22）。
+            # ファイルダイアログなどを OS のものではなく Qt のものにする。
             # ダイアログを作るときに見られるので、起動後に立てても効く
             QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs, True)
             logger.info("%s is set: using Qt dialogs instead of native ones", ENV_QT_DIALOGS)
@@ -164,7 +165,7 @@ class QgisPuppeteerPlugin:
 
         if external_owner:
             # 外部所有者モード：Hub は pytest / 外部プロセスが所有しているため
-            # Worker は spawn せず接続のみ試行する（ADR-0001 §6）。
+            # Worker は spawn せず接続のみ試行する。
             logger.info("External owner mode (Hub file %s); auto-spawn disabled", hub_file)
             hub_spawn_command = None
             hub_spawn_env = None
@@ -181,6 +182,13 @@ class QgisPuppeteerPlugin:
                     sys.executable,
                     ENV_HUB_PYTHON,
                 )
+                self._show_message(
+                    "QGIS Puppeteer: cannot start the Hub, because QGIS's Python was not found. "
+                    f"Set {ENV_HUB_PYTHON} to the full path of QGIS's Python (on Windows, "
+                    "python-qgis.bat or python-qgis-ltr.bat), and restart QGIS",
+                    warning=True,
+                    until_closed=True,
+                )
                 hub_spawn_command = None
                 hub_spawn_env = None
             else:
@@ -188,6 +196,7 @@ class QgisPuppeteerPlugin:
                 hub_spawn_command = _build_hub_spawn_command(hub_python, hub_file)
                 hub_spawn_env = _build_hub_spawn_env()
 
+        self._extension_commands.clear()
         self._worker = Worker(
             hub_file=hub_file,
             label=label,
@@ -200,7 +209,7 @@ class QgisPuppeteerPlugin:
             hold_requests=queued.is_held,
         )
 
-        # ADR-0001 §5 の QGIS 操作 handler 群を登録（iface 付きで wrap）。
+        # QGIS 操作 handler 群を登録（iface 付きで wrap）。
         # import 失敗時は空 dict が返るので、通信層は動くが個別ツールは
         # INVALID_COMMAND を返す状態になる（診断しやすい）。
         self._register_handlers()
@@ -215,12 +224,11 @@ class QgisPuppeteerPlugin:
         self._hook_project_signal()
         self._worker.connect_to_hub()
 
-        # ADR-0002 Roadmap "Dialog handler": 想定外モーダルへの auto-respond
-        # 用 polling timer。registry が空でも tick は cheap（QApplication.
-        # activeModalWidget() + dict lookup のみ）なので常時動かす。
+        # 想定外モーダルへの auto-respond 用 polling timer。registry が空でも tick は
+        # cheap（QApplication.activeModalWidget() + dict lookup のみ）なので常時動かす。
         self._start_dialog_handler_polling()
 
-        # Claude の設定に書く固定の起動ファイル（ADR-0008 D4）。持ち主が別にいる QGIS
+        # Claude の設定に書く固定の起動ファイル。持ち主が別にいる QGIS
         # （pytest が起こしたものなど）は、ふだん使う Claude のつなぎ先を変えない。
         # ここでは使えないときに直すだけで、新しい版へ向け直すのは登録できてから
         self._keeps_launcher = not external_owner
@@ -229,7 +237,7 @@ class QgisPuppeteerPlugin:
         self._add_menu()
 
     # ------------------------------------------------------------
-    # 内部：メニュー（Claude と pytest の設定のコピー、ADR-0008 D5・D7）
+    # 内部：メニュー（Claude と pytest の設定のコピー）
     # ------------------------------------------------------------
 
     def _add_menu(self) -> None:
@@ -272,10 +280,10 @@ class QgisPuppeteerPlugin:
         self._show_message("Copied to the clipboard")
 
     def _register_handlers(self) -> None:
-        """Core `qgis_*` を登録後、外部プラグインから Tier 2/3 ハンドラを discover する。
+        """Core `qgis_*` を登録後、ほかのプラグインのハンドラを discover する。
 
-        ADR-0001 §12.3 に従い、Worker 側は「各プラグインの `puppeteer_api` モジュール
-        を qgis_puppeteer が pull する」方式で拡張ハンドラを収集する。
+        拡張ハンドラは「各プラグインの `puppeteer_api` モジュールを qgis_puppeteer が
+        pull する」方式で収集する。相手のプラグインは qgis_puppeteer を import しなくてよい。
 
         discover は以下の 2 段階で実行することで、プラグインロード順に起因する
         取り逃がしを防ぐ:
@@ -286,24 +294,23 @@ class QgisPuppeteerPlugin:
            QGIS 完全起動後に動的ロードされたプラグインや、`initGui` 内で
            `puppeteer_api` を遅延 import しているプラグインを拾い直す。
 
-        同一ハンドラの再登録は `HandlerAlreadyRegisteredError` で無害に skip
-        されるので、2 回呼んでも副作用なし。
+        2 回目は、まだ登録していないコマンドだけを足す。
         """
         if self._worker is None:
             return
 
-        # Tier 1 Core：遅延 import で qgis_tools の import 失敗を握る
+        # Core：遅延 import で qgis_tools の import 失敗を握る
         from .handlers import build_handlers
 
         core_handlers = build_handlers(self.iface)
         for command, handler in core_handlers.items():
-            # Core ハンドラは `qgis_*` のみ。外部 Tier 2/3 とは別 API 経由で登録。
+            # Core ハンドラは `qgis_*` のみ。ほかのハンドラとは別 API 経由で登録。
             self._worker.register_core_handler(command, handler)
         logger.info("Registered %d core QGIS handlers", len(core_handlers))
 
-        # Tier 3 Test handlers (`test.*`): QPUPPETEER_ALLOW_TEST_HANDLERS=1 が
-        # 立っていれば signal_spy / wait_for_signal を register。env が無い時は
-        # register_handler が RegistrationDeniedError を投げるので silent skip。
+        # テスト用のハンドラ (`test.*`): QPUPPETEER_ALLOW_TEST_HANDLERS=1 が
+        # 立っていれば signal_spy / wait_for_signal を register。env が無ければ
+        # 何も登録しない。
         import os as _os
 
         if _os.environ.get("QPUPPETEER_ALLOW_TEST_HANDLERS") == "1":
@@ -321,13 +328,13 @@ class QgisPuppeteerPlugin:
                     len(test_handlers),
                 )
 
-        # Tier 2/3：他プラグインの puppeteer_api.py を discover（遅延実行）
+        # 他プラグインの puppeteer_api.py を discover（遅延実行）
         self._schedule_extension_discovery()
 
     def _schedule_extension_discovery(self) -> None:
         """Extension discover をイベントループ 1 tick 後 + 完全初期化時の両方で走らせる。
 
-        ADR-0001 §12.3 "ロード順問題の構造的解消"。
+        プラグインを読み込む順番に左右されないようにするため。
         """
         # 段階 1: 現在 tick の末尾（= 他プラグイン initGui 完了後）
         QTimer.singleShot(0, self._discover_extension_handlers)
@@ -350,8 +357,7 @@ class QgisPuppeteerPlugin:
     def _discover_extension_handlers(self) -> None:
         """他の QGIS プラグインから puppeteer_api.build_handlers を pull して登録する。
 
-        冪等：同一ハンドラ再登録は Worker 側が `HandlerAlreadyRegisteredError`
-        で握りつぶすので、何度呼んでも安全。
+        起動の間に 2 回呼ばれる。2 回目は、まだ登録していないコマンドだけを足す。
         """
         if self._worker is None:
             return
@@ -364,10 +370,12 @@ class QgisPuppeteerPlugin:
             return
 
         registered = discover_extensions(
-            plugin_names=list(qgis_plugins.keys()),
+            plugin_names=qgis_plugins,
             iface=self.iface,
             register=self._worker.register_handler,
+            known=self._extension_commands,
         )
+        self._extension_commands.update(registered)
         if registered:
             logger.info(
                 "Discovered %d extension handler(s): %s",
@@ -389,7 +397,7 @@ class QgisPuppeteerPlugin:
 
     @staticmethod
     def _release_tools() -> None:
-        """状態を持つ道具を全部片付ける（ADR-0009 D10）。1 つの失敗で、残りをやめない。"""
+        """状態を持つ道具を全部片付ける。1 つの失敗で、残りをやめない。"""
         for name in STATEFUL_TOOLS:
             try:
                 importlib.import_module(f"qgis_puppeteer.qgis_tools.{name}").release()
@@ -401,11 +409,10 @@ class QgisPuppeteerPlugin:
     # ------------------------------------------------------------
 
     def _start_dialog_handler_polling(self) -> None:
-        """ADR-0002 Roadmap "Dialog handler": polling timer を開始。
+        """ダイアログに自動で答えるための polling timer を開始。unload で止める。
 
-        Worker の親に紐付けて life cycle を管理（unload で stop + clear）。
-        Tier 1 ハンドラ ``qgis_register_dialog_handler`` が登録した predicate
-        にマッチするモーダルが現れたら、tick が action を発火する。
+        ``qgis_register_dialog_handler`` が登録した predicate にマッチするモーダルが
+        現れたら、tick が action を発火する。
         """
         try:
             from qgis_puppeteer.qgis_tools import (  # type: ignore[import-not-found]
@@ -416,8 +423,8 @@ class QgisPuppeteerPlugin:
             return
 
         self._dialog_timer = QTimer()
-        # 250ms = ADR-0002 §8.3 の auto-wait poll 間隔と同じ周期。Hub に余計な
-        # 負荷を掛けず、人間が「処理されてない」と感じない程度のレスポンス。
+        # Locator の auto-wait と同じ間隔。人間が「処理されてない」と感じない程度の
+        # レスポンス。
         self._dialog_timer.setInterval(250)
         self._dialog_timer.timeout.connect(dialog_handler_tools.tick)
         self._dialog_timer.start()
@@ -442,7 +449,7 @@ class QgisPuppeteerPlugin:
 
         register は initGui 時の 1 回きりなので、ランチャー経由で起動して
         あとからプロジェクトを開く流れでは、これが無いと Hub 上の ``project``
-        が永久に None のまま（selector の project tier も効かない）。
+        が永久に None のまま（プロジェクト名の selector も効かない）。
 
         繋ぐシグナルは 3 つ:
 
@@ -539,7 +546,7 @@ class QgisPuppeteerPlugin:
     def _graceful_close(self) -> None:
         """QGIS 終了時：bye を送り、close 完了を短時間だけ待つ。
 
-        ADR-0001 §4 の graceful close 手順に倣う：
+        bye が届けば、Hub は登録を覚えておかずにすぐ消す。
         `unregistered` シグナル（= close 完了）か 500ms タイムアウトのいずれかで抜ける。
         """
         if self._worker is None:
@@ -587,7 +594,7 @@ class QgisPuppeteerPlugin:
             self._close_unwanted_qgis(reason)
 
     def _close_unwanted_qgis(self, reason: str) -> None:
-        """テストのために起こされたのに、登録を断られた QGIS を閉じる（#16）。
+        """テストのために起こされたのに、登録を断られた QGIS を閉じる。
 
         起こした側はもう待っていないか、断られたことを知っている。誰にも
         使われない QGIS を残さない。閉じる手順は pytest の後片付けと同じ
@@ -633,7 +640,7 @@ class QgisPuppeteerPlugin:
 
 
 def _note_exit(text: str) -> None:
-    """QGIS が自分で閉じる理由を、QgsMessageLog と stderr に残す（#16）。"""
+    """QGIS が自分で閉じる理由を、QgsMessageLog と stderr に残す。"""
     try:
         from qgis.core import Qgis, QgsMessageLog  # type: ignore[import-not-found]
 
@@ -646,7 +653,7 @@ def _note_exit(text: str) -> None:
 
 
 def _force_exit(reason: str) -> None:
-    """閉じきれなかった QGIS を強制終了する（#16）。待っている者はもういない。"""
+    """閉じきれなかった QGIS を強制終了する。待っている者はもういない。"""
     _note_exit(
         f"QGIS Puppeteer: this QGIS did not close within "
         f"{CLOSE_UNWANTED_QGIS_EXIT_MS // 1000}s after its registration was refused "
