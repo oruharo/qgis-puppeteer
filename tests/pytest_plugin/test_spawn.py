@@ -13,14 +13,18 @@
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 import pytest
 from pytest_qgis_puppeteer import spawn as spawn_module
+from pytest_qgis_puppeteer._plugin.state import SessionQgis
+from pytest_qgis_puppeteer.automation_client import E2EAutomationClient
 from pytest_qgis_puppeteer.spawn import (
     SpawnedWorker,
     WorkerLaunchFailed,
@@ -1206,6 +1210,49 @@ class TestSpawnQgisContextManager:
         assert mock_popen[0].terminated or mock_popen[0].killed
         assert "pid=12345" in caplog.text
         assert "no longer registered with the Hub" in caplog.text
+
+    def test_waiting_for_the_end_watches_qgis_and_not_its_launcher(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_popen: list[_FakePopen],
+        processes: _FakeProcesses,
+    ) -> None:
+        """すぐ終わるランチャーを通しても、QGIS 本体（登録された pid）が終わるまで待つ。"""
+        monkeypatch.delenv("QPUPPETEER_E2E_USE_RUNNING_QGIS", raising=False)
+        client = _FakeAutomationClient()
+        client.bind_popens(mock_popen)
+        client.feed([_FakeInstance(instance_id="inst-1", pid=23456)])
+        processes.alive.add(23456)
+        with spawn_qgis(
+            automation_client=client,  # type: ignore[arg-type]
+            command=["launcher.bat"],
+            label="mine",
+            register_timeout_s=2.0,
+            graceful_shutdown_timeout_s=0.1,
+        ) as worker:
+            mock_popen[0].returncode = 0
+            e2e = E2EAutomationClient()
+            e2e.use_instance("inst-1")
+            session = SessionQgis(lambda: contextlib.nullcontext(worker))
+            session.start()
+            waits: list[Callable[[], None]] = [
+                lambda: worker.wait_for_exit(0),
+                lambda: session.wait_for_exit(0),
+                lambda: e2e.wait_for_exit(0),
+                lambda: e2e.wait_for_exit(0, instance="mine"),
+                lambda: E2EAutomationClient().wait_for_exit(0),  # 起こした QGIS は 1 つだけ
+            ]
+            for wait in waits:
+                with pytest.raises(TimeoutError, match="pid 23456"):
+                    wait()
+            processes.alive.discard(23456)
+            for wait in waits:
+                wait()
+            with pytest.raises(RuntimeError, match="'other'.*inst-1"):
+                e2e.wait_for_exit(0, instance="other")
+        e2e.wait_for_exit(0)  # pytest が止めた QGIS は、もう終わっている
+        with pytest.raises(RuntimeError, match="the current QGIS"):
+            E2EAutomationClient().wait_for_exit(0)
 
 
 # ============================================================

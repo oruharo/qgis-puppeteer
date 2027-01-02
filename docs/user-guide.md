@@ -655,8 +655,11 @@ qgis_auto_fresh_after_failure = "session"   # または "true"
   次の 1 本が `fresh_qgis` のテストと同じく skip される
 - conftest から自分で起こし直すこともできる。`qgis_process` fixture の値
   （`SessionQgis`）の `restart()` を呼ぶ
-- QGIS を終了する操作のテストでは、操作のあとに `qgis_process.wait_for_exit(timeout_s=30)` で、終わるのを待つ
-  （終わらなければ `TimeoutError`。閉じる依頼はしない）。続けて QGIS を使うなら `restart()` で起こす
+- QGIS を終了する操作のテストでは、操作のあとに `qgis.wait_for_exit(timeout_s=30)` で、今の宛先の
+  QGIS が終わるのを待つ（終わらなければ `TimeoutError`。閉じる依頼はしない）。session の QGIS を
+  終わらせたら、続けて使う前に `qgis_process.restart()` で起こす。`fresh_qgis` のテストなら、
+  そのテストの QGIS を待つので、起こし直しは要らない。dev モードなど、pytest が起こしたのではない
+  QGIS は待てない（`RuntimeError`）
 - 失敗の後でなくても、決まったテストの前に起こし直したいときは、印
   `@pytest.mark.qgis_restart_before` を付ける（例: データベースに書くテストの前）。
   `qgis_auto_fresh_after_failure` の設定に関わらず効く。`fresh_qgis` のテストでは
@@ -703,6 +706,10 @@ def test_two_workers_compare(qgis_client):
 
 `spawn_qgis()` は context exit で graceful → force kill する。その QGIS を
 `use_instance()` で宛先にしたまま抜けたら、起こす前の宛先に戻す。
+
+QGIS を終了する操作のテストでは、`worker_a.wait_for_exit(timeout_s=30)` で、その QGIS が終わるのを
+待てる。`worker_a.pid` は起動に使ったプロセスの pid で、ランチャー（`.bat` など）を通すと QGIS より
+先に終わることがあるので、終わりの判定には使わない。
 
 pytest が強制終了されて片付けができなかったときも、起こした QGIS と Hub は残らない
 （Windows。Job Object に入れて、pytest と一緒に止まるようにしている。入れられない環境では、

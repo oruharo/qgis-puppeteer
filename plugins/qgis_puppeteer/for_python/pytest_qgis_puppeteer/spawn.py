@@ -134,6 +134,32 @@ def was_stopped(name: str) -> bool:
     return name in _stopped_instances
 
 
+# spawn_qgis が起こして、まだ片付けていない QGIS（instance_id → worker）
+_running: dict[str, SpawnedWorker] = {}
+
+
+def wait_for_started_qgis(name: str | None, *, timeout_s: float) -> None:
+    """``name``（instance_id か label）の QGIS が自分で終わるのを待つ。
+
+    ``name`` が None なら、起こした QGIS が 1 つのときだけ、それを待つ。pytest が止めたものは
+    待たない。
+
+    Raises:
+        RuntimeError: pytest が起こした QGIS ではないか、どれのことか決まらない
+        TimeoutError: ``timeout_s`` 秒たっても終わらない
+    """
+    if name is not None and was_stopped(name):
+        return
+    found = [w for w in _running.values() if name is None or name in (w.instance_id, w.label)]
+    if len(found) != 1:
+        which = "the current QGIS" if name is None else f"QGIS {name!r}"
+        raise RuntimeError(
+            f"cannot wait for {which} to end: it must be one that this pytest run started "
+            f"(running: {sorted(w.instance_id for w in _running.values())})"
+        )
+    found[0].wait_for_exit(timeout_s)
+
+
 # 失敗のメッセージに載せる stderr の行数
 _STDERR_TAIL_LINES = 10
 
@@ -145,8 +171,9 @@ class SpawnedWorker:
     Attributes:
         instance_id: Hub が割り当てた識別子。``automation_client.use_instance(...)``
             で target を切り替える時に使う。
-        pid: OS pid。``list_instances()`` の戻り値と pid 一致で自分の Worker を pin
-            するのに使う。
+        pid: 起動に使ったプロセスの pid。``qgis_bin`` を直接起こしたときは QGIS 本体。
+            ランチャー（``.bat`` など）を通すと、ランチャーの pid で、QGIS より先に終わる
+            ことがある。終わるのを待つには ``wait_for_exit()`` を使う。
         label: ユーザー指定 or ``worker-{pid}`` 形式の自動採番ラベル。
     """
 
@@ -158,6 +185,21 @@ class SpawnedWorker:
     # stdout/stderr" に揃える。frozen dataclass なので list を field default に。
     _captured_stdout: list[str] = field(default_factory=list, compare=False)
     _captured_stderr: list[str] = field(default_factory=list, compare=False)
+    # 登録した QGIS 本体の pid。引けなかったら None
+    _qgis_pid: int | None = field(default=None, compare=False, repr=False)
+
+    def wait_for_exit(self, timeout_s: float = 30.0) -> None:
+        """QGIS が自分で終わるのを待つ。終わっていれば何もしない。
+
+        終了の操作（メニューの終了、メインウィンドウを閉じる）のテストで、そのあとに使う。
+        閉じる依頼はしない。ランチャーを通して起こしたときも、QGIS 本体を待つ。
+
+        Raises:
+            TimeoutError: ``timeout_s`` 秒たっても終わらない
+        """
+        pid = self.pid if self._qgis_pid is None else self._qgis_pid
+        if not wait_for_process_exit(pid, timeout_s=timeout_s):
+            raise TimeoutError(f"QGIS (pid {pid}) was still running after {timeout_s}s")
 
     def captured_stdout(self) -> list[str]:
         """drain thread が積んだ subprocess の stdout 行 snapshot を返す（ADR-0004 P2）。
@@ -327,6 +369,7 @@ def spawn_qgis(
         label=effective_label,
         _captured_stdout=captured_stdout,
         _captured_stderr=captured_stderr,
+        _qgis_pid=known_qgis.pid,
     )
     logger.info(
         "spawn_qgis: registered instance_id=%s pid=%d label=%s",
@@ -335,10 +378,12 @@ def spawn_qgis(
         effective_label,
     )
     _mark_started(instance_id, effective_label)
+    _running[instance_id] = worker
 
     try:
         yield worker
     finally:
+        _running.pop(instance_id, None)
         _mark_stopped(instance_id, effective_label)
         _shutdown_worker_best_effort(
             proc,

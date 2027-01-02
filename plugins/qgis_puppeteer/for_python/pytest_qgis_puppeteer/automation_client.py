@@ -592,6 +592,25 @@ class E2EAutomationClient:
         """
         return self._default_instance
 
+    def wait_for_exit(self, timeout_s: float = 30.0, *, instance: str | None = None) -> None:
+        """今の宛先の QGIS が自分で終わるのを待つ。終わっていれば何もしない。
+
+        終了の操作（メニューの終了、メインウィンドウを閉じる）のテストで、そのあとに使う。
+        閉じる依頼はしない。``@pytest.mark.fresh_qgis`` のテストでは、そのテストの QGIS を待つ。
+        session の QGIS を終わらせたら、続けて使う前に ``qgis_process.restart()`` で起こす。
+
+        Args:
+            timeout_s: 待つ秒数。
+            instance: 待つ QGIS の instance_id か label。省くと今の宛先。
+
+        Raises:
+            RuntimeError: この pytest が起こした QGIS ではない（dev モードなど）
+            TimeoutError: ``timeout_s`` 秒たっても終わらない
+        """
+        from pytest_qgis_puppeteer.spawn import wait_for_started_qgis
+
+        wait_for_started_qgis(instance or self._default_instance, timeout_s=timeout_s)
+
     # ------------------------------------------------------------
     # ADR-0002 §13 / §15: action recorder + step
     # ------------------------------------------------------------

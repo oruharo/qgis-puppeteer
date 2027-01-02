@@ -10,7 +10,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `pytest_qgis_puppeteer` exports `Canvas`, `ModalBlockedError`, `QgisNotAnsweringError`,
   `RequestError` and `SessionQgis` (the value of the `qgis_process` fixture).
-  `SessionQgis.wait_for_exit(timeout_s=30)` waits until QGIS has ended by itself.
+
+- `qgis.wait_for_exit(timeout_s=30)` waits until the current QGIS has ended by itself,
+  also in a `fresh_qgis` test. `SessionQgis` and `SpawnedWorker` have the same method.
+  It waits for QGIS itself, not for the launcher that started it.
 
 - `qgis_render_map` and `qgis_screenshot` return `skipped_layers`: the layers
   that were not drawn, and why (broken, out of the scale, time or z range,

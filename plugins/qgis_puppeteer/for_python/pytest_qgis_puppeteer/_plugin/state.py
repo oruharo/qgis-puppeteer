@@ -212,11 +212,8 @@ class SessionQgis:
         Raises:
             TimeoutError: ``timeout_s`` 秒たっても終わらない
         """
-        from pytest_qgis_puppeteer.spawn import wait_for_process_exit
-
-        worker = self.worker
-        if worker is not None and not wait_for_process_exit(worker.pid, timeout_s=timeout_s):
-            raise TimeoutError(f"QGIS (pid {worker.pid}) was still running after {timeout_s}s")
+        if self.worker is not None:
+            self.worker.wait_for_exit(timeout_s)
 
     def _retarget(self) -> None:
         """前の QGIS に向いていた宛先を、起こし直した QGIS に向ける。"""

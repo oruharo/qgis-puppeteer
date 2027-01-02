@@ -13,12 +13,12 @@ import sys
 import textwrap
 import threading
 from collections.abc import Iterator
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from pytest_qgis_puppeteer._plugin.restart import restart_session_qgis
 from pytest_qgis_puppeteer._plugin.state import CONFIG_ATTR_RESTART_SESSION_QGIS, SessionQgis
+from pytest_qgis_puppeteer.spawn import SpawnedWorker
 
 pytest_plugins = ["pytester"]
 
@@ -79,7 +79,7 @@ class TestWaitForExit:
     @staticmethod
     def _session(seconds: float) -> tuple[SessionQgis, subprocess.Popen[bytes]]:
         proc = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({seconds})"])
-        worker = SimpleNamespace(pid=proc.pid, instance_id="w")
+        worker = SpawnedWorker(instance_id="w", pid=proc.pid, label="w")
         session = SessionQgis(lambda: contextlib.nullcontext(worker))
         session.start()
         return session, proc
