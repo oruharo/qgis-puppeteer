@@ -42,6 +42,12 @@ QGIS では "Messages" ではない。``install()`` 時に翻訳後のタグを�
 ``sources=["message_bar"]`` で絞れる）。同じタグを自分で使うプラグインの
 メッセージも message_bar 扱いになる。
 
+## 秘密
+
+地図の取得に失敗すると、QGIS は URL をそのままログに書く（``?key=...`` も）。記録は MCP の
+応答と診断に出るので、溜める前に ``source_secrets.mask_secrets`` で伏せる。QGIS の
+「ログメッセージ」パネルの文は変えない。
+
 ## 取れないもの
 
 購読を始められるのは、このプラグインが読み込まれてから。QGIS はプラグインを
@@ -70,6 +76,8 @@ from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
+from .source_secrets import mask_secrets
+
 _MAXLEN = 1000
 
 # 重さの順位。success は info と同じ扱い、none（NoLevel）は最も軽い。
@@ -80,7 +88,8 @@ _LEVEL_NAMES = {0: "info", 1: "warning", 2: "critical", 3: "success", 4: "none"}
 SOURCE_LOG = "log"
 SOURCE_MESSAGE_BAR = "message_bar"
 
-_LOCK = threading.Lock()
+# RLock：ロックを持つ間に GC が走り、``__del__`` が同じスレッドでログに書くことがある
+_LOCK = threading.RLock()
 _BUF: deque[dict[str, Any]] = deque(maxlen=_MAXLEN)
 # warning 以上だけ（info の洪水で押し出されないように）
 _SEVERE: deque[dict[str, Any]] = deque(maxlen=_MAXLEN)
@@ -146,7 +155,7 @@ def record(message: Any, tag: Any, level: Any) -> None:
             "ts": datetime.now().isoformat(timespec="microseconds"),
             "level": level_name(level),
             "tag": tag_text,
-            "message": str(message),
+            "message": mask_secrets(str(message)),
             "source": SOURCE_MESSAGE_BAR if tag_text in _MESSAGE_BAR_TAGS else SOURCE_LOG,
             "thread": threading.current_thread().name,
         }
@@ -189,7 +198,7 @@ def get_recent(
     source_set = set(sources) if sources is not None else None
     use_severe = level is not None and SEVERITY[level] >= _SEVERE_RANK
     with _LOCK:
-        items = [dict(e) for e in (_SEVERE if use_severe else _BUF)]
+        items = [dict(e) for e in (_SEVERE if use_severe else _BUF).copy()]
     out = [
         e
         for e in items

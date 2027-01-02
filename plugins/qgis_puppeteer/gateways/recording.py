@@ -24,6 +24,8 @@ pytest の診断バンドルの ``actions.jsonl`` と同じ形（`qgis_puppeteer
   ``{"truncated": true, "chars": N, "head": "..."}`` にする。画像は中身を書かず
   ``{"image": "image/png", "bytes": N}``
 - tool error は ``error`` に ``{"type": "tool_error", "message": 本文全体}``
+- 取り消された呼び出しも残す（``error`` の本文の ``code`` が ``cancelled``）。QGIS で
+  実行されたかもしれない
 - ``instance`` は明示の ``instance`` 引数、無ければ ``qgis_use_instance`` で選んだもの
 - ``qgis_record_*`` 自身は記録しない
 
@@ -42,7 +44,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from qgis_puppeteer.action_log import ActionRecord, now_iso, redact_secret_value, safe_jsonify
+from qgis_puppeteer.action_log import (
+    ActionRecord,
+    now_iso,
+    redact_echoes,
+    redact_secret_value,
+    safe_jsonify,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +106,9 @@ class McpRecorder:
             while path.exists():  # 同じ秒に同じ名前で始めた場合
                 n += 1
                 path = directory / f"{stamp}_{safe_name(name)}_{n}.jsonl"
-            self._file = path.open("a", encoding="utf-8")
+            # 片方だけのサロゲートは UTF-8 にできない。backslashreplace なら、JSON の
+            # エスケープ（\ud83d）と同じ形になり、行が残る
+            self._file = path.open("a", encoding="utf-8", errors="backslashreplace")
             self._path = path
             self._count = 0
             self._step = ()
@@ -134,15 +144,17 @@ class McpRecorder:
     ) -> None:
         if self._file is None:
             return
-        rendered = summarize_result(result)
         given = {k: v for k, v in params.items() if v is not None}
+        shown = redact_secret_value(given, _body_of(result, is_error=is_error))
+        # 切り詰める前に伏せる。切れ目にかかった値は、前半だけでは見つからない
+        text = redact_echoes(_text_of(result), given, shown)
         rec = ActionRecord(
             ts=now_iso(),
             duration_ms=max(0.0, round(duration_ms, 3)),
             command=command,
-            params=safe_jsonify(redact_secret_value(given, _body_of(result, is_error=is_error))),
-            result=None if is_error else rendered,
-            error={"type": "tool_error", "message": _text_of(result)} if is_error else None,
+            params=safe_jsonify(shown),
+            result=None if is_error else summarize_result(result, text),
+            error={"type": "tool_error", "message": text} if is_error else None,
             instance=instance,
             step_path=self._step,
             source=SOURCE,
@@ -196,8 +208,11 @@ def _text_of(result: Any) -> str:
     return "\n".join(parts)
 
 
-def summarize_result(result: Any) -> Any:
-    """記録に残す結果。JSON はそのまま、長いものは切り詰め、画像は大きさだけ。"""
+def summarize_result(result: Any, text: str | None = None) -> Any:
+    """記録に残す結果。JSON はそのまま、長いものは切り詰め、画像は大きさだけ。
+
+    ``text`` は本文の代わりに使う、伏せたあとの文。
+    """
     contents = getattr(result, "content", None)
     images = []
     if contents is not None:
@@ -210,7 +225,8 @@ def summarize_result(result: Any) -> Any:
                         "bytes": len(data) * 3 // 4,  # base64 → バイト数の目安
                     }
                 )
-    text = _text_of(result)
+    if text is None:
+        text = _text_of(result)
     if len(text) > MAX_RESULT_CHARS:
         body: Any = {"truncated": True, "chars": len(text), "head": text[:MAX_RESULT_CHARS]}
     else:

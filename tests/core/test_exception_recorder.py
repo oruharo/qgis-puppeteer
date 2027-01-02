@@ -22,9 +22,8 @@ def _reset_module_state() -> Iterator[None]:
     saved_hook = sys.excepthook
     er.clear()
     yield
+    er.uninstall_excepthook()
     sys.excepthook = saved_hook
-    er._INSTALLED = False  # type: ignore[attr-defined]
-    er._PREV_HOOK = None  # type: ignore[attr-defined]
     er.clear()
 
 

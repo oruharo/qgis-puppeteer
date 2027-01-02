@@ -5,9 +5,14 @@ stderr に出るだけで「テストの pass/fail」には反映されない（
 呼ばれるので Python の except に届かない）。これを Worker プロセス内で hook して
 リングバッファに溜め、test 側から照会できるようにする。
 
+``sys.excepthook`` に来ない例外が 2 つある。Python のスレッド（``threading.Thread``）の中の
+例外は ``threading.excepthook``、``__del__`` などの呼び出し元が無い所の例外は
+``sys.unraisablehook`` に来る。どちらも同じ場所に溜める。
+
 ## 公開 API
 
 - ``install_excepthook()`` — 1 度だけ呼ぶ。previous hook を chain して保持する
+- ``uninstall_excepthook()`` — 3 つの hook を元に戻す（プラグインを外すとき）
 - ``get_recent(limit=None)`` — 蓄積した例外レコードを古い順に返す
 - ``record(type_name, message, traceback_text="")`` — hook を通らない失敗を積む
   （後で動かす処理の中で握った例外など。``queued.run_later`` が使う）
@@ -26,14 +31,17 @@ stderr に出るだけで「テストの pass/fail」には反映されない（
 }
 ```
 
+文字列だけを持つ。例外やスレッドのオブジェクトを持つと、利用者のものが解放されなくなる。
+``message`` と ``traceback`` の中の秘密は伏せる（接続の例外の文は接続の文字列を含む）。
+
 ## 設計方針
 
 - maxlen=200 のリングバッファで「同じ slot から発火する大量例外」が来ても OOM
   にならない（古いものから捨てる）
 - previous hook を chain することで、QGIS 標準の stderr 出力 / GDAL 側の追加
   hook を壊さない
-- Lock で list 操作を保護（GIL 下でも `deque.append` は atomic だが iteration 中の
-  mutation を避けるため）
+- どのスレッドからも積まれるので Lock で守る。ロックを持つ間に GC が走り、``__del__`` の
+  例外が同じスレッドで積まれることがあるので、RLock にする（Lock だと QGIS が固まる）
 - import 時点では何もせず、`install_excepthook()` の明示呼出が必要（test 環境
   以外で勝手に hook を奪わないため）
 """
@@ -45,20 +53,68 @@ import sys
 import threading
 import traceback
 from collections import deque
+from collections.abc import Callable
 from datetime import datetime
 from types import TracebackType
 from typing import Any
 
+from .source_secrets import mask_secrets, mask_traceback
+
 _MAXLEN = 200
 
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()
 _BUF: deque[dict[str, Any]] = deque(maxlen=_MAXLEN)
-_PREV_HOOK: Any = None
 _INSTALLED = False
 
 
+class _Hook:
+    """1 つの hook。レコードを積み、previous hook に chain する。
+
+    previous は hook ごとに持つ。1 つの変数に置くと、外して入れ直したときに、後から
+    別の人が重ねた hook と互いを呼び続けることがある。
+    """
+
+    def __init__(
+        self, owner: Any, name: str, describe: Callable[..., dict[str, Any] | None]
+    ) -> None:
+        self._owner = owner
+        self._name = name
+        self._describe = describe
+        self._active = True
+        previous = getattr(owner, name)
+        while isinstance(previous, _Hook):  # 二重に積まない
+            previous = previous.previous
+        self.previous: Any = previous
+        setattr(owner, name, self)
+
+    def __call__(self, *args: Any) -> None:
+        if self._active:
+            try:
+                item = self._describe(*args)
+            except Exception:  # noqa: BLE001 - hook 自身が落ちると無限再帰になるので握る
+                item = _make_record(
+                    "<recorder_error>", "exception_recorder failed to format the record", ""
+                )
+            if item is not None:
+                with _LOCK:
+                    _BUF.append(item)
+        # previous hook に chain（stderr 出力 / KeyboardInterrupt 標準処理を壊さない）
+        if self.previous is not None:
+            with contextlib.suppress(Exception):
+                self.previous(*args)
+
+    def remove(self) -> None:
+        """元に戻す。後から別の hook が重なっていれば、積むのだけをやめて素通しにする。"""
+        self._active = False
+        if getattr(self._owner, self._name, None) is self:
+            setattr(self._owner, self._name, self.previous)
+
+
+_HOOKS: list[_Hook] = []
+
+
 def install_excepthook() -> bool:
-    """``sys.excepthook`` を hook して未捕捉例外を内部バッファに積むようにする。
+    """3 つの hook を入れて、未捕捉例外を内部バッファに積むようにする。
 
     冪等：2 回目以降は何もせず ``False`` を返す。previous hook は内部に保持し、
     本 hook の処理が終わった後に chain して呼ぶ（stderr 出力等の既存挙動を壊さない）。
@@ -67,37 +123,57 @@ def install_excepthook() -> bool:
         ``True``: 今回新規にインストールした
         ``False``: 既にインストール済み
     """
-    global _PREV_HOOK, _INSTALLED
+    global _INSTALLED
     if _INSTALLED:
         return False
-    _PREV_HOOK = sys.excepthook
-    sys.excepthook = _our_hook
+    _HOOKS[:] = [
+        _Hook(sys, "excepthook", _describe_uncaught),
+        _Hook(threading, "excepthook", _describe_thread),
+        _Hook(sys, "unraisablehook", _describe_unraisable),
+    ]
     _INSTALLED = True
     return True
 
 
-def _our_hook(
-    exc_type: type[BaseException],
-    exc_value: BaseException,
+def uninstall_excepthook() -> bool:
+    """入れた hook を元に戻す。溜めたレコードは残す。入れていなければ ``False``。"""
+    global _INSTALLED
+    if not _INSTALLED:
+        return False
+    for hook in _HOOKS:
+        hook.remove()
+    _HOOKS.clear()
+    _INSTALLED = False
+    return True
+
+
+def _describe_uncaught(
+    exc_type: type[BaseException] | None,
+    exc_value: BaseException | None,
     exc_tb: TracebackType | None,
-) -> None:
-    """内部 hook。レコード化して buffer に積み、previous hook に chain する。"""
-    try:
-        record = _make_record(
-            exc_type.__name__ if exc_type is not None else "<unknown>",
-            _safe_str(exc_value),
-            "".join(traceback.format_exception(exc_type, exc_value, exc_tb)),
-        )
-    except Exception:  # noqa: BLE001 - hook 自身が落ちると無限再帰になるので握る
-        record = _make_record(
-            "<recorder_error>", "exception_recorder failed to format the record", ""
-        )
-    with _LOCK:
-        _BUF.append(record)
-    # previous hook に chain（stderr 出力 / KeyboardInterrupt 標準処理を壊さない）
-    if _PREV_HOOK is not None:
-        with contextlib.suppress(Exception):
-            _PREV_HOOK(exc_type, exc_value, exc_tb)
+) -> dict[str, Any]:
+    return _make_record(
+        exc_type.__name__ if exc_type is not None else "<unknown>",
+        _safe_str(exc_value),
+        "".join(traceback.format_exception(exc_type, exc_value, exc_tb)),
+    )
+
+
+def _describe_thread(args: Any) -> dict[str, Any] | None:
+    if args.exc_type is SystemExit:
+        return None  # スレッドの終わり方の 1 つ。標準の hook も黙って無視する
+    item = _describe_uncaught(args.exc_type, args.exc_value, args.exc_traceback)
+    if args.thread is not None:
+        item["thread"] = args.thread.name
+    return item
+
+
+def _describe_unraisable(args: Any) -> dict[str, Any]:
+    item = _describe_uncaught(args.exc_type, args.exc_value, args.exc_traceback)
+    # 標準の hook と同じ 1 行目。どのオブジェクトの ``__del__`` かは traceback に出ない
+    where = mask_secrets(f"{args.err_msg or 'Exception ignored in'}: {_safe_repr(args.object)}")
+    item["traceback"] = f"{where}\n{item['traceback']}"
+    return item
 
 
 def record(type_name: str, message: str, traceback_text: str = "") -> None:
@@ -116,8 +192,8 @@ def _make_record(type_name: str, message: str, traceback_text: str) -> dict[str,
     return {
         "ts": datetime.now().isoformat(timespec="microseconds"),
         "type": type_name,
-        "message": message,
-        "traceback": traceback_text,
+        "message": mask_secrets(message),
+        "traceback": mask_traceback(traceback_text),
         "thread": threading.current_thread().name,
     }
 
@@ -132,7 +208,7 @@ def get_recent(limit: int | None = None) -> list[dict[str, Any]]:
         list of dict（``ts`` / ``type`` / ``message`` / ``traceback`` / ``thread``）。
     """
     with _LOCK:
-        items = list(_BUF)
+        items = list(_BUF.copy())  # copy は途中で GC を起こさない
     if limit is not None and limit >= 0:
         items = items[-limit:]
     return items
@@ -159,5 +235,12 @@ def _safe_str(value: BaseException | None) -> str:
         return ""
     try:
         return str(value)
+    except Exception:  # noqa: BLE001
+        return "<unrepresentable>"
+
+
+def _safe_repr(value: Any) -> str:
+    try:
+        return repr(value)
     except Exception:  # noqa: BLE001
         return "<unrepresentable>"
