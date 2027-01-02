@@ -22,6 +22,7 @@ from typing import Any
 from qgis.PyQt.QtCore import QObject, QTimer
 
 from . import exception_recorder
+from .source_secrets import mask_secrets
 
 logger = logging.getLogger("qgis_puppeteer.qgis_tools.queued")
 
@@ -74,30 +75,35 @@ def run_later(
     if target is not None:
         connection = target.destroyed.connect(lambda *_: gone.__setitem__(0, True))
 
-    def run() -> None:
-        if _held:
-            QTimer.singleShot(0, run)
-            return
-        if connection is not None:
-            QObject.disconnect(connection)
-        if gone[0]:
-            if gone_is_failure:
-                logger.warning("queued %s: the target was deleted before it ran", what)
-                exception_recorder.record(
-                    QUEUED_FAILURE_TYPE,
-                    f"queued {what} failed: the target was deleted before it ran",
-                )
-            return
-        _run(fn, what)
+    # 自分を指す関数にしない。循環参照になり、終わったあとも GC まで ``fn`` と窓が残る
+    QTimer.singleShot(0, lambda: _start(fn, what, gone, connection, gone_is_failure))
 
-    QTimer.singleShot(0, run)
+
+def _start(
+    fn: Callable[[], Any], what: str, gone: list[bool], connection: Any, gone_is_failure: bool
+) -> None:
+    """積んだ処理の番が来た。止めている間（``_held``）は積み直す。"""
+    if _held:
+        QTimer.singleShot(0, lambda: _start(fn, what, gone, connection, gone_is_failure))
+        return
+    if connection is not None:
+        QObject.disconnect(connection)
+    if gone[0]:
+        if gone_is_failure:
+            logger.warning("queued %s: the target was deleted before it ran", what)
+            exception_recorder.record(
+                QUEUED_FAILURE_TYPE,
+                f"queued {what} failed: the target was deleted before it ran",
+            )
+        return
+    _run(fn, what)
 
 
 def _run(fn: Callable[[], Any], what: str) -> None:
     try:
         result = fn()
     except Exception as exc:  # noqa: BLE001 - slot から投げても誰も受けられない
-        logger.warning("queued %s raised %s: %s", what, type(exc).__name__, exc)
+        logger.warning("queued %s raised %s: %s", what, type(exc).__name__, mask_secrets(str(exc)))
         exception_recorder.record(
             type(exc).__name__,
             f"queued {what}: {exc}",
@@ -105,5 +111,5 @@ def _run(fn: Callable[[], Any], what: str) -> None:
         )
         return
     if isinstance(result, dict) and result.get("success") is False:
-        logger.warning("queued %s failed: %s", what, result)
+        logger.warning("queued %s failed: %s", what, mask_secrets(str(result)))
         exception_recorder.record(QUEUED_FAILURE_TYPE, f"queued {what} failed: {result}")

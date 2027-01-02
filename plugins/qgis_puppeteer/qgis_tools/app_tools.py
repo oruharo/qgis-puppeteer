@@ -34,6 +34,8 @@ from qgis.core import QgsProject, QgsVectorLayer
 from qgis.PyQt.QtCore import QTimer
 from qgis.PyQt.QtWidgets import QApplication, QDialog
 
+from qgis_puppeteer.qgis_tools.qt_objects import real
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_INTERVAL_MS = 200
@@ -65,7 +67,7 @@ def close_qgis(
             return
         discard_changes()
         app = QApplication.instance()
-        modal = QApplication.activeModalWidget()
+        modal = real(QApplication.activeModalWidget())
         main = iface.mainWindow() if iface is not None else None
         if modal is not None:
             # reject() は中で確認を出すと戻ってこないので、積んで呼ぶ

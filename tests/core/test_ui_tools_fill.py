@@ -22,7 +22,7 @@ QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 QtGui = pytest.importorskip("qgis.PyQt.QtGui")
 
 from qgis_puppeteer.qgis_tools import exception_recorder  # noqa: E402
-from qgis_puppeteer.qgis_tools.ui_tools import blur, click_widget, fill  # noqa: E402
+from qgis_puppeteer.qgis_tools.ui_tools import blur, click_widget, fill, set_value  # noqa: E402
 from qgis_puppeteer.waiting import RETRYABLE_ERRORS  # noqa: E402
 
 QApplication = QtWidgets.QApplication
@@ -186,6 +186,30 @@ def test_a_date_is_typed_in_the_display_format(host: Any) -> None:
     assert result["success"] is True
     assert date.date() == QtCore.QDate(2024, 5, 6)
     assert finished == [True]
+
+
+@pytest.mark.parametrize(
+    ("kind", "display", "before", "value"),
+    [
+        ("QTimeEdit", "H:mm", "13:46:24", "12:34:00"),
+        ("QTimeEdit", "HH 'hours'", "13:46:24", "12:00:00"),
+        ("QDateTimeEdit", "yyyy/MM/dd H 'hours'", "2027-01-02T13:46:24", "2026-03-04T05:00:00"),
+        ("QDateTimeEdit", "yyyy/MM/dd H:mm", "2027-01-02T13:46:24", "2026-03-04T05:06:00"),
+    ],
+)
+def test_hidden_seconds_do_not_make_a_typed_time_wrong(
+    host: Any, kind: str, display: str, before: str, value: str
+) -> None:
+    """見えない秒は前の値のまま残る（人が打っても同じ）。見える所が合えば入ったとみなす。"""
+    edit = _add(host, getattr(QtWidgets, kind)())
+    edit.setDisplayFormat(display)
+    set_value(_sel(), before)
+
+    result = fill(_sel(), value)
+
+    assert result["success"] is True, result
+    hidden = ":46:24" if "hours" in display else ":24"
+    assert result["value_after"] == value[: -len(hidden)] + hidden
 
 
 def test_a_date_the_display_format_cannot_hold_has_no_user_path(host: Any) -> None:

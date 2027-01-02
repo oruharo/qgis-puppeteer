@@ -11,6 +11,9 @@ qgis_tools.ui_tools._find_widget（live Qt tree 走査）と
 - ``resolve_with_index(records, selector)`` — match list から `index` /
   strict mode の解釈を含めて確定 record を返す
 - ``label_forms(text)`` — ボタン・メニュー項目の文言を、指定と比べる形にする
+- ``selector_problem(selector)`` / ``predicate_problem(predicate)`` — 知らないキー・
+  型の違う値・``scope`` の書き間違い・不正な正規表現を、探す前に見つける。
+  ``record_matches_selector`` は知らないキーを無視するので、探す入口は必ず先に呼ぶ
 - ``live_only_keys(selector)`` — snapshot では判定できないキー（``window`` /
   ``class_inherits``）のうち、selector が使っているもの
 - ``find_in_snapshot(snapshot, selector)`` — ``qgis_snapshot_ui`` の結果から
@@ -53,8 +56,69 @@ _MNEMONIC_SUFFIX_RE = re.compile(r"\s*\(&.\)$")
 # node には型の系譜も isWindow も入っていない
 LIVE_ONLY_KEYS = ("window", "class_inherits")
 
+# scope="modal_stack[N]"（ADR-0002 §8.4 入れ子 modal）。N は負も可
+MODAL_STACK_RE = re.compile(r"^modal_stack\[(-?\d+)\]$")
 
-class LiveOnlySelectorError(ValueError):
+_SCOPES = ("modal", "active_window", "popup", "any")
+
+# selector に書けるキーと値の型。キーを足すときは、ここと照合する側の両方に足す
+_SELECTOR_KEYS: dict[str, type] = {
+    "object_name": str,
+    "object_name_re": str,
+    "text": str,
+    "text_contains": str,
+    "text_re": str,
+    "class": str,
+    "class_inherits": str,
+    "title": str,
+    "title_contains": str,
+    "label": str,
+    "placeholder": str,
+    "role": str,
+    "attr": dict,
+    "window": bool,
+    "scope": str,
+    "root_object_name": str,
+    "index": int,
+}
+
+# dialog handler の predicate に書けるキー。答える窓そのものに当てるので、窓の record に
+# 無い値（文字・ラベルなど）と、探す範囲のキーは書けない
+_PREDICATE_KEYS: dict[str, type] = {
+    **{
+        key: _SELECTOR_KEYS[key]
+        for key in (
+            "class",
+            "class_inherits",
+            "object_name",
+            "object_name_re",
+            "title",
+            "title_contains",
+            "window",
+        )
+    },
+    "popup": bool,
+}
+
+_REGEX_KEYS = ("text_re", "object_name_re")
+
+_TYPE_NAMES: dict[type, str] = {
+    str: "a string",
+    dict: "a dict",
+    bool: "true or false",
+    int: "a whole number",
+}
+
+
+class InvalidSelectorError(ValueError):
+    """selector の書き間違い（知らないキー・値の型・``scope``・正規表現）。
+
+    待っても直らない。黙って無視すると、条件が消えて別の部品に当たったり、
+    「消えた」「0 件」の確認がすぐ通ったりする。
+    """
+
+
+class LiveOnlySelectorError(InvalidSelectorError):
     """snapshot で探す API に、snapshot では判定できないキーを渡した（#38）。
 
     黙って「当たらない」にすると、``wait_for_widget`` は時間切れまで待ち、値の
@@ -71,8 +135,69 @@ def live_only_keys(selector: dict[str, Any]) -> list[str]:
     return found
 
 
+def _keys_problem(given: Any, known: dict[str, type], what: str) -> str | None:
+    """``given`` のキーと値の型、正規表現を確かめる。通れば None。"""
+    if not isinstance(given, dict):
+        return f"{what} must be a dict, not {type(given).__name__}"
+    unknown = [key for key in given if key not in known]
+    if unknown:
+        return f"unknown {what} keys {unknown}; use {sorted(known)}"
+    for key, value in given.items():
+        expected = known[key]
+        # True は int でもあるので、番号に真偽値が来たら断る
+        if not isinstance(value, expected) or (expected is int and isinstance(value, bool)):
+            return f"{what} key {key!r} must be {_TYPE_NAMES[expected]}, not {value!r}"
+    for key in _REGEX_KEYS:
+        if key in given:
+            try:
+                re.compile(given[key])
+            except re.error as exc:
+                return f"{what} key {key!r} is not a valid regular expression: {exc}"
+    return None
+
+
+def selector_problem(selector: Any) -> str | None:
+    """selector（``_scope_chain`` の各段も含む）の書き間違いを文で返す。無ければ None。
+
+    待っても直らないものだけを見る。「今は無い」（モーダルが無い、など）は探す側が
+    見る。``_scope_chain`` は pytest の ``Locator.locator()`` が足す内部のキー。
+    """
+    if not isinstance(selector, dict):
+        return _keys_problem(selector, _SELECTOR_KEYS, "selector")
+    problem = _keys_problem(
+        {k: v for k, v in selector.items() if k != "_scope_chain"}, _SELECTOR_KEYS, "selector"
+    )
+    if problem is not None:
+        return problem
+    scope = selector.get("scope", "modal")
+    if scope not in _SCOPES and not MODAL_STACK_RE.match(scope):
+        return f"unknown scope {scope!r}; use {list(_SCOPES)} or 'modal_stack[N]'"
+    chain = selector.get("_scope_chain") or []
+    if not isinstance(chain, list):
+        return "selector key '_scope_chain' must be a list of selectors"
+    return next((p for p in map(selector_problem, chain) if p is not None), None)
+
+
+def check_selector(selector: Any) -> None:
+    """:func:`selector_problem` があれば :class:`InvalidSelectorError`。"""
+    problem = selector_problem(selector)
+    if problem is not None:
+        raise InvalidSelectorError(f"{problem}: {selector!r}")
+
+
+def predicate_problem(predicate: Any) -> str | None:
+    """dialog handler の predicate の書き間違いを文で返す。無ければ None。
+
+    空の ``{}`` は「どの窓にも当たる」として認める。
+    """
+    return _keys_problem(predicate, _PREDICATE_KEYS, "predicate")
+
+
 def check_snapshot_selector(selector: dict[str, Any]) -> None:
-    """snapshot で探す前に呼ぶ。:data:`LIVE_ONLY_KEYS` があれば :class:`LiveOnlySelectorError`。"""
+    """snapshot で探す前に呼ぶ。:data:`LIVE_ONLY_KEYS` があれば :class:`LiveOnlySelectorError`。
+
+    ほかの書き間違いは :class:`InvalidSelectorError`（:func:`check_selector`）。
+    """
     keys = live_only_keys(selector)
     if keys:
         raise LiveOnlySelectorError(
@@ -83,6 +208,7 @@ def check_snapshot_selector(selector: dict[str, Any]) -> None:
             "snapshot(), get_text(), get_value(), wait_for_widget, or expect's to_have_text / "
             f"to_contain_text / to_have_value / to_be_checked / to_have_row_count: {selector!r}"
         )
+    check_selector(selector)
 
 
 def label_forms(text: str) -> tuple[str, ...]:
@@ -111,6 +237,7 @@ def record_matches_selector(record: dict[str, Any], selector: dict[str, Any]) ->
         selector: 判定条件 dict。`class` / `object_name` / `text` / `title` /
             `label` / `placeholder` のいずれかを含む。それ以外のキー
             （`index` / `scope` / `root_object_name` 等）はここでは無視する。
+            知らないキーも無視するので、先に `selector_problem` で確かめておく。
 
     Returns:
         全条件を満たすなら True。
@@ -161,8 +288,8 @@ def record_matches_selector(record: dict[str, Any], selector: dict[str, Any]) ->
             if re.search(text_re, rec_text) is None:
                 return False
         except re.error:
-            # 不正な正規表現はマッチしない扱い（silently skip。呼び出し側で
-            # バリデートする想定で、selector 全体を fail させない）。
+            # 不正な正規表現はマッチしない扱い（探す入口が `selector_problem` で
+            # 先に断るので、ふつうはここに来ない）。
             return False
     object_name_re = selector.get("object_name_re")
     if object_name_re is not None:
@@ -280,6 +407,7 @@ def find_in_snapshot(snapshot: dict[str, Any], selector: dict[str, Any]) -> dict
     Raises:
         LiveOnlySelectorError: snapshot に無い ``window`` / ``class_inherits`` を
             使っている（#38）。
+        InvalidSelectorError: selector の書き間違い（:func:`selector_problem`）。
     """
     check_snapshot_selector(selector)
     chain = selector.get("_scope_chain") or []

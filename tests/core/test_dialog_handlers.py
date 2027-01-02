@@ -13,6 +13,26 @@ from qgis_puppeteer.dialog_handlers import (
     DialogHandlerRegistry,
 )
 
+
+def test_forget_makes_a_reopened_modal_new() -> None:
+    """見回りの間に閉じて開き直された窓（``open_ids`` にはずっと載っている）。"""
+    reg = DialogHandlerRegistry()
+    reg.register("h", {}, "reject")
+    for other in ("m", "m"):
+        assert reg.select_for_modal(other, {"title": "x"}, open_ids={"m"}) is not None
+        assert reg.select_for_modal(other, {"title": "x"}, open_ids={"m"}) is None
+        reg.forget("m")
+
+
+def test_forget_leaves_the_other_modals_answered() -> None:
+    reg = DialogHandlerRegistry()
+    reg.register("h", {}, "reject")
+    for modal in ("below", "above"):
+        assert reg.select_for_modal(modal, {"title": "x"}, open_ids={"below", "above"})
+    reg.forget("above")
+    assert reg.select_for_modal("below", {"title": "x"}, open_ids={"below"}) is None
+
+
 # ============================================================
 # register / unregister / list / clear
 # ============================================================

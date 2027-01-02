@@ -200,7 +200,7 @@ class TestNodeConditions:
             ("checked", True, None, True),
             ("checked", None, None, False),
             ("unchecked", False, None, True),
-            ("unchecked", None, None, True),
+            ("unchecked", None, None, False),  # チェックの状態を持たない部品
             ("unchecked", True, None, False),
         ],
     )

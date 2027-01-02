@@ -17,10 +17,15 @@ pytest の ``expect(locator).to_*`` と ``wait_for_modal`` / ``wait_for_popup`` 
 - actionable（check の ``actionable``）: Locator の操作の自動の待ち
 - editable（check の ``actionable`` と ``editable``）: ``fill()`` の自動の待ち
 - count（見えている widget の数）: ``to_have_count``
+- hidden と count は、既定の ``scope`` で探した窓（前に出ているモーダルかアクティブな窓）に
+  見えている widget が無いとき、check の ``diagnostics.matches_elsewhere``（ほかの見えて
+  いる窓で当たった数）で決める。モーダルが閉じて QGIS が後ろにあるときは満たし、別の窓が
+  前に出ただけで部品がまだ見えているときは満たさない（``diagnostics.hint`` に理由）。
+  ``scope`` か ``root_object_name`` を書けば、その範囲だけで決める
 - text / text_contains（snapshot の ``text``）: ``to_have_text`` / ``to_contain_text``
 - value（snapshot の :func:`node_value`）: ``to_have_value``
-- checked / unchecked（同じく :func:`node_value`）: ``to_be_checked`` /
-  ``not_.to_be_checked``
+- checked / unchecked（snapshot の :func:`node_checked`）: ``to_be_checked`` /
+  ``not_.to_be_checked``。チェックの状態を持たない部品は、どちらも満たさない
 - row_count（snapshot の ``row_count``）: ``to_have_row_count``
 - text / text_contains / value / checked / unchecked / row_count は、node が見つからな
   ければ満たさない（無い widget を「値が違う」「チェックされていない」とみなさない）
@@ -28,13 +33,21 @@ pytest の ``expect(locator).to_*`` と ``wait_for_modal`` / ``wait_for_popup`` 
   ``wait_for_modal_closed``
 - popup / popup_closed（snapshot の ``active_popup``）: ``wait_for_popup`` /
   ``wait_for_popup_closed``
+
+selector の書き間違いは、どの条件も待たずに断る（:func:`validate`、QGIS 側が見つけた
+ものは :func:`raise_if_invalid`）。
 """
 
 from __future__ import annotations
 
 from typing import Any, Literal
 
-from qgis_puppeteer.selector_match import find_in_snapshot, label_forms
+from qgis_puppeteer.selector_match import (
+    InvalidSelectorError,
+    find_in_snapshot,
+    label_forms,
+    selector_problem,
+)
 
 WaitUntil = Literal[
     "visible",
@@ -85,9 +98,10 @@ RETRYABLE_ERRORS: frozenset[str] = frozenset(
 """操作が断られた理由のうち、待てば直るもの（ADR-0007 D2.5）。
 
 見えない・モーダルに覆われている・押す点に別の部品が重なっている・無効・読み取り専用、
-と、行が隠れている・セルが無効。どれも操作の前に断るので、何も変わっていない。
-Locator はこの理由なら時間切れまで試し直す。ほかの理由（値の形・候補に無い・
-読み直して違う など）は待っても直らないので、すぐ失敗にする。
+と、行が隠れている・セルが無効。ほとんどは操作の前に断るので、何も変わっていない。
+Locator はこの理由なら時間切れまで試し直す。ただし、打っている途中でモーダルが開いた
+（``keys_sent`` 付き）など、途中まで実行してから断られたものは試し直さない。
+ほかの理由（値の形・候補に無い・読み直して違う など）は待っても直らないので、すぐ失敗にする。
 """
 
 WINDOW_CONDITIONS: frozenset[str] = frozenset({"modal", "modal_closed", "popup", "popup_closed"})
@@ -111,6 +125,9 @@ def validate(
         return None
     if selector is None:
         return f"until={until!r} needs a selector"
+    problem = selector_problem(selector)
+    if problem is not None:
+        return problem
     if title_contains is not None:
         return "title_contains is only for until='modal' / 'popup'"
     if until in NEEDS_EXPECTED and expected is None:
@@ -139,9 +156,30 @@ def count_selector(selector: dict[str, Any]) -> dict[str, Any]:
     return counted
 
 
-def count_from_check(check: dict[str, Any]) -> int:
-    """``count_selector`` で取った ``qgis_check_actionability`` の結果から数を読む。"""
+def raise_if_invalid(check: dict[str, Any]) -> None:
+    """QGIS 側が selector の書き間違いで断った結果なら :class:`InvalidSelectorError`。
+
+    その結果も ``exists`` / ``visible`` は False なので、そのまま読むと「消えた」
+    「0 件」とみなしてしまう。
+    """
     diagnostics = check.get("diagnostics") or {}
+    if diagnostics.get("reason") == "invalid_selector":
+        raise InvalidSelectorError(str(diagnostics.get("message") or "invalid selector"))
+
+
+def count_from_check(check: dict[str, Any]) -> int:
+    """``count_selector`` で取った ``qgis_check_actionability`` の結果から数を読む。
+
+    既定の ``scope`` で探した窓に無かったときは、ほかの見えている窓で当たった数
+    （``matches_elsewhere``）。
+
+    Raises:
+        InvalidSelectorError: QGIS 側が selector の書き間違いで断った。
+    """
+    raise_if_invalid(check)
+    diagnostics = check.get("diagnostics") or {}
+    if isinstance(diagnostics.get("matches_elsewhere"), int):
+        return diagnostics["matches_elsewhere"]
     match_count = diagnostics.get("match_count")
     if isinstance(match_count, int):
         return match_count
@@ -159,11 +197,18 @@ def evaluate_check(until: str, check: dict[str, Any]) -> bool:
 
     見つからない widget の結果は ``visible`` も ``enabled`` も False。hidden はそれで
     満たすが、disabled は ``exists`` も要る（Playwright の ``toBeDisabled`` と同じ）。
+    既定の ``scope`` で探した窓に無いだけで、ほかの見えている窓に当たるなら、hidden も
+    満たさない（``diagnostics.matches_elsewhere``）。
+
+    Raises:
+        InvalidSelectorError: QGIS 側が selector の書き間違いで断った。
     """
+    raise_if_invalid(check)
     if until == "visible":
         return bool(check.get("visible"))
     if until == "hidden":
-        return not check.get("visible")
+        diagnostics = check.get("diagnostics") or {}
+        return not check.get("visible") and not diagnostics.get("matches_elsewhere")
     if until == "enabled":
         return bool(check.get("enabled"))
     if until == "disabled":
@@ -189,6 +234,16 @@ def node_value(node: dict[str, Any] | None) -> Any:
     return None
 
 
+def node_checked(node: dict[str, Any]) -> bool | None:
+    """snapshot の node の、チェックの状態。チェックの無い部品は None。
+
+    :func:`node_value` は使わない。文字や数だけの部品でも「値がある」ので、チェックが
+    付いているとみなしてしまう。
+    """
+    checked = node.get("checked")
+    return checked if isinstance(checked, bool) else None
+
+
 def read_node(until: str, snapshot: dict[str, Any], selector: dict[str, Any]) -> tuple[bool, Any]:
     """:data:`NODE_CONDITIONS` の条件が比べる値を snapshot から読む。
 
@@ -198,6 +253,7 @@ def read_node(until: str, snapshot: dict[str, Any], selector: dict[str, Any]) ->
 
     Raises:
         LiveOnlySelectorError: snapshot に無いキー（``window`` など）を使っている。
+        InvalidSelectorError: selector の書き間違い。
     """
     node = find_in_snapshot(snapshot, selector)
     if node is None:
@@ -207,6 +263,8 @@ def read_node(until: str, snapshot: dict[str, Any], selector: dict[str, Any]) ->
         return True, text if isinstance(text, str) else None
     if until == "row_count":
         return True, node.get("row_count")
+    if until in ("checked", "unchecked"):
+        return True, node_checked(node)
     return True, node_value(node)
 
 
@@ -223,9 +281,8 @@ def evaluate_node(until: str, observed: Any, expected: Any, *, found: bool = Tru
         return observed is not None and observed == expected
     if until == "text_contains":
         return isinstance(observed, str) and expected in observed
-    if until == "checked":
-        return bool(observed) is True
-    return bool(observed) is not True  # unchecked
+    # チェックの状態が無い部品（None）は、どちらも満たさない
+    return observed is (until == "checked")
 
 
 def read_window(until: str, snapshot: dict[str, Any]) -> dict[str, Any] | None:

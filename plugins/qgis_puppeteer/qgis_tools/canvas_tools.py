@@ -21,20 +21,29 @@ QGIS のマップツール（作図・移動・選択など）は、キャンバ
 （クリック・ダブルクリック・押す・離す・動かす・ドラッグ・ホイール・キー・文字）を
 一通り揃える。
 
-送るのはイベントだけで、Qt のグローバルな状態（``QGuiApplication.keyboardModifiers()``
+送ったマウスのイベントでは、Qt のグローバルな状態（``QGuiApplication.keyboardModifiers()``
 / ``mouseButtons()``）は変わらない。修飾キーやボタンを、受けたイベントではなく
-グローバルな状態から読むマップツールには届かない。
+グローバルな状態から読むマップツールには届かない。キーは違い、Qt は部品に送った KeyPress の
+修飾キーをグローバルな状態に書き、KeyRelease では戻さない。そのままだと、次の操作が
+「押しながら」と読まれるので、送り終えたら元に戻す（:func:`_modifiers_given_back`）。
 """
 
 from __future__ import annotations
 
+import logging
+import math
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
-from qgis.PyQt.QtCore import QEvent, QPoint, QPointF, Qt
+from qgis.PyQt.QtCore import QEvent, QObject, QPoint, QPointF, Qt, QTimer
 from qgis.PyQt.QtGui import QKeyEvent, QMouseEvent, QWheelEvent
-from qgis.PyQt.QtWidgets import QApplication
+from qgis.PyQt.QtWidgets import QApplication, QWidget
 
 from qgis_puppeteer.qgis_tools import queued, ui_tools
+from qgis_puppeteer.qgis_tools.qt_objects import real
+
+logger = logging.getLogger("qgis_puppeteer.qgis_tools.canvas_tools")
 
 _MOUSE_ACTIONS = ("click", "double", "press", "release", "move", "drag", "wheel")
 _KEY_ACTIONS = ("tap", "press", "release")
@@ -54,6 +63,11 @@ _WHEEL_STEP = 120
 _DEFAULT_DRAG_STEPS = 5
 # drag の途中の move の上限（GUI スレッドでイベントを送り続けないように）
 _MAX_DRAG_STEPS = 1000
+
+# action="press" で押したままのキー → そのとき付けた修飾キー（押した順）
+_held_keys: dict[int, Any] = {}
+# 最初の 1 つを押したままにする前の、Qt のグローバルな修飾キー
+_before_hold: Any = None
 
 
 # ============================================================
@@ -132,7 +146,8 @@ def canvas_mouse(params: dict, iface: Any = None) -> dict:  # noqa: C901 - 引�
         積んだ処理は、送る時点でもう一度呼ぶ（積んだあとに地図や CRS が変わりうる）。
         判定は、実際に届く丸めた画素（``toPoint()``）で行う。別の widget（メッセージバーの
         帯、キャンバスの上に浮かぶ入力欄、重なった窓など）に覆われた点は、人には押せない
-        ので ``point_covered``（#33）。
+        ので ``point_covered``（#33）。モーダルの窓が開いていれば、重なっていなくても
+        ``widget_covered``。
         """
         viewport = canvas.viewport()
         if viewport.width() <= 0 or viewport.height() <= 0 or not canvas.isVisible():
@@ -141,6 +156,9 @@ def canvas_mouse(params: dict, iface: Any = None) -> dict:  # noqa: C901 - 引�
                 "error": "canvas_not_ready",
                 "canvas": _canvas_summary(canvas),
             }
+        blocked = _blocked_by_modal(canvas)
+        if blocked is not None:
+            return [], blocked
         transform, error = _source_transform(canvas, crs)
         if error is not None:
             return [], error
@@ -209,16 +227,25 @@ def press_key(params: dict, iface: Any = None) -> dict:
           ``"Backspace"`` / ``"Delete"`` / ``"Return"`` / ``"Enter"`` / ``"Tab"`` /
           ``"Space"`` / ``"Left"`` / ``"F2"`` など）か、1 文字
         - ``text``: 打つ文字（1 文字ずつ、text 付きの ``QKeyEvent`` の press / release）。
-          ``key`` とどちらか一方
+          ``key`` とどちらか一方。``target`` が ``"focus"`` か selector のときは、1 文字
+          ごとに、そのときフォーカスのある部品へ送る（Tab や Return で移ったら、続きは
+          移った先に入る）
         - ``action``: ``key`` のとき ``"tap"``（既定。press と release）/ ``"press"`` /
-          ``"release"``（押しっぱなし。QGIS のスペースキーを押している間のパンなど）
+          ``"release"``（押しっぱなし。QGIS のスペースキーを押している間のパンなど）。
+          ``"press"`` の ``modifiers`` は、``"release"`` までグローバルな状態にも残る
         - ``modifiers``: ``canvas_mouse`` と同じ
-        - ``target``: 送り先。``"canvas"``（既定）/ ``"focus"``（フォーカスのある widget。
+        - ``target``: 送り先。``"canvas"``（既定。ショートカットが効くように、キャンバスの
+          窓を Qt の中でアクティブにしてから送る。フォーカスは移さない）/
+          ``"focus"``（フォーカスのある widget。
           無ければ ``no_focus_widget`` で断る。キャンバスへは回さない）/ selector dict
           （人と同じく、その部品を押して窓をアクティブにし、フォーカスを移してから打つ。
           キーはフォーカスのある部品が受ける）
         - ``canvas``: ``target="canvas"`` のときのキャンバスの selector
         - ``wait``: ``canvas_mouse`` と同じ
+
+    モーダルの窓の裏の部品には送らず、``widget_covered`` で断る。途中で送れなくなったら
+    失敗にして、``keys_sent`` に送り終えたキーの数を入れる。窓をアクティブにできなければ、
+    キーは送り、ショートカットが効かないことを ``warning`` で知らせる。
     """
     key_name = params.get("key")
     text = params.get("text")
@@ -243,32 +270,52 @@ def press_key(params: dict, iface: Any = None) -> dict:
             return _invalid_argument("text must be a non-empty string")
         strokes = [_char_stroke(ch, modifiers) for ch in text]
 
+    def refused(failure: dict) -> dict:
+        if action == "release":
+            # 送り先が消えた・覆われたときも、押したままの扱いは終える
+            _let_go(strokes[0][0])
+        return failure
+
     target_spec = params.get("target", "canvas")
     target, error = _resolve_key_target(target_spec, params.get("canvas"), iface)
     if error is not None:
-        return error
+        return refused(error)
+
+    secret_field = [False]  # 途中でキーを受けた部品に、パスワード欄があったか
+    warning: list[str] = []
 
     def send() -> dict | None:
         receiver: Any = target
         if callable(target):
             receiver = target()
         if receiver is None:
-            return _no_focus_widget()  # 積んだあとでフォーカスが外れた
+            return refused(_no_focus_widget())  # 積んだあとでフォーカスが外れた
+        blocked = _blocked_by_modal(receiver)
+        if blocked is not None:
+            return refused(blocked)
+        follows_focus = callable(target)
+        if target_spec == "canvas" and action != "release":
+            problem = _activate_for_shortcuts(receiver)
+            if problem is not None:
+                logger.warning("qgis_press_key: %s", problem)
+                warning.append(problem)
+            # 前の窓の欄が確定して、確認の窓を開いたかもしれない
+            blocked = _blocked_by_modal(receiver)
+            if blocked is not None:
+                return blocked
         if isinstance(target_spec, dict):
+            ui_tools.reveal(receiver)
             ui_tools.focus_like_a_click(receiver)
             receiver = _focus_within(receiver)
-        for key, key_text, key_modifiers in strokes:
-            if action in ("tap", "press"):
-                QApplication.sendEvent(
-                    receiver, QKeyEvent(QEvent.Type.KeyPress, key, key_modifiers, key_text)
-                )
-            if action in ("tap", "release"):
-                QApplication.sendEvent(
-                    receiver, QKeyEvent(QEvent.Type.KeyRelease, key, key_modifiers, key_text)
-                )
-        return None
+            # フォーカスを受けない部品なら、最後までその部品に送る
+            follows_focus = real(QApplication.focusWidget()) is receiver
+        return _send_keys(receiver, strokes, action, secret_field, follows_focus=follows_focus)
 
     receiver_now = target() if callable(target) else target
+    # 積む前にも確かめる（積んだあとで開いたモーダルは、送る時点で）
+    blocked = _blocked_by_modal(receiver_now)
+    if blocked is not None:
+        return refused(blocked)
     result: dict[str, Any] = {
         "success": True,
         "target": ui_tools._widget_summary(receiver_now),
@@ -285,11 +332,16 @@ def press_key(params: dict, iface: Any = None) -> dict:
         result["queued"] = True
         return result
     failed = send()
+    if secret_field[0]:
+        # 打った文字を、操作の記録が伏せる（action_log.redact_secret_value）
+        (result if failed is None else failed)["masked"] = True
     if failed is not None:
         return failed
-    if isinstance(target_spec, dict):
+    if warning:
+        result["warning"] = warning[0]
+    if target_spec != "focus":
         # 人の道で窓をアクティブにした。press は戻さない（ADR-0007 D8）
-        active = QApplication.activeWindow()
+        active = real(QApplication.activeWindow())
         if active is not None:
             result["active_window"] = {
                 **ui_tools._widget_summary(active),
@@ -298,15 +350,160 @@ def press_key(params: dict, iface: Any = None) -> dict:
     return result
 
 
+def _activate_for_shortcuts(canvas: Any) -> str | None:
+    """ショートカットが効くように、キャンバスの窓を Qt の中でアクティブにする。
+
+    Qt は、アクティブな窓が無いか別の窓だと、その窓のショートカットを動かさない
+    （``qWidgetShortcutContextMatcher``）。QGIS が後ろにあると、Ctrl+Z などがキャンバスに
+    届くだけで終わる。キャンバスの上の数値の欄などからフォーカスを奪わないように、
+    フォーカスは移さない。できなければ、その理由を返す（キーは送れるので失敗にしない）。
+    """
+    window = canvas.window()
+    if QApplication.activePopupWidget() is not None:
+        return "a popup is open, so shortcuts of the window do not fire; close the popup first"
+    if window.isVisible():
+        try:
+            ui_tools.activate_window(canvas)
+        except ui_tools.WindowActivationUnavailable as exc:
+            return f"shortcuts do not fire, because the window could not be made active: {exc}"
+        if real(QApplication.activeWindow()) is window:
+            return None
+    return "shortcuts do not fire, because the window of the canvas could not be made active"
+
+
+def _set_modifiers(modifiers: Any) -> None:
+    """Qt のグローバルな修飾キーを ``modifiers`` にする。
+
+    書く API は無いので、Qt が KeyPress の修飾キーを書くことを使い、どの画面にも出ない
+    部品へ、キーの無い（``Key_unknown``。ショートカットにもならない）KeyPress を送る。
+    """
+    _send_key(QWidget(), QEvent.Type.KeyPress, Qt.Key.Key_unknown, modifiers, "")
+
+
+def _send_key(receiver: Any, kind: Any, key: int, modifiers: Any, text: str) -> None:
+    QApplication.sendEvent(receiver, QKeyEvent(kind, key, modifiers, text))
+
+
+@contextmanager
+def _modifiers_given_back(modifiers: Any) -> Iterator[None]:
+    """この中で送る ``modifiers`` 付きの KeyPress のあと、グローバルな状態を元に戻す。
+
+    送った部品が消えても戻す。キーが ``exec()`` の窓を開くと、閉じるまで抜けないので、
+    その窓のイベントループの中で先に戻す（窓のボタンが「押しながら」にならないように）。
+    その間に本物の入力などで変わっていれば、触らない。
+    """
+    before = QApplication.keyboardModifiers()
+    pending = [before != modifiers]
+
+    def give_back() -> None:
+        if pending[0]:
+            pending[0] = False
+            if QApplication.keyboardModifiers() == modifiers:
+                _set_modifiers(before)
+
+    if pending[0]:
+        QTimer.singleShot(0, give_back)
+    try:
+        yield
+    finally:
+        give_back()
+
+
+def _let_go(key: int) -> None:
+    """``action="press"`` で押したままのキーを離したことにし、修飾キーを戻す。"""
+    modifiers = _held_keys.pop(key, None)
+    if modifiers is None or QApplication.keyboardModifiers() != modifiers:
+        return  # 押したままでないか、あとから変わっている
+    after = list(_held_keys.values())[-1] if _held_keys else _before_hold
+    if after != modifiers:
+        _set_modifiers(after)
+
+
 def _focus_within(widget: Any) -> Any:
     """押したあとにキーを受ける部品：フォーカスが ``widget`` の中にあればその部品。
 
     フォーカスを受けない部品（``NoFocus``）なら ``widget`` 自身に送る（これまでどおり）。
     """
-    focus = QApplication.focusWidget()
+    focus = real(QApplication.focusWidget())
     if focus is not None and (focus is widget or widget.isAncestorOf(focus)):
         return focus
     return widget
+
+
+def _blocked_by_modal(widget: Any) -> dict | None:
+    """``widget`` がモーダルの窓の裏にあれば、``click`` などと同じ ``widget_covered``。
+
+    イベントを直接送るので、Qt はモーダルの裏の部品にも届けてしまう。モーダルの中の
+    キャンバスは断らない。
+    """
+    if ui_tools._is_not_covered_by_modal(widget):
+        return None
+    return ui_tools._blocked(widget, "press")
+
+
+def _send_keys(
+    receiver: Any,
+    strokes: list[tuple[int, str, Any]],
+    action: str,
+    secret_field: list[bool],
+    *,
+    follows_focus: bool,
+) -> dict | None:
+    """キーを順に送る。途中で送れなくなったら失敗の dict（``keys_sent`` 付き）。
+
+    ``follows_focus`` なら、2 つ目からは 1 つごとに今のフォーカスのある部品へ送る。
+    受けた部品にパスワード欄があれば ``secret_field[0]`` を True にする。修飾キーは
+    1 つごとに元へ戻し、``action="press"`` のときだけ、離すまで残す。
+    """
+    global _before_hold
+    gone = [False]
+
+    def on_destroyed(*_: Any) -> None:
+        gone[0] = True
+
+    for sent, (key, key_text, key_modifiers) in enumerate(strokes):
+        failure = None
+        if sent and follows_focus:
+            focus = real(QApplication.focusWidget())
+            if focus is None:
+                failure = _no_focus_widget()
+            else:
+                receiver = focus
+        elif gone[0]:
+            failure = {
+                "success": False,
+                "error": "widget_gone",
+                "message": "the widget was deleted while the keys were being typed",
+            }
+        if failure is None and sent:
+            failure = _blocked_by_modal(receiver)  # 前のキーがモーダルを開いた
+        if failure is not None:
+            return {**failure, "keys_sent": sent}
+
+        # キーを受けた部品が消えることがある（Return で閉じる窓など）。C++ 側で作られた
+        # 部品は、消えても PyQt の wrapper が気付かず、触ると落ちるので destroyed で見る
+        gone[0] = False
+        secret_field[0] = secret_field[0] or ui_tools._is_secret_widget(receiver)
+        connection = receiver.destroyed.connect(on_destroyed)
+        stroke = (key, key_modifiers, key_text)
+        if action == "tap":
+            with _modifiers_given_back(key_modifiers):
+                _send_key(receiver, QEvent.Type.KeyPress, *stroke)
+                if not gone[0]:
+                    _send_key(receiver, QEvent.Type.KeyRelease, *stroke)
+        elif action == "press":
+            if not _held_keys:
+                _before_hold = QApplication.keyboardModifiers()
+            _held_keys[key] = key_modifiers
+            _send_key(receiver, QEvent.Type.KeyPress, *stroke)
+            if gone[0]:
+                _let_go(key)  # 受けた部品が消えた。離す相手がもう無い
+        else:
+            _send_key(receiver, QEvent.Type.KeyRelease, *stroke)
+            _let_go(key)
+        if not gone[0]:
+            QObject.disconnect(connection)
+    return None
 
 
 def _no_focus_widget() -> dict:
@@ -336,11 +533,16 @@ def _resolve_canvas(selector: Any, iface: Any) -> tuple[Any, dict | None]:
             return None, _invalid_argument("canvas must be a selector dict")
         widget, diagnostics = ui_tools._find_widget({"scope": "any", **selector})
         if widget is None:
-            return None, {
+            failure = {
                 "success": False,
                 "error": "canvas_not_found",
                 "diagnostics": diagnostics,
             }
+            if diagnostics.get("reason") == "invalid_selector":
+                # selector の書き間違い。待っても直らないので、「無い」と分ける
+                failure["error"] = "invalid_selector"
+                failure["message"] = diagnostics.get("message")
+            return None, failure
         if not isinstance(widget, _map_canvas_class()):
             return None, {
                 "success": False,
@@ -489,7 +691,8 @@ def _send_mouse(
     elif action == "drag":
         move(first)
         press(first)
-        for start, end in zip(pixels, pixels[1:], strict=False):
+        for n in range(1, len(pixels)):
+            start, end = pixels[n - 1], pixels[n]
             for i in range(1, steps + 1):
                 t = i / (steps + 1)
                 move(
@@ -528,9 +731,9 @@ def _resolve_key_target(spec: Any, canvas_selector: Any, iface: Any) -> tuple[An
     if spec == "canvas":
         return _resolve_canvas(canvas_selector, iface)
     if spec == "focus":
-        if QApplication.focusWidget() is None:
+        if real(QApplication.focusWidget()) is None:
             return None, _no_focus_widget()
-        return QApplication.focusWidget, None
+        return lambda: real(QApplication.focusWidget()), None
     if isinstance(spec, dict):
         widget, error = ui_tools._resolve_actionable_widget(spec, operation="press")
         if error is not None:
@@ -615,6 +818,8 @@ def _as_point(raw: Any) -> tuple[float, float] | None:
     if isinstance(x, bool) or isinstance(y, bool):
         return None
     if not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
+        return None
+    if not math.isfinite(x) or not math.isfinite(y):
         return None
     return float(x), float(y)
 

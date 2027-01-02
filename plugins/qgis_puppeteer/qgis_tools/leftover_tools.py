@@ -15,6 +15,9 @@ from typing import Any
 
 from qgis.PyQt.QtWidgets import QApplication, QDialog
 
+from qgis_puppeteer.qgis_tools.qt_objects import real
+from qgis_puppeteer.qgis_tools.source_secrets import mask_secrets
+
 ITEMS = (
     "dialogs",
     "popup",
@@ -86,11 +89,11 @@ def _dialogs() -> list[dict]:
         return []
     found: list[dict] = []
     seen: set[int] = set()
-    modal = QApplication.activeModalWidget()
+    modal = real(QApplication.activeModalWidget())
     if modal is not None:
         found.append(_window(modal, modal=True))
         seen.add(id(modal))
-    for top in QApplication.topLevelWidgets():
+    for top in map(real, QApplication.topLevelWidgets()):
         if id(top) in seen or not isinstance(top, QDialog) or not top.isVisible():
             continue
         found.append(_window(top, modal=top.isModal()))
@@ -98,7 +101,7 @@ def _dialogs() -> list[dict]:
 
 
 def _popup() -> dict | None:
-    popup = QApplication.activePopupWidget()
+    popup = real(QApplication.activePopupWidget())
     if popup is None:
         return None
     info = {"class": type(popup).__name__, "object_name": popup.objectName()}
@@ -251,8 +254,8 @@ def _message_bar(iface: Any) -> list[dict]:
         found.append(
             {
                 "level": level,
-                "title": item.title(),
-                "text": item.text(),
+                "title": mask_secrets(item.title()),
+                "text": mask_secrets(item.text()),
                 "duration": int(item.duration()),
             }
         )

@@ -22,7 +22,7 @@ QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 QtGui = pytest.importorskip("qgis.PyQt.QtGui")
 
 from qgis_puppeteer.qgis_tools import exception_recorder  # noqa: E402
-from qgis_puppeteer.qgis_tools.ui_tools import set_value  # noqa: E402
+from qgis_puppeteer.qgis_tools.ui_tools import _populate_widget_value, set_value  # noqa: E402
 
 QApplication = QtWidgets.QApplication
 
@@ -117,12 +117,15 @@ def test_date_and_time_editors_take_their_own_form(
     host: Any, make: Any, value: str, after: str
 ) -> None:
     """QDateEdit / QTimeEdit は QDateTimeEdit の下位クラスで、日時の形で読んでいた。"""
-    _add(host, make())
+    widget = _add(host, make())
 
     result = _set(value)
 
     assert result["success"] is True
     assert result["value_after"] == after
+    shown: dict[str, Any] = {}
+    _populate_widget_value(widget, shown)
+    assert shown["value"] == after
 
 
 @pytest.mark.parametrize(
