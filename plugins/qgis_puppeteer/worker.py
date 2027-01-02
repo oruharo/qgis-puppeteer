@@ -341,11 +341,15 @@ class Worker(QObject):
             self.hub_startup_failed.emit(str(e))
             return None
 
-    def disconnect_from_hub(self, *, send_bye: bool = True) -> None:
+    def disconnect_from_hub(self, *, send_bye: bool = True, let_hub_close: bool = False) -> None:
         """Hub から明示的に切断する。
 
         send_bye=True なら登録済みの場合に bye を送る（Hub は grace を経ずに
         即エントリ削除）。auto-reconnect はキャンセルされる。
+
+        let_hub_close=True なら、bye を送ったあとの接続は、bye を読んだ Hub に閉じて
+        もらう。Qt 5 の close() はその場でソケットを閉じる。まだ読んでいないメッセージが
+        あると OS が接続を強制的に切り、Hub は bye を読めず、QGIS が落ちたとみなす。
         """
         self._closing = True
         self._reconnect_timer.stop()
@@ -356,6 +360,9 @@ class Worker(QObject):
             if bye is not None:
                 try:
                     self._ws.sendTextMessage(encode_message(bye))
+                    self._ws.flush()  # QGIS がこのまま終わっても、Hub に届くように
+                    if let_hub_close:
+                        return
                 except Exception:
                     logger.debug("Failed to send bye", exc_info=True)
 
@@ -457,6 +464,8 @@ class Worker(QObject):
                 # 載る）か、もう切れている。どちらも実行しない
                 logger.warning("Ignoring a request before registration; closing the connection")
                 self._ws.close()
+                return
+            if self._closing:  # bye を送った。Hub が、送り主に切れたことを知らせる
                 return
             self._waiting.append(msg)
             if self._running:
@@ -656,6 +665,7 @@ class Worker(QObject):
             text = encode_message(_too_large_response(req, size))
         try:
             self._ws.sendTextMessage(text)
+            self._ws.flush()  # 命令が QGIS の終了を積んでいても、返事は先に送り出す
         except Exception:
             logger.exception("Failed to send response for %s", req.command)
 

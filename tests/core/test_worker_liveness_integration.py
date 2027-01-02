@@ -231,6 +231,37 @@ class TestProjectAndDisconnect:
             assert _spin_until(app, lambda: not worker.is_registered, timeout=3.0)
             assert _client_result(app, _list(include_disconnected=True)) == []
 
+    def test_a_command_on_its_way_does_not_hide_the_bye(self) -> None:
+        """QGIS の終わり際に届いた命令は動かさず、QGIS は落ちたことにしない。
+
+        Qt 5 で先に閉じると、読んでいない命令のせいで接続が強制的に切れ、bye が届かない。
+        """
+        with _hub_subprocess(_get_free_port()):
+            app = _qapp()
+            ran: list[object] = []
+            errors: list[RequestError] = []
+            worker = Worker(pid=9106, label="e2e-quit")
+            worker.register_handler("x.late", ran.append)
+            worker.connect_to_hub()
+            assert _spin_until(app, lambda: worker.is_registered, timeout=5.0)
+
+            async def call() -> None:
+                async with AutomationClient() as client:
+                    try:
+                        await client.call("x.late", {}, instance="e2e-quit", timeout_s=5)
+                    except RequestError as e:
+                        errors.append(e)
+
+            caller = threading.Thread(target=lambda: asyncio.run(call()))
+            caller.start()
+            time.sleep(0.7)  # イベントループを回さないので、命令は届いたまま読まれない
+            worker.disconnect_from_hub(let_hub_close=True)
+            assert _spin_until(app, lambda: not worker.is_registered, timeout=3.0)
+            caller.join(timeout=5)
+            assert [e.code for e in errors] == [ErrorCode.INSTANCE_LOST]
+            assert ran == []
+            assert _client_result(app, _list(include_disconnected=True)) == []
+
     def test_dropped_worker_is_reported_disconnected_with_grace(self) -> None:
         """bye 無しで切れた Worker は not_found ではなく disconnected。"""
         port = _get_free_port()

@@ -322,8 +322,20 @@ QGIS を終了する操作の後で `qgis.wait_for_exit()` を呼ぶと、QGIS �
 `fresh_qgis` と組み合わせると、ほかのテストに影響しない。
 
 ```python
+import time
+
+import pytest
+
+ACTIVE_TASKS = """
+from qgis.core import QgsApplication
+_result = QgsApplication.taskManager().countActiveTasks()
+"""
+
+
 @pytest.mark.fresh_qgis
 def test_exit(qgis):
+    while qgis.execute_python(ACTIVE_TASKS):  # 起動の直後に動いているタスクが終わるまで待つ
+        time.sleep(0.5)
     qgis.execute_python("""
 from qgis.PyQt.QtCore import QTimer
 QTimer.singleShot(0, iface.actionExit().trigger)
@@ -331,8 +343,10 @@ QTimer.singleShot(0, iface.actionExit().trigger)
     qgis.wait_for_exit(timeout_s=30)
 ```
 
-- QGIS が終了の確認を出すと、答えるまで終わらない。QGIS 4 は、起動の直後に「実行中のタスク」の確認を出すことが
-  ある。[dialog handler](dialogs-and-map.md#dialog-handler) で答える。
+- タスクが動いている間に終了しようとすると、QGIS は確認を出し、終了しない。QGIS 4 は起動の直後に
+  フォントを入れるタスクを動かすので、例ではタスクが終わるのを待っている。確認に「はい」と答えても
+  タスクを取り消すだけで、もう一度終了の操作が要る。
+- 保存の確認など、ほかの確認が出るなら、[dialog handler](dialogs-and-map.md#dialog-handler) で答える。
 - 時間内に終わらなければ `TimeoutError` になる。`wait_for_exit()` は、QGIS に終了を頼まない。
 - session の QGIS を終了したときは、続けて使う前に `qgis_process.restart()` を呼ぶ。
 - pytest が起こしていない QGIS（dev モードなど）では `RuntimeError` になる。

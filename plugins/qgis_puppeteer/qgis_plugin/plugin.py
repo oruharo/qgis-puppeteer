@@ -553,16 +553,20 @@ class QgisPuppeteerPlugin:
             return
         worker = self._worker  # loop.quit 接続用に参照を保持
         loop = QEventLoop()
+        gone: list[bool] = []
 
         def _quit_on_unregistered() -> None:
-            if loop.isRunning():
-                loop.quit()
+            gone.append(True)
+            loop.quit()
 
         worker.unregistered.connect(_quit_on_unregistered)
         try:
-            worker.disconnect_from_hub(send_bye=True)
-            QTimer.singleShot(500, loop.quit)
-            loop.exec()
+            worker.disconnect_from_hub(send_bye=True, let_hub_close=True)
+            if not gone:
+                QTimer.singleShot(500, loop.quit)
+                loop.exec()
+            if not gone:  # Hub が閉じてくれなかった
+                worker.disconnect_from_hub(send_bye=False)
         finally:
             # pragma: no cover — 既に切断済み
             with contextlib.suppress(TypeError, RuntimeError):
