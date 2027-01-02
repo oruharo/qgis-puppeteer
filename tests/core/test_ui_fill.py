@@ -322,3 +322,23 @@ def test_a_table_cell_is_edited_by_double_click_and_fill(host: Any) -> None:
     assert result["success"] is True, result
     assert table.item(0, 0).text() == "大通り東"
     assert len(changed) == 1
+
+
+@pytest.mark.parametrize("put", [fill, set_value])
+@pytest.mark.parametrize("make", [QtWidgets.QPlainTextEdit, QtWidgets.QTextEdit])
+@pytest.mark.parametrize("text", ["a\r\nb", "a\rb", "a\u00a0b", "a\u2028b"])
+def test_a_long_text_that_qt_reads_back_in_its_own_form(
+    host: Any, put: Any, make: Any, text: str
+) -> None:
+    _add(host, make())
+    result = put({"object_name": "field", "root_object_name": "host"}, text)
+    assert result["success"] is True, result
+
+
+@pytest.mark.parametrize("put", [fill, set_value])
+def test_a_rounding_error_is_the_same_number(host: Any, put: Any) -> None:
+    _add(host, QtWidgets.QDoubleSpinBox())
+    selector = {"object_name": "field", "root_object_name": "host"}
+    assert put(selector, 0.1 + 0.2)["success"] is True
+    # 欄の桁で丸まったのは、頼んだ値と違う
+    assert put(selector, 1.234)["error"] == "value_not_applied"

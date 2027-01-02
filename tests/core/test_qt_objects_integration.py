@@ -93,3 +93,15 @@ def test_a_widget_whose_class_was_replaced_in_python_is_kept(window: Any) -> Non
         assert button.text()
         assert button.hello() == "hello"
     assert children(window, QtWidgets.QPushButton) == mine
+
+
+def test_the_windows_that_an_mdi_area_makes_are_kept(app: Any) -> None:
+    """Qt の中だけのクラスは ``inherits("QWidget")`` が False でも、生きている部品。"""
+    area = QtWidgets.QMdiArea()
+    area.addSubWindow(QtWidgets.QLabel("x"))
+    area.show()
+    app.processEvents()
+    windows = app.topLevelWidgets()
+    assert any(w.metaObject().className().startswith("QMdi::") for w in windows)
+    assert all(isinstance(real(w), QtWidgets.QWidget) for w in windows)
+    area.close()

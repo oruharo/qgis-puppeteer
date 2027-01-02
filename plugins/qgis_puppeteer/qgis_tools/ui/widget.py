@@ -34,7 +34,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from qgis_puppeteer.qgis_tools.qt_objects import children
+from qgis_puppeteer.qgis_tools.qt_objects import children, real
 from qgis_puppeteer.qgis_tools.ui.convert import DATE_FORMAT, DATETIME_FORMAT, TIME_FORMAT
 from qgis_puppeteer.qgis_tools.widget_role import widget_role
 
@@ -84,6 +84,38 @@ def list_row_hidden(view: Any, row: int, root: Any) -> bool:
     if isinstance(view, (QListView, QTableView)):
         return bool(view.isRowHidden(row))
     return False
+
+
+def row_hidden(view: Any, row: int, root: Any) -> bool:
+    """``setRowHidden`` で隠した行か。分からなければ False。"""
+    try:
+        return list_row_hidden(view, row, root)
+    except Exception:  # noqa: BLE001 - 隠しの判定に失敗しても選べる方に倒す
+        return False
+
+
+def row_counts(view: Any, root: Any) -> dict[str, Any]:
+    """``root`` の下の行の数。
+
+    - ``row_count``: 全部の行（隠した行も入る）
+    - ``visible_row_count``: 隠した行があるときだけ。隠していない行の数
+    - ``more_rows: True``: モデルがまだ読んでいない行がある（数は、読んだ分だけ）
+    """
+    model = view.model()
+    total = model.rowCount(root)
+    counts: dict[str, Any] = {"row_count": total}
+    try:
+        if isinstance(view, QTableView):
+            hidden = view.verticalHeader().hiddenSectionCount()
+        else:
+            hidden = sum(row_hidden(view, row, root) for row in range(total))
+        if hidden:
+            counts["visible_row_count"] = total - hidden
+        if model.canFetchMore(root):
+            counts["more_rows"] = True
+    except Exception:  # noqa: BLE001 - 補助の数なので、読めなければ出さない
+        logger.debug("Could not count the hidden or unloaded rows", exc_info=True)
+    return counts
 
 
 def date_time_kind(widget: Any) -> str:
@@ -190,11 +222,10 @@ def value_fields(widget: Any) -> dict[str, Any]:
     """
     fields: dict[str, Any] = {}
     if isinstance(widget, QAbstractItemView) and widget.model() is not None:
-        fields["row_count"] = widget.model().rowCount(widget.rootIndex())
+        fields |= row_counts(widget, widget.rootIndex())
     if is_secret_widget(widget):
         return {**fields, "masked": True}
-    is_long_text = isinstance(widget, (QPlainTextEdit, QTextEdit))
-    text = widget.toPlainText() if is_long_text else text_of(widget)
+    text = search_text(widget)
     if text is not None:
         fields["text"] = text
     if isinstance(widget, (QAbstractButton, QGroupBox, QAction)) and widget.isCheckable():
@@ -300,11 +331,27 @@ _SECRET_FIELDS: dict[str, frozenset[str]] = {
 _SECRET_NAMES = frozenset().union(*_SECRET_FIELDS.values())
 
 
+# 伏せ字の欄に付ける印（Qt の動的プロパティ）。部品と一緒に消え、wrapper が替わっても残る
+_WAS_HIDDEN = "_qpuppeteer_was_hidden"
+
+
+def remember_secret_fields(window: QWidget) -> None:
+    """``window`` の中の伏せ字の欄を覚える。操作の前に呼ぶ。
+
+    「表示する」のボタンやチェックを押すと ``echoMode`` が ``Normal`` になり、そのあとでは
+    ふつうの欄と見分けられない。
+    """
+    for field in map(real, window.findChildren(QLineEdit)):
+        is_secret_widget(field)
+
+
 def is_secret_widget(widget: Any) -> bool:
     """秘密の欄か（文字を外に出してはいけない欄か）。
 
     - ``echoMode`` が ``Normal`` 以外（``Password`` / ``PasswordEchoOnEdit`` / ``NoEcho``）の
       ``QLineEdit``
+    - 前に見たときに伏せ字だった ``QLineEdit``。「表示する」で ``Normal`` に替える画面がある
+      （:func:`remember_secret_fields`）
     - ``QgsPasswordLineEdit``。目のボタンで ``Normal`` に切り替えられるので、型で判定する
     - QGIS の画面で、伏せ字にならない部品に秘密を出す欄（``_SECRET_FIELDS``）と、その中の
       部品（表のセルに開いた編集の欄など）
@@ -317,6 +364,9 @@ def is_secret_widget(widget: Any) -> bool:
             return True
         try:
             if widget.echoMode() != QLineEdit.EchoMode.Normal:
+                widget.setProperty(_WAS_HIDDEN, True)
+                return True
+            if widget.property(_WAS_HIDDEN):
                 return True
         except Exception:  # noqa: BLE001 - 判定できなければ伏せる側に倒す
             return True
@@ -359,6 +409,16 @@ def text_of(widget: Any) -> str | None:
         except TypeError:
             return None
     return None
+
+
+def search_text(widget: Any) -> str | None:
+    """selector の ``text`` / ``text_contains`` / ``text_re`` が見る文字。snapshot にも出す。
+
+    :func:`text_of` に、文章の欄の中身を足したもの（要約には長いので入れない）。
+    """
+    if isinstance(widget, (QPlainTextEdit, QTextEdit)):
+        return None if is_secret_widget(widget) else widget.toPlainText()
+    return text_of(widget)
 
 
 def widget_summary(widget: Any) -> dict:

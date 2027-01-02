@@ -18,6 +18,7 @@ from qgis_puppeteer.errors import failure, is_failure
 from qgis_puppeteer.qgis_tools.qt_objects import real
 from qgis_puppeteer.qgis_tools.ui.find import (
     find_widget,
+    front_window,
     is_not_covered_by_modal,
 )
 from qgis_puppeteer.qgis_tools.ui.widget import (
@@ -27,6 +28,7 @@ from qgis_puppeteer.qgis_tools.ui.widget import (
     file_widget_read_only,
     is_file_widget,
     is_secret_widget,
+    remember_secret_fields,
     widget_summary,
 )
 
@@ -105,6 +107,10 @@ def blocked_result(widget: Any, operation: str) -> dict | None:
     呼ぶ（前に積んだ処理が ``exec()`` のダイアログを開いていることがある）。
     満たしていれば None。
     """
+    if operation != "read":
+        window = widget.window() if isinstance(widget, QWidget) else front_window()
+        if window is not None:
+            remember_secret_fields(window)  # これから「表示する」を押すのかもしれない
     state = actionability(widget)
     for name in REQUIREMENTS[operation]:
         if state[name]:

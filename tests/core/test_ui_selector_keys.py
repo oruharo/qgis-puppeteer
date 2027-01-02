@@ -295,3 +295,52 @@ def test_object_name_re_picks_a_widget_by_part_of_its_name(dialog: Any) -> None:
     """#39"""
     assert _name({"class": "QPushButton", "object_name_re": r"^del"}) == "delete"
     assert _name({"class": "QPushButton", "object_name_re": r"^nothing"}) is None
+
+
+def test_text_and_text_contains_see_the_same_text(dialog: Any) -> None:
+    """snapshot に出る文字と、``text`` / ``text_contains`` が見る文字は同じ。"""
+    note, spin = QtWidgets.QPlainTextEdit("一行目\n二行目"), QtWidgets.QSpinBox()
+    spin.setSuffix(" m")
+    spin.setValue(5)
+    for name, widget in (("note", note), ("spin", spin)):
+        widget.setObjectName(name)
+        dialog.layout().addWidget(widget)
+    QApplication.processEvents()
+    for name, whole, part in (("note", "一行目\n二行目", "二行"), ("spin", "5 m", "5 m")):
+        widget = dialog.findChild(QtWidgets.QWidget, name)
+        assert describe_widget(widget, 0, True)["text"] == whole
+        # スピンボックスの中の欄も同じ文字を持つ
+        keys = {"class": type(widget).__name__}
+        assert _name({**keys, "text": whole}) == name
+        assert _name({**keys, "text_contains": part}) == name
+
+
+def test_a_label_outside_the_parent_locator_counts(dialog: Any) -> None:
+    label, group = QtWidgets.QLabel("名前", dialog), QtWidgets.QGroupBox("枠", dialog)
+    group.setObjectName("group")
+    field = QtWidgets.QLineEdit(group)
+    field.setObjectName("field")
+    label.setBuddy(field)
+    dialog.layout().addWidget(label)
+    dialog.layout().addWidget(group)
+    QApplication.processEvents()
+    parent = {"scope": "any", "object_name": "group"}
+    widget, _ = find_widget({"_scope_chain": [parent], "label": "名前"})
+    assert widget is field
+
+
+def test_menu_items_are_matched_by_their_state(app: Any) -> None:
+    menu = QtWidgets.QMenu()
+    try:
+        for text, checked in (("表示", True), ("固定", False)):
+            action = menu.addAction(text)
+            action.setCheckable(True)
+            action.setChecked(checked)
+        menu.popup(QtCore.QPoint(0, 0))
+        found, diagnostics = find_widget(
+            {"scope": "popup", "class": "QAction", "attr": {"checked": True, "visible": True}}
+        )
+        assert found is not None, diagnostics
+        assert found.text() == "表示"
+    finally:
+        menu.close()

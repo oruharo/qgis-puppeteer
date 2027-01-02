@@ -15,6 +15,8 @@ Python の側からは見分けられない。
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import lru_cache
 from typing import Any
 
@@ -45,7 +47,7 @@ def real(obj: Any) -> Any:
             return obj
         # staticMetaObject は、Q_OBJECT の無いクラスでは基底のもの。クラス名で比べるより確か
         static = bound.staticMetaObject.className()
-        if obj.inherits(static):
+        if _is_kind_of(obj, static):
             # アプリが Python のクラスに差し替えた部品は、そのまま返す
             return _as_derived(obj, static) if bound is type(obj) else obj
         address: Any = sip.unwrapinstance(obj)
@@ -55,6 +57,25 @@ def real(obj: Any) -> Any:
         base: Any = QObject  # sip が、そこから今の部品の型を見つける
         obj = sip.wrapinstance(address, base)
     return obj
+
+
+def _is_kind_of(obj: Any, name: str) -> bool:
+    """``obj`` が今、``name`` のクラスかその下位のものか。
+
+    ``inherits()`` は、Qt の中だけで使うクラス（``QMdiArea`` が作る
+    ``QMdi::ControlLabel`` など）では、基底の名前でも False を返すことがある。
+    """
+    if obj.inherits(name):
+        return True
+    meta = obj.metaObject()
+    while meta is not None:
+        try:
+            if meta.className() == name:
+                return True
+        except UnicodeDecodeError:  # 日本語の名前の、Python のクラス
+            pass
+        meta = meta.superClass()
+    return False
 
 
 def _bound_class(kind: type) -> Any:
@@ -128,6 +149,23 @@ def _pyqt_subclasses(kind: type) -> dict[str, type]:
             found[sub.__name__] = sub
             todo += type.__subclasses__(sub)
     return found
+
+
+@contextmanager
+def watching(obj: Any) -> Iterator[list[bool]]:
+    """この間に ``obj`` が消えたか（``[True]`` になる）。
+
+    C++ が作った部品は、消えても wrapper が気付かず、触ると落ちるので ``destroyed`` で見る。
+    """
+    from qgis.PyQt.QtCore import QObject
+
+    gone = [False]
+    connection = obj.destroyed.connect(lambda *_: gone.__setitem__(0, True))
+    try:
+        yield gone
+    finally:
+        if not gone[0]:
+            QObject.disconnect(connection)
 
 
 def children(parent: Any, kind: Any, name: str = "") -> list[Any]:

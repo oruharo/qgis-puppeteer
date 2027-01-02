@@ -11,13 +11,14 @@ from qgis.PyQt.QtWidgets import QAction, QApplication, QMenu, QWidget
 from qgis_puppeteer.qgis_tools.qt_objects import children, real
 from qgis_puppeteer.qgis_tools.ui.describe import (
     RECORD_KEYS,
-    action_record,
+    action_node,
+    action_widgets,
     buddy_label,
     build_buddy_label_map,
     live_record,
     qt_record,
 )
-from qgis_puppeteer.qgis_tools.ui.widget import text_of, title_of, walk_widgets, widget_summary
+from qgis_puppeteer.qgis_tools.ui.widget import search_text, title_of, walk_widgets, widget_summary
 from qgis_puppeteer.selector_match import (
     LIVE_ONLY_KEYS,
     MODAL_STACK_RE,
@@ -74,10 +75,10 @@ def _list_modal_stack() -> list[QWidget]:
 def is_not_covered_by_modal(widget: Any) -> bool:
     """active modal が存在する場合、widget がその子孫であれば「覆われていない」。
 
-    QAction は QWidget ツリーに乗らないので、ホストする QMenu/QToolBar の
-    上位を辿る。`find_widget` はそれらを root として返さないため、保守的に
-    「QAction は modal 配下にない限り常に not_covered=True」を返す（誤検知より
-    検出漏れを優先；操作実行時に Qt が disabled として弾く想定）。
+    QAction は QWidget ツリーに乗らないので、持ち主の部品（親をたどって最初の QWidget。
+    間に QActionGroup などがあることがある）と、載っている部品で見る。どれか 1 つでも
+    覆われていなければ、人はそこから選べる。どこにも載っていなければ、モーダルの前では
+    選べない。
     """
     app = QApplication.instance()
     if app is None:
@@ -86,14 +87,14 @@ def is_not_covered_by_modal(widget: Any) -> bool:
     if modal is None:
         return True
 
-    # QAction の場合は parent() を辿って QWidget を探す。
     if isinstance(widget, QAction):
-        host = widget.parent()
-        if not isinstance(host, QWidget):
-            return True
-        widget_for_check: QWidget = host
-    elif isinstance(widget, QWidget):
-        widget_for_check = widget
+        owner = widget.parent()
+        while owner is not None and not isinstance(owner, QWidget):
+            owner = owner.parent()
+        places = [*([real(owner)] if owner is not None else []), *action_widgets(widget)]
+        return any(is_not_covered_by_modal(place) for place in places)
+    if isinstance(widget, QWidget):
+        widget_for_check: QWidget = widget
     else:
         return True
 
@@ -348,10 +349,8 @@ def collect_candidates(roots: list[QWidget], selector: dict) -> list[QWidget | Q
                 continue
             if object_name is not None and widget.objectName() != object_name:
                 continue
-            if text is not None:
-                widget_text = text_of(widget)
-                if widget_text != text:
-                    continue
+            if text is not None and search_text(widget) != text:
+                continue
             if title is not None and title_of(widget) != title:
                 continue
             if placeholder is not None:
@@ -366,7 +365,9 @@ def collect_candidates(roots: list[QWidget], selector: dict) -> list[QWidget | Q
                     continue
             if label_text is not None:
                 if buddy_map is None:
-                    buddy_map = build_buddy_label_map(roots)
+                    # ラベルは、探す部品（Locator の親）の外にあることもある
+                    windows = {id(root.window()): root.window() for root in roots}
+                    buddy_map = build_buddy_label_map(list(windows.values()))
                 if buddy_label(buddy_map, widget) != label_text:
                     continue
             if extended and not record_matches_selector(live_record(widget), extended):
@@ -403,7 +404,7 @@ def collect_candidates(roots: list[QWidget], selector: dict) -> list[QWidget | Q
                         continue
                 if class_name is not None and class_name != "QAction":
                     continue
-                if extended and not record_matches_selector(action_record(action), extended):
+                if extended and not record_matches_selector(action_node(action), extended):
                     continue
                 if live_only and not record_matches_selector(qt_record(action), live_only):
                     continue

@@ -20,7 +20,7 @@ QtWidgets = pytest.importorskip("qgis.PyQt.QtWidgets")
 QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 
 from qgis_puppeteer.qgis_tools import exception_recorder  # noqa: E402
-from qgis_puppeteer.qgis_tools.ui import click_widget, select  # noqa: E402
+from qgis_puppeteer.qgis_tools.ui import click_widget, is_not_covered_by_modal, select  # noqa: E402
 
 QApplication = QtWidgets.QApplication
 Qt = QtCore.Qt
@@ -112,4 +112,71 @@ def test_a_widget_without_click_under_another_widget_is_point_covered(host: Any)
     result = click_widget(_sel("pad"))
 
     assert result["error"] == "point_covered"
+    assert pad.pressed == []
+
+
+def test_a_button_that_only_opens_a_menu_does_not_run_its_action(host: Any) -> None:
+    """``click()`` だと、メニューを閉じたあとに ``defaultAction`` も動く。"""
+    ran: list[bool] = []
+    button = _add(host, QtWidgets.QToolButton(), "tool")
+    action = QtWidgets.QAction("既定", button)
+    action.triggered.connect(lambda *_: ran.append(True))
+    menu = QtWidgets.QMenu(button)
+    menu.addAction("項目")
+    button.setMenu(menu)
+    button.setDefaultAction(action)
+    button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+    opened: list[bool] = []
+
+    def close_menu() -> None:
+        opened.append(menu.isVisible())
+        menu.close()
+
+    QtCore.QTimer.singleShot(200, close_menu)
+    assert click_widget(_sel("tool"))["success"] is True
+    assert (opened, ran) == ([True], [])
+
+
+@pytest.mark.parametrize("owner", ["group", "object"])
+def test_an_action_behind_a_modal_is_covered_whoever_owns_it(host: Any, owner: str) -> None:
+    parent = QtWidgets.QActionGroup(host) if owner == "group" else QtCore.QObject()
+    action = QtWidgets.QAction("保存", parent)
+    action.setObjectName("save")
+    bar = QtWidgets.QToolBar(host)
+    bar.addAction(action)
+    host.layout().addWidget(bar)
+    dialog = QtWidgets.QDialog()
+    dialog.setModal(True)
+    dialog.show()
+    QApplication.processEvents()
+    try:
+        assert is_not_covered_by_modal(action) is False
+        inside = QtWidgets.QToolBar(dialog)
+        inside.addAction(action)  # モーダルの中からは選べる
+        assert is_not_covered_by_modal(action) is True
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+    assert is_not_covered_by_modal(action) is True
+
+
+def test_a_widget_deleted_when_it_takes_the_focus(host: Any) -> None:
+    """前の欄の確定で画面が作り直されると、押す部品がもう無い。"""
+    pad = _add(host, _Pad(), "pad")
+    pad.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+
+    class _Delete(QtCore.QObject):
+        def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 - Qt の名前
+            if event.type() == QtCore.QEvent.Type.FocusIn:
+                watched.removeEventFilter(self)
+                gone.append(True)
+                watched.destroyed.emit()
+            return False
+
+    gone: list[bool] = []
+    watcher = _Delete()
+    pad.installEventFilter(watcher)
+    result = click_widget(_sel("pad"))
+    assert gone == [True]
+    assert result["error"] == "widget_gone"
     assert pad.pressed == []

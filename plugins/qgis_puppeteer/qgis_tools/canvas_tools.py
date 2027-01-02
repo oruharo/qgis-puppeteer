@@ -38,11 +38,19 @@ from typing import Any
 
 from qgis.PyQt.QtCore import QEvent, QObject, QPoint, QPointF, Qt, QTimer
 from qgis.PyQt.QtGui import QKeyEvent, QMouseEvent, QWheelEvent
-from qgis.PyQt.QtWidgets import QApplication, QWidget
+from qgis.PyQt.QtWidgets import (
+    QAbstractSpinBox,
+    QAction,
+    QApplication,
+    QLineEdit,
+    QPlainTextEdit,
+    QTextEdit,
+    QWidget,
+)
 
 from qgis_puppeteer.errors import add_details, failure
 from qgis_puppeteer.qgis_tools import queued, ui
-from qgis_puppeteer.qgis_tools.qt_objects import real
+from qgis_puppeteer.qgis_tools.qt_objects import children, real
 
 logger = logging.getLogger("qgis_puppeteer.qgis_tools.canvas_tools")
 
@@ -296,7 +304,9 @@ def press_key(params: dict, iface: Any = None) -> dict:
         if isinstance(target_spec, dict):
             ui.reveal(receiver)
             ui.focus_like_a_click(receiver)
-            receiver = _focus_within(receiver)
+            receiver, unclear = _focus_within(receiver)
+            if unclear is not None:
+                return refused(unclear)
             # フォーカスを受けない部品なら、最後までその部品に送る
             follows_focus = real(QApplication.focusWidget()) is receiver
         return _send_keys(receiver, strokes, action, secret_field, follows_focus=follows_focus)
@@ -415,15 +425,49 @@ def _let_go(key: int) -> None:
         _set_modifiers(after)
 
 
-def _focus_within(widget: Any) -> Any:
+def _focus_within(widget: Any) -> tuple[Any, dict | None]:
     """押したあとにキーを受ける部品：フォーカスが ``widget`` の中にあればその部品。
 
-    フォーカスを受けない部品（``NoFocus``）なら ``widget`` 自身に送る（これまでどおり）。
+    ``QgsFileWidget`` のような複合部品は、自分ではフォーカスを受けない。本体に送っても
+    捨てられるので、中の入力欄が 1 つなら、人がその欄を押したのと同じくそこへ移す。
+    2 つ以上なら、どれか分からないので断る。1 つも無ければ（キーを自分で受ける部品が
+    ある）``widget`` 自身に送る。
     """
     focus = real(QApplication.focusWidget())
     if focus is not None and (focus is widget or widget.isAncestorOf(focus)):
-        return focus
-    return widget
+        return focus, None
+    if widget.focusProxy() is not None:
+        fields = [real(widget.focusProxy())]
+    else:
+        fields = _input_fields(widget)
+    if not fields:
+        return widget, None
+    if len(fields) > 1:
+        return None, failure(
+            "no_focus_widget",
+            "the widget does not take the keyboard focus, and several input fields are inside it",
+            hint="point the selector at the field",
+            candidates=[ui.widget_summary(field) for field in fields[:10]],
+            widget=ui.widget_summary(widget),
+        )
+    fields[0].setFocus(Qt.FocusReason.MouseFocusReason)
+    return fields[0], None
+
+
+def _input_fields(widget: Any) -> list[Any]:
+    """``widget`` の中の、人が打てる欄。スピンボックスなどの中の欄は数えない。"""
+    kinds = (QLineEdit, QPlainTextEdit, QTextEdit, QAbstractSpinBox)
+    found = [
+        field
+        for field in children(widget, QWidget)
+        if isinstance(field, kinds) and field.isVisibleTo(widget) and field.isEnabled()
+    ]
+    # isAncestorOf は、自分自身にも True を返す
+    return [
+        field
+        for field in found
+        if not any(other is not field and other.isAncestorOf(field) for other in found)
+    ]
 
 
 def _blocked_by_modal(widget: Any) -> dict | None:
@@ -719,6 +763,12 @@ def _resolve_key_target(spec: Any, canvas_selector: Any, iface: Any) -> tuple[An
         widget, error = ui.resolve_actionable_widget(spec, operation="press")
         if error is not None:
             return None, error
+        if isinstance(widget, QAction):
+            return None, failure(
+                "unsupported_widget_type",
+                "a menu item or action does not take keys; click it instead",
+                widget=ui.widget_summary(widget),
+            )
         return widget, None
     return None, _invalid_argument(f"target must be 'canvas', 'focus' or a selector, not {spec!r}")
 

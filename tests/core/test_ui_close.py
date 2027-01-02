@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -127,3 +128,62 @@ def test_the_main_window_is_not_closed(windows: list[Any]) -> None:
 
     assert result["error"] == "widget_not_closable"
     assert main.isVisible()
+
+
+def _main_window(windows: list[Any]) -> Any:
+    main = QtWidgets.QMainWindow()
+    windows.append(main)
+    return main
+
+
+def _close(title: str, main: Any) -> dict:
+    iface = SimpleNamespace(mainWindow=lambda: main)
+    return close_widget({"scope": "any", "title": title}, iface)
+
+
+def test_a_docked_panel_closes_itself(windows: list[Any]) -> None:
+    """窓はメインウィンドウだが、ドックには自分の × がある。"""
+    main = _main_window(windows)
+    dock = QtWidgets.QDockWidget("レイヤ", main)
+    main.addDockWidget(QtCore.Qt.DockWidgetArea.LeftDockWidgetArea, dock)
+    main.show()
+    QApplication.processEvents()
+
+    result = _close("レイヤ", main)
+    assert (result["success"], result["closed"]) == (True, True), result
+    assert (main.isVisible(), dock.isVisible()) == (True, False)
+
+
+def test_a_panel_without_a_close_button_is_refused(windows: list[Any]) -> None:
+    main = _main_window(windows)
+    dock = QtWidgets.QDockWidget("固定", main)
+    dock.setFeatures(QtWidgets.QDockWidget.DockWidgetFeature.DockWidgetMovable)
+    main.addDockWidget(QtCore.Qt.DockWidgetArea.LeftDockWidgetArea, dock)
+    main.show()
+    QApplication.processEvents()
+
+    assert _close("固定", main)["error"] == "widget_not_closable"
+    assert dock.isVisible()
+
+
+def test_an_mdi_sub_window_closes_itself(windows: list[Any]) -> None:
+    main = _main_window(windows)
+    area = QtWidgets.QMdiArea(main)
+    main.setCentralWidget(area)
+    sub = area.addSubWindow(QtWidgets.QLabel("x"))
+    sub.setWindowTitle("図 1")
+    main.show()
+    QApplication.processEvents()
+
+    assert _close("図 1", main)["closed"] is True
+    assert main.isVisible()
+
+
+def test_a_queued_close_does_not_touch_a_deleted_inner_widget(windows: list[Any], app: Any) -> None:
+    dlg = _dialog(windows, "検索")
+    assert close_widget({"scope": "any", "object_name": "ok"}, wait=False)["queued"] is True
+    dlg.findChild(QtWidgets.QPushButton).deleteLater()
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    app.processEvents()
+    assert not dlg.isVisible()
+    assert exception_recorder.get_recent() == []

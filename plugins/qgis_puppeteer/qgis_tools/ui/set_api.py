@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from typing import Any
 
@@ -45,6 +46,7 @@ from qgis_puppeteer.qgis_tools.ui.rows import (
     collapsed_ancestors,
     expand_ancestors,
     resolve_row,
+    scroll_to,
 )
 from qgis_puppeteer.qgis_tools.ui.state import disabled_row, enabled_cell, item_refused
 from qgis_puppeteer.qgis_tools.ui.widget import (
@@ -75,7 +77,11 @@ def prepare_widget_value(widget: Any, value: Any) -> dict:  # noqa: C901 - widge
         return {"apply": lambda: widget.setText(text), "expected": text}
     if isinstance(widget, (QPlainTextEdit, QTextEdit)):
         text = str(value)
-        return {"apply": lambda: widget.setPlainText(text), "expected": text}
+        return {
+            "apply": lambda: widget.setPlainText(text),
+            "expected": text,
+            "same": same_plain_text,
+        }
     if isinstance(widget, QComboBox):
         texts = [widget.itemText(i) for i in range(widget.count())]
         if is_index(value):
@@ -110,7 +116,11 @@ def prepare_widget_value(widget: Any, value: Any) -> dict:  # noqa: C901 - widge
         number = as_number(value, integer=integer)
         if number is None:
             return invalid_result(widget, value, "int" if integer else "float")
-        return {"apply": lambda: widget.setValue(number), "expected": number}
+        return {
+            "apply": lambda: widget.setValue(number),
+            "expected": number,
+            "same": same_number(widget),
+        }
     if isinstance(widget, QDateTimeEdit):
         return _prepare_date_time(widget, value)
     if isinstance(widget, QTabWidget):
@@ -192,6 +202,37 @@ def prepare_widget_value(widget: Any, value: Any) -> dict:  # noqa: C901 - widge
     return failure("unsupported_widget_type", widget=widget_summary(widget))
 
 
+def same_plain_text(after: Any, expected: Any) -> bool:
+    """文章の欄の読み直しが、入れた文字と同じか。
+
+    ``toPlainText()`` は、改行をどれも ``\\n`` に、改行しない空白をふつうの空白にして返す。
+    """
+    return _as_plain_text(after) == _as_plain_text(expected)
+
+
+def _as_plain_text(text: Any) -> str:
+    for given, returned in (
+        ("\r\n", "\n"),
+        ("\r", "\n"),
+        ("\u2028", "\n"),
+        ("\u2029", "\n"),
+        ("\u00a0", " "),
+    ):
+        text = str(text).replace(given, returned)
+    return text
+
+
+def same_number(widget: Any) -> Any:
+    """スピンボックスの読み直しの比べ方。
+
+    ``0.1 + 0.2`` のような計算の誤差は同じとみなす。欄の小数の桁で丸まった値
+    （2 桁の欄に 1.234）は、頼んだ値と違うので、これまでどおり失敗にする。
+    """
+    digits = widget.decimals() if isinstance(widget, QDoubleSpinBox) else 0
+    slack = 10.0 ** -(digits + 3)
+    return lambda after, expected: math.isclose(after, expected, rel_tol=1e-12, abs_tol=slack)
+
+
 def prepare_cell_check(widget: Any, cell: Any, value: Any) -> dict:
     """表・ツリー・リストの行のチェックを付け外す前の確認（``cell`` 付きの値の設定）。
 
@@ -244,8 +285,7 @@ def prepare_cell_check(widget: Any, cell: Any, value: Any) -> dict:
         if not persistent.isValid():
             raise RuntimeError("the row was removed before it was checked")
         target = current()
-        expand_ancestors(widget, target)  # 人と同じく、畳まれた段を開いてから押す
-        widget.scrollTo(target)
+        scroll_to(widget, target)
         if not widget.model().setData(target, number, Qt.ItemDataRole.CheckStateRole):
             raise RuntimeError("the model refused the check state (setData returned False)")
 

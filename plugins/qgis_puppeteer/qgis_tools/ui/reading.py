@@ -10,7 +10,12 @@ from qgis.PyQt.QtWidgets import QAbstractItemView, QListView
 from qgis_puppeteer.errors import failure
 from qgis_puppeteer.qgis_tools.ui.convert import display_header, is_index, jsonable
 from qgis_puppeteer.qgis_tools.ui.failures import invalid_result
-from qgis_puppeteer.qgis_tools.ui.rows import check_state, fetch_children, resolve_row
+from qgis_puppeteer.qgis_tools.ui.rows import (
+    can_fetch_more,
+    check_state,
+    fetch_children,
+    resolve_row,
+)
 from qgis_puppeteer.qgis_tools.ui.state import mask_result, resolve_actionable_widget
 from qgis_puppeteer.qgis_tools.ui.widget import cell_summary, is_secret_widget, widget_summary
 
@@ -45,7 +50,9 @@ def read_rows(params: dict, iface: Any = None) -> dict:
     Returns:
         ``{"success": True, "columns": [...], "rows": [[...]], "row_count": n,
         "start": s}``。リストは 1 列（表示している列）で ``columns`` は無い。
-        隠した行も読む（データとして読むため。``setRowHidden`` を見るなら snapshot）。
+        隠した行も読む（データとして読むため。``setRowHidden`` は、snapshot の
+        ``hidden_rows`` で見る）。モデルがまだ読んでいない行があれば ``more_rows: True``
+        （``row_count`` は読んだ分だけ。``start`` を進めて呼ぶと、続きを読む）。
         ``cell`` 付きなら ``{"success": True, "cell": {"row", "column", ...}, "value": 値}``
         （行を探す規則は ``click`` と同じなので、隠した行は ``row_hidden``）。
         秘密を並べる表（:func:`is_secret_widget`）の値は None にして ``masked: True``。
@@ -102,6 +109,8 @@ def read_rows(params: dict, iface: Any = None) -> dict:
         "row_count": total,
         "start": start,
     }
+    if can_fetch_more(model, parent):
+        result["more_rows"] = True
     if not is_list:
         result["columns"] = [display_header(model, c) for c in columns]
     if is_secret_widget(widget):

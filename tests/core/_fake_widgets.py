@@ -383,6 +383,12 @@ class QLineEdit(QWidget):
     def echoMode(self) -> Any:  # noqa: N802 - Qt の名前
         return self.EchoMode.Normal
 
+    def setProperty(self, name: str, value: Any) -> None:  # noqa: N802 - Qt の名前
+        self.__dict__.setdefault("properties", {})[name] = value
+
+    def property(self, name: str) -> Any:
+        return self.__dict__.get("properties", {}).get(name)
+
     def placeholderText(self) -> str:  # noqa: N802 - Qt の名前
         return ""
 

@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from qgis.PyQt.QtCore import QEvent, QObject, QPersistentModelIndex, QPointF, Qt
+from qgis.PyQt.QtCore import QEvent, QPersistentModelIndex, QPointF, Qt
 from qgis.PyQt.QtGui import QContextMenuEvent, QKeyEvent, QMouseEvent
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
@@ -28,11 +28,11 @@ from qgis.PyQt.QtWidgets import (
 
 from qgis_puppeteer.errors import add_details, failure, is_failure
 from qgis_puppeteer.qgis_tools import queued
-from qgis_puppeteer.qgis_tools.qt_objects import real
+from qgis_puppeteer.qgis_tools.qt_objects import real, watching
 from qgis_puppeteer.qgis_tools.ui.describe import action_hosts
 from qgis_puppeteer.qgis_tools.ui.failures import failed_on
 from qgis_puppeteer.qgis_tools.ui.find import is_not_covered_by_modal
-from qgis_puppeteer.qgis_tools.ui.rows import collapsed_ancestors, expand_ancestors, resolve_row
+from qgis_puppeteer.qgis_tools.ui.rows import collapsed_ancestors, resolve_row, scroll_to
 from qgis_puppeteer.qgis_tools.ui.state import (
     covered_point,
     mask_result,
@@ -103,8 +103,16 @@ def click_widget(
 
         def click_button() -> None:
             reveal(button)
-            focus_like_a_click(button)
-            click()
+            with watching(button) as gone:
+                focus_like_a_click(button)
+            if gone[0]:
+                raise RuntimeError("the button was deleted when it took the focus")
+            if isinstance(button, QToolButton) and _opens_menu_at_once(button):
+                # click() は、メニューが閉じたあとにボタンの defaultAction も動かす。
+                # 人が押したときは、メニューが開くだけ
+                button.showMenu()
+            else:
+                click()
 
         press = click_button
     elif isinstance(widget, QComboBox):
@@ -164,6 +172,18 @@ def click_widget(
         # scope="active_window" の指す先が記録から分かるように残す
         result["active_window"] = {**widget_summary(active), "title": active.windowTitle()}
     return result
+
+
+def _opens_menu_at_once(button: QToolButton) -> bool:
+    """押すとメニューだけが開くボタンか（``InstantPopup`` で、メニューがある）。"""
+    if button.popupMode() != QToolButton.ToolButtonPopupMode.InstantPopup:
+        return False
+    default = button.defaultAction()
+    return (
+        button.menu() is not None
+        or (default is not None and default.menu() is not None)
+        or any(action is not default for action in button.actions())
+    )
 
 
 def mouse_press(
@@ -228,8 +248,7 @@ def mouse_press(
             if not persistent.isValid():
                 return failed_on(widget, "row_gone", "the row was removed before the click")
             current = view.model().index(persistent.row(), persistent.column(), persistent.parent())
-            expand_ancestors(view, current)  # 人と同じく、畳まれた段を開いてから押す
-            view.scrollTo(current)
+            scroll_to(view, current)
             # セルが viewport より広いと、中心が画面の外になる。見えている部分の中心へ
             rect = view.visualRect(current).intersected(target.rect())
             if rect.isEmpty():
@@ -255,7 +274,11 @@ def _press_at(target: QWidget, pos: Any, kind: str, *, through: bool = True) -> 
     extra: dict[str, Any] = {}
     if hit is not target:
         extra["pressed_widget"] = widget_summary(hit)
-    focus_like_a_click(hit)
+    with watching(hit) as gone:
+        focus_like_a_click(hit)
+    if gone[0]:
+        # 前の欄が確定して、画面が作り直された
+        return failure("widget_gone", "the widget was deleted when it took the focus")
     if not send_mouse(hit, local, kind):
         extra["accepted"] = False
         extra["hint"] = (
@@ -450,16 +473,14 @@ def send_mouse(
                 QContextMenuEvent.Reason.Mouse, pos, target.mapToGlobal(pos), modifiers
             )
         )
-    gone = [False]
-    connection = target.destroyed.connect(lambda *_: gone.__setitem__(0, True))
     accepted = False
-    for each in events:
-        QApplication.sendEvent(target, each)
-        # 親へ流れた先で受け取られても、Qt が元のイベントに書き戻す
-        accepted = accepted or each.isAccepted()
-        if gone[0]:
-            return True
-    QObject.disconnect(connection)
+    with watching(target) as gone:
+        for each in events:
+            QApplication.sendEvent(target, each)
+            # 親へ流れた先で受け取られても、Qt が元のイベントに書き戻す
+            accepted = accepted or each.isAccepted()
+            if gone[0]:
+                return True
     return accepted
 
 

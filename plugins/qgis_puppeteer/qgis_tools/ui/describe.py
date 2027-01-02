@@ -39,6 +39,9 @@ from qgis_puppeteer.qgis_tools.ui.widget import (
     is_file_widget,
     is_secret_widget,
     read_value,
+    row_counts,
+    row_hidden,
+    search_text,
     storage_mode,
     title_of,
 )
@@ -57,16 +60,21 @@ MAX_ITEM_ROWS = 100
 _MAX_ITEM_COLUMNS = 50
 
 
+def action_widgets(action: Any) -> list[QWidget]:
+    """``action`` を載せている部品の全部（見えないもの、ショートカットのためだけのものも）。"""
+    # Qt 6 で associatedObjects に替わった
+    getter = getattr(action, "associatedObjects", None) or action.associatedWidgets
+    return [host for host in map(real, getter()) if isinstance(host, QWidget)]
+
+
 def action_hosts(action: Any) -> list[QWidget]:
     """``action`` が画面に出ている部品（メニューバー・開いたメニュー・ツールバーとそのボタン）。
 
     メインウィンドウなど、ショートカットのためだけに載せた部品は入れない。
     """
-    # Qt 6 で associatedObjects に替わった
-    getter = getattr(action, "associatedObjects", None) or action.associatedWidgets
     return [
         host
-        for host in map(real, getter())
+        for host in action_widgets(action)
         if isinstance(host, (QMenuBar, QMenu, QToolBar, QToolButton)) and host.isVisible()
     ]
 
@@ -88,12 +96,13 @@ def menu_items(menu: QMenu) -> list[dict]:
 
 
 def action_node(action: Any) -> dict[str, Any]:
-    """snapshot 用：メニューやツールバーの項目 1 つ。"""
+    """メニューやツールバーの項目 1 つ。snapshot に出す形で、selector の照合もこれで行う。"""
     node: dict[str, Any] = {
         "class": "QAction",
         "object_name": action.objectName(),
         "text": action.text(),
         "enabled": action.isEnabled(),
+        "visible": action.isVisible(),
         "menu_item": True,
     }
     if action.isCheckable():
@@ -167,16 +176,6 @@ def qt_record(obj: Any) -> dict:
     }
 
 
-def action_record(action: Any) -> dict:
-    return {
-        "class": "QAction",
-        "object_name": action.objectName(),
-        "text": action.text(),
-        "enabled": action.isEnabled(),
-        "visible": action.isVisible(),
-    }
-
-
 def describe_widget(
     widget: QWidget,
     max_depth: int,
@@ -211,6 +210,10 @@ def describe_widget(
         info["title"] = title
 
     _populate_widget_value(widget, info)
+    # 文字で探せる部品には、探すときと同じ文字を出す（スピンボックスの「5 m」など）
+    text = None if "text" in info or "masked" in info else search_text(widget)
+    if text is not None:
+        info["text"] = text
 
     # buddy 経由で対応するラベル文字列を持っていれば付ける（D: getByLabel）。
     # placeholder は _fill_line_edit が既に populate 済み。
@@ -356,10 +359,13 @@ def _fill_item_view(widget: QAbstractItemView, info: dict) -> None:
       ツリーの一番上の段だけ
     - ツリーは、開いている段の子の行を ``child_rows``（``[{"path", "rows",
       "row_count"}]``、上から順）に、子があって畳まれている行を ``collapsed_rows``
-      （``path`` の list）に出す（#30）。人に見えている行だけ。widget の子
+      （``path`` の list）に出す（#30）。widget の子
       （``children``）と取り違えないよう別の名前にしている
-    - どちらも ``row_count``（全体の行数）。``MAX_ITEM_ROWS`` 行 / ``_MAX_ITEM_COLUMNS``
-      列を超えた分は返さず、``truncated: true`` を付ける（表は ``column_count`` も）
+    - 隠した行（``setRowHidden``）も中身に入る。その番号を ``hidden_rows`` に出す
+      （``child_rows`` の中も同じ）
+    - どちらも ``row_count`` など（:func:`row_counts`）。``MAX_ITEM_ROWS`` 行 /
+      ``_MAX_ITEM_COLUMNS`` 列を超えた分は返さず、``truncated: true`` を付ける
+      （表は ``column_count`` も）
 
     ``QHeaderView`` は表の子として同じモデルを持つので読まない（二重になる）。
     モデルの値に秘密かどうかの区別は無いので、値は伏せない。秘密を並べる表
@@ -370,7 +376,7 @@ def _fill_item_view(widget: QAbstractItemView, info: dict) -> None:
     if is_secret_widget(widget):
         info["masked"] = True
         if widget.model() is not None:
-            info["row_count"] = widget.model().rowCount(widget.rootIndex())
+            info.update(row_counts(widget, widget.rootIndex()))
         return
     model = widget.model()
     if model is None:
@@ -385,7 +391,10 @@ def _fill_item_view(widget: QAbstractItemView, info: dict) -> None:
         return
     n_rows = min(total_rows, MAX_ITEM_ROWS)
     current = widget.currentIndex()
-    info["row_count"] = total_rows
+    info.update(row_counts(widget, root))
+    hidden = [r for r in range(n_rows) if row_hidden(widget, r, root)]
+    if hidden:
+        info["hidden_rows"] = hidden
     truncated = total_rows > n_rows
     if is_list:
         column = widget.modelColumn()
@@ -441,16 +450,18 @@ def _fill_tree_rows(
             budget -= take
             if take < total:
                 cut = True
-            child_rows.append(
-                {
-                    "path": path,
-                    "rows": [
-                        [display_value(model.index(c_row, c, item)) for c in range(n_cols)]
-                        for c_row in range(take)
-                    ],
-                    "row_count": total,
-                }
-            )
+            entry: dict[str, Any] = {
+                "path": path,
+                "rows": [
+                    [display_value(model.index(c_row, c, item)) for c in range(n_cols)]
+                    for c_row in range(take)
+                ],
+                **row_counts(widget, item),
+            }
+            hidden = [c_row for c_row in range(take) if row_hidden(widget, c_row, item)]
+            if hidden:
+                entry["hidden_rows"] = hidden
+            child_rows.append(entry)
             walk(item, path, take)
 
     try:

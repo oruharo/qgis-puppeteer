@@ -18,7 +18,7 @@ QtWidgets = pytest.importorskip("qgis.PyQt.QtWidgets")
 QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 QtGui = pytest.importorskip("qgis.PyQt.QtGui")
 
-from qgis_puppeteer.qgis_tools.ui import read_rows  # noqa: E402
+from qgis_puppeteer.qgis_tools.ui import click_widget, inspect_widget, read_rows  # noqa: E402
 
 QApplication = QtWidgets.QApplication
 Qt = QtCore.Qt
@@ -145,3 +145,85 @@ def test_bad_arguments_are_refused(host: Any) -> None:
     QApplication.processEvents()
     not_view = read_rows({"selector": {"object_name": "label", "root_object_name": "host"}})
     assert not_view["error"] == "not_an_item_view"
+
+
+@pytest.mark.parametrize("kind", ["table", "tree", "list"])
+def test_hidden_rows_are_named_and_counted(host: Any, kind: str) -> None:
+    """絞り込みで隠した行も中身に入るので、どれが隠れているかを添える。"""
+    model = QtGui.QStandardItemModel()
+    for text in "abcd":
+        model.appendRow(QtGui.QStandardItem(text))
+    view = {
+        "table": QtWidgets.QTableView,
+        "tree": QtWidgets.QTreeView,
+        "list": QtWidgets.QListView,
+    }[kind]()
+    view.setModel(model)
+    view._model = model
+    _add(host, view)
+    selector = {"object_name": "w", "root_object_name": "host"}
+    assert "visible_row_count" not in inspect_widget(selector)
+    for row in (1, 3):
+        args = (row, QtCore.QModelIndex(), True) if kind == "tree" else (row, True)
+        view.setRowHidden(*args)
+    found = inspect_widget(selector, snapshot=True)
+    assert (found["row_count"], found["visible_row_count"]) == (4, 2)
+    assert found["snapshot"]["hidden_rows"] == [1, 3]
+    assert found["snapshot"]["visible_row_count"] == 2
+
+
+class _Lazy(QtCore.QAbstractTableModel):
+    """下まで送られるたびに 10 行ずつ読むモデル（``QSqlTableModel`` など）。"""
+
+    def __init__(self, total: int) -> None:
+        super().__init__()
+        self.total, self.loaded = total, min(10, total)
+
+    def rowCount(self, parent: Any = None) -> int:  # noqa: N802 - Qt の名前
+        return 0 if parent is not None and parent.isValid() else self.loaded
+
+    def columnCount(self, _parent: Any = None) -> int:  # noqa: N802 - Qt の名前
+        return 1
+
+    def data(self, index: Any, role: Any = Qt.ItemDataRole.DisplayRole) -> Any:
+        return f"n{index.row()}" if role == Qt.ItemDataRole.DisplayRole else None
+
+    def canFetchMore(self, _parent: Any) -> bool:  # noqa: N802 - Qt の名前
+        return self.loaded < self.total
+
+    def fetchMore(self, parent: Any) -> None:  # noqa: N802 - Qt の名前
+        more = min(10, self.total - self.loaded)
+        self.beginInsertRows(parent, self.loaded, self.loaded + more - 1)
+        self.loaded += more
+        self.endInsertRows()
+
+
+def _lazy(host: Any, total: int) -> Any:
+    view = QtWidgets.QTableView()
+    model = _Lazy(total)
+    view.setModel(model)
+    view._model = model
+    view.setFixedSize(200, 60)  # 画面に出すだけでは続きを読まない高さ
+    return _add(host, view)
+
+
+@pytest.mark.parametrize("cell", [{"text": "n250"}, {"row": 250}])
+def test_a_row_that_is_not_loaded_yet_is_found(host: Any, cell: dict) -> None:
+    view = _lazy(host, 300)
+    assert view.model().rowCount() < 250
+    selector = {"object_name": "w", "root_object_name": "host"}
+    assert inspect_widget(selector)["more_rows"] is True
+    result = click_widget(selector, cell=cell)
+    assert result["success"] is True, result
+    assert result["cell"]["row"] == 250
+
+
+def test_rows_left_in_the_model_are_reported(host: Any) -> None:
+    _lazy(host, 3000)
+    first = _read()
+    assert first["more_rows"] is True
+    missing = _read(cell={"text": "n2999"})
+    assert (missing["error"], missing["details"]["more_rows"]) == ("row_not_found", True)
+    while _read(start=0, max_rows=1).get("more_rows"):
+        pass
+    assert _read(start=2999)["rows"] == [["n2999"]]

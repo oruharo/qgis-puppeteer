@@ -65,6 +65,7 @@ QT_TEST_FILES = [
     "tests/core/test_ui_checkable_combo.py",
     "tests/core/test_ui_click_paths.py",
     "tests/core/test_canvas_tools_integration.py",
+    "tests/core/test_canvas_key_targets.py",
     "tests/core/test_layer_tools_integration.py",
     "tests/core/test_leftover_tools_integration.py",
     "tests/core/test_render_tools_integration.py",

@@ -62,6 +62,12 @@ class _Widget:
     def windowTitle(self) -> str:  # noqa: N802
         return ""
 
+    def focusProxy(self) -> None:  # noqa: N802
+        return None
+
+    def findChildren(self, *_: Any) -> list[Any]:  # noqa: N802
+        return []
+
 
 class _Point:
     def __init__(self, x: float, y: float) -> None:
@@ -75,6 +81,10 @@ class _Point:
 
     def toPoint(self) -> _Point:  # noqa: N802
         return self
+
+
+class _Action:
+    """``QAction``。キーは受けない。"""
 
 
 class _Canvas(_Widget):
@@ -178,7 +188,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
         "qgis.PyQt.QtGui": {
             "QKeyEvent": lambda kind, _key, modifiers, text: (kind, text, modifiers)
         },
-        "qgis.PyQt.QtWidgets": {"QApplication": app, "QWidget": _Hidden},
+        "qgis.PyQt.QtWidgets": {"QApplication": app, "QWidget": _Hidden, "QAction": _Action},
         "qgis.gui": {"QgsMapCanvas": _Canvas},
         "ui": ui,
         "queued": {"run_later": lambda fn, **_: w.queued.append(fn)},

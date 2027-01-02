@@ -17,7 +17,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 QtWidgets = pytest.importorskip("qgis.PyQt.QtWidgets")
 
-from qgis_puppeteer.qgis_tools.ui import click_widget, inspect_widget, set_value, snapshot_ui  # noqa: E402
+from qgis_puppeteer.qgis_tools.ui import (  # noqa: E402
+    check,
+    click_widget,
+    inspect_widget,
+    set_value,
+    snapshot_ui,
+)
 from qgis_puppeteer.qgis_tools.ui.find import collect_candidates  # noqa: E402
 
 QApplication = QtWidgets.QApplication
@@ -138,3 +144,37 @@ def test_qgs_password_line_edit_is_masked_even_when_shown(dialog: Any) -> None:
     assert node is not None
     assert node["masked"] is True
     assert "text" not in node
+
+
+@pytest.mark.parametrize("by", ["click", "check", "action"])
+def test_a_password_stays_hidden_after_it_is_shown(dialog: Any, by: str) -> None:
+    """「表示する」を押すと、ふつうの欄と同じ echoMode になる。"""
+    field = dialog.findChild(QLineEdit, "password")
+
+    def show(*_: Any) -> None:
+        field.setEchoMode(QLineEdit.EchoMode.Normal)
+
+    selector = {"scope": "any", "object_name": "show"}
+    if by == "action":
+        action = QtWidgets.QAction("表示", dialog)
+        action.setObjectName("show")
+        action.triggered.connect(show)
+        dialog.activateWindow()
+        QApplication.setActiveWindow(dialog)
+        result = click_widget(selector)
+    else:
+        kind = QtWidgets.QPushButton if by == "click" else QtWidgets.QCheckBox
+        button = kind("表示", dialog)
+        button.setObjectName("show")
+        button.clicked.connect(show)
+        dialog.layout().addWidget(button)
+        QApplication.processEvents()
+        result = click_widget(selector) if by == "click" else check(selector)
+    assert result["success"] is True, result
+    assert field.echoMode() == QLineEdit.EchoMode.Normal
+
+    found = inspect_widget({"scope": "any", "object_name": "password"}, snapshot=True)
+    assert found["masked"] is True
+    assert SECRET not in json.dumps([found, snapshot_ui()], ensure_ascii=False)
+    result = set_value({"scope": "any", "object_name": "password"}, "n3w-Pa55")
+    assert result["value_after"] is None

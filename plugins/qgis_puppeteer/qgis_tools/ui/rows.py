@@ -14,6 +14,7 @@ from qgis_puppeteer.qgis_tools.ui.failures import invalid_result, out_of_range
 from qgis_puppeteer.qgis_tools.ui.widget import (
     column_header,
     column_shown,
+    row_hidden,
     row_path,
     widget_summary,
 )
@@ -85,7 +86,6 @@ def _resolve_in(
     view: QAbstractItemView, model: Any, root: Any, spec: dict
 ) -> tuple[Any, dict | None]:
     """``root`` の直下の行を ``{"row"}`` か ``{"text", "column"}`` で探す。"""
-    count = model.rowCount(root)
     column = spec.get("column")
     col: int | None = None
     if column is not None:
@@ -96,17 +96,21 @@ def _resolve_in(
         row = spec["row"]
         if not is_index(row):
             return None, invalid_result(view, row, "row number")
+        if row >= model.rowCount(root):
+            fetch_children(model, root)
+        count = model.rowCount(root)
         if not 0 <= row < count:
-            return None, out_of_range(view, row, count)
-        if _row_hidden(view, row, root):
+            return None, _may_load_more(model, root, out_of_range(view, row, count))
+        if row_hidden(view, row, root):
             return None, failure("row_hidden", row=row, widget=widget_summary(view))
         return model.index(row, col if col is not None else _first_column(view), root), None
 
     text = str(spec["text"])
     columns = [col] if col is not None else _columns(view, model, root)
     hits: list[tuple[int, int]] = []
-    for row in range(count):
-        if _row_hidden(view, row, root):
+    fetch_children(model, root)  # 下まで送っていない表は、初めの行しか読んでいないことがある
+    for row in range(model.rowCount(root)):
+        if row_hidden(view, row, root):
             continue
         for c in columns:
             if _cell_matches(view, model.index(row, c, root), text):
@@ -115,7 +119,8 @@ def _resolve_in(
         if len(hits) > _MAX_AMBIGUOUS_ROWS:
             break  # 曖昧なのはもう分かった。大きな表を最後まで読まない
     if not hits:
-        return None, failure("row_not_found", text=text, column=column, widget=widget_summary(view))
+        missing = failure("row_not_found", text=text, column=column, widget=widget_summary(view))
+        return None, _may_load_more(model, root, missing)
     if len(hits) > 1:
         return None, failure(
             "row_ambiguous",
@@ -173,6 +178,21 @@ def _resolve_path(view: QAbstractItemView, model: Any, spec: dict) -> tuple[Any,
     return index, None
 
 
+def _may_load_more(model: Any, parent: Any, error: dict) -> dict:
+    """読んでいない行が残っていれば、無い行の失敗にそう添える。"""
+    if not can_fetch_more(model, parent):
+        return error
+    return add_details(error, more_rows=True, hint="the model has more rows that are not loaded")
+
+
+def can_fetch_more(model: Any, parent: Any) -> bool:
+    """モデルが、まだ読んでいない行があると言っているか。"""
+    try:
+        return bool(model.canFetchMore(parent))
+    except Exception:  # noqa: BLE001 - 読めないモデルは、今ある行で探す
+        return False
+
+
 def fetch_children(model: Any, parent: Any) -> bool:
     """子を遅れて読むモデルなら、読ませる（ツリーが段を開いたときと同じ）。"""
     fetched = False
@@ -223,6 +243,16 @@ def expand_ancestors(view: QAbstractItemView, index: Any) -> None:
         for ancestor in _ancestors(view, index):
             if not view.isExpanded(ancestor):
                 view.expand(ancestor)
+
+
+def scroll_to(view: Any, index: Any) -> None:
+    """人と同じく、畳まれた段を開いて、``index`` が見えるところまで送る。"""
+    expand_ancestors(view, index)
+    view.scrollTo(index)
+    if view.visualRect(index).intersected(view.viewport().rect()).isEmpty():
+        # 行を読み足したばかりの表は、スクロールできる範囲がまだ前のまま
+        view.doItemsLayout()
+        view.scrollTo(index)
 
 
 def _columns(view: QAbstractItemView, model: Any, root: Any) -> list[int]:
@@ -295,14 +325,3 @@ def _resolve_column(
     return None, failure(
         "column_not_found", column=column, available=names, widget=widget_summary(view)
     )
-
-
-def _row_hidden(view: QAbstractItemView, row: int, root: Any) -> bool:
-    try:
-        if isinstance(view, QTreeView):
-            return bool(view.isRowHidden(row, root))
-        if isinstance(view, (QTableView, QListView)):
-            return bool(view.isRowHidden(row))
-    except Exception:  # noqa: BLE001 - 隠しの判定に失敗しても選べる方に倒す
-        return False
-    return False

@@ -30,11 +30,13 @@ from qgis_puppeteer.qgis_tools.qt_objects import real
 from qgis_puppeteer.qgis_tools.ui.convert import as_number
 from qgis_puppeteer.qgis_tools.ui.failures import failed_on, invalid_result
 from qgis_puppeteer.qgis_tools.ui.press import mouse_press, press_group_check, reveal, send_mouse
-from qgis_puppeteer.qgis_tools.ui.rows import expand_ancestors
+from qgis_puppeteer.qgis_tools.ui.rows import scroll_to
 from qgis_puppeteer.qgis_tools.ui.set_api import (
     date_time_value,
     prepare_file_path,
     prepare_widget_value,
+    same_number,
+    same_plain_text,
 )
 from qgis_puppeteer.qgis_tools.ui.state import covered_point, item_refused, visible_cell
 from qgis_puppeteer.qgis_tools.ui.widget import (
@@ -82,7 +84,8 @@ def prepare_fill(widget: Any, value: Any, *, commit: bool) -> dict:
     if not commit:
         prepared["read"] = lambda: _field_text(field)
         prepared["expected"] = text
-        prepared.pop("same", None)
+        if prepared.get("same") is not same_plain_text:
+            prepared.pop("same", None)
     return prepared
 
 
@@ -103,7 +106,10 @@ def _typing_plan(widget: Any, value: Any) -> dict:
         return {"field": field, "focus": field, "text": value, **_kept(prepared)}
     if isinstance(widget, (QLineEdit, QPlainTextEdit, QTextEdit)):
         text = str(value)
-        return {"field": widget, "focus": widget, "text": text, "expected": text}
+        plan: dict[str, Any] = {"field": widget, "focus": widget, "text": text, "expected": text}
+        if not isinstance(widget, QLineEdit):
+            plan["same"] = same_plain_text
+        return plan
     if isinstance(widget, (QSpinBox, QDoubleSpinBox)):
         integer = isinstance(widget, QSpinBox)
         number = as_number(value, integer=integer)
@@ -116,6 +122,7 @@ def _typing_plan(widget: Any, value: Any) -> dict:
             "focus": widget,
             "text": text,
             "expected": number,
+            "same": same_number(widget),
         }
     if isinstance(widget, QDateTimeEdit):
         return _date_time_plan(widget, value)
@@ -506,8 +513,7 @@ def row_check_by_hand(widget: QAbstractItemView, prepared: dict) -> Callable[[],
         if not target.isValid():
             return failed_on(widget, "row_gone", "the row was removed before it was checked")
         index = widget.model().index(target.row(), target.column(), target.parent())
-        expand_ancestors(widget, index)  # 人と同じく、畳まれた段を開いてから押す
-        widget.scrollTo(index)
+        scroll_to(widget, index)
         tristate = bool(index.flags() & Qt.ItemFlag.ItemIsUserTristate)
         for sent in range(2 if tristate else 1):
             index = widget.model().index(target.row(), target.column(), target.parent())

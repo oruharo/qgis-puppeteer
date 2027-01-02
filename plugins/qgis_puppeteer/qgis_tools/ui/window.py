@@ -8,7 +8,7 @@ from typing import Any
 
 from qgis.PyQt.QtCore import QEventLoop, Qt
 from qgis.PyQt.QtGui import QGuiApplication
-from qgis.PyQt.QtWidgets import QApplication, QWidget
+from qgis.PyQt.QtWidgets import QApplication, QDockWidget, QMdiSubWindow, QWidget
 
 from qgis_puppeteer.errors import failure
 from qgis_puppeteer.qgis_tools import queued
@@ -20,7 +20,9 @@ from qgis_puppeteer.qgis_tools.ui.widget import widget_summary
 def close_widget(selector: dict, iface: Any = None, *, wait: bool = True) -> dict:
     """selector の widget の窓を、人が × を押したときと同じく閉じる（#34）。
 
-    窓（``widget.window()``）に ``close()`` を呼ぶので ``closeEvent`` が走る
+    ドック（``QDockWidget``）と ``QMdiSubWindow`` を指したときは、それ自身を閉じる
+    （メインウィンドウに付いていても × がある）。ほかは窓（``widget.window()``）を閉じる。
+    ``close()`` を呼ぶので ``closeEvent`` が走る
     （``QDialog`` なら ``reject()`` 相当）。``closeEvent`` が「保存しますか」などを
     ``exec()`` で出す窓は、ほかの操作と同じく ``wait=False`` で積み、dialog handler か
     Locator で答える。
@@ -35,7 +37,10 @@ def close_widget(selector: dict, iface: Any = None, *, wait: bool = True) -> dic
     widget, error = resolve_actionable_widget(selector, operation="close")
     if error is not None:
         return error
-    window = widget.window() if isinstance(widget, QWidget) else None
+    has_own_close = isinstance(widget, (QDockWidget, QMdiSubWindow))
+    window = widget if has_own_close else None
+    if window is None and isinstance(widget, QWidget):
+        window = widget.window()
     if window is None:
         return failure(
             "widget_not_closable",
@@ -49,11 +54,19 @@ def close_widget(selector: dict, iface: Any = None, *, wait: bool = True) -> dic
             "closing the main window would quit QGIS",
             widget=widget_summary(window),
         )
+    if isinstance(window, QDockWidget) and not bool(
+        window.features() & QDockWidget.DockWidgetFeature.DockWidgetClosable
+    ):
+        return failure(
+            "widget_not_closable",
+            "the panel has no close button (DockWidgetClosable is off)",
+            widget=widget_summary(window),
+        )
     summary = {**widget_summary(window), "title": window.windowTitle()}
     result: dict[str, Any] = {"success": True, "window": summary}
     if not wait:
         queued.run_later(
-            recheck_then(widget, "close", window.close), what="qgis_close_widget", target=window
+            recheck_then(window, "close", window.close), what="qgis_close_widget", target=window
         )
         result["queued"] = True
         return result

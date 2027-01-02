@@ -106,7 +106,11 @@ def snapshot_ui(
 
     if active_popup is not None:
         popup_node = describe_widget(
-            active_popup, max_depth, include_invisible, exclude_ids=exclude_ids
+            active_popup,
+            max_depth,
+            include_invisible,
+            buddy_map=build_buddy_label_map([active_popup]),
+            exclude_ids=exclude_ids,
         )
         if isinstance(active_popup, QMenu):
             popup_node["menu_items"] = menu_items(active_popup)
