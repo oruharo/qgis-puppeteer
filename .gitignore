@@ -43,8 +43,9 @@ ENV/
 *.swo
 *~
 
-# Claude Code local settings (per-user)
-.claude/
+# Claude Code local settings (per-user). The reviewer in .claude/agents/ is shared
+.claude/*
+!.claude/agents/
 
 # OS
 .DS_Store
