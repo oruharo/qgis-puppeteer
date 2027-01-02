@@ -20,6 +20,8 @@ from typing import Any
 
 # 同じ番地に残っている古い wrapper を外す回数の上限
 _MAX_STALE = 20
+# C++ のクラスを包んだものが入っているモジュール。``qgis.gui`` などの中身は ``qgis._gui``
+_BINDINGS = ("PyQt5.", "PyQt6.", "qgis._")
 
 
 def real(obj: Any) -> Any:
@@ -28,8 +30,7 @@ def real(obj: Any) -> Any:
     合っていれば ``obj`` をそのまま返す。None もそのまま返す。``obj`` は、今ある部品として
     Qt から受け取ったばかりのものであること（消えた部品は、ここでも触ると落ちる）。
     """
-    # staticMetaObject は、Q_OBJECT の無いクラスでは基底のもの。クラス名で比べるより確か
-    if getattr(type(obj), "staticMetaObject", None) is None:
+    if _bound_class(type(obj)) is None:
         return obj
     from qgis.PyQt import sip
     from qgis.PyQt.QtCore import QObject
@@ -39,9 +40,14 @@ def real(obj: Any) -> Any:
         # className() は UnicodeDecodeError になる
         if sip.ispycreated(obj):
             return obj
-        static = type(obj).staticMetaObject.className()
+        bound = _bound_class(type(obj))
+        if bound is None:
+            return obj
+        # staticMetaObject は、Q_OBJECT の無いクラスでは基底のもの。クラス名で比べるより確か
+        static = bound.staticMetaObject.className()
         if obj.inherits(static):
-            return _as_derived(obj, static)
+            # アプリが Python のクラスに差し替えた部品は、そのまま返す
+            return _as_derived(obj, static) if bound is type(obj) else obj
         address: Any = sip.unwrapinstance(obj)
         # 前の部品はもう無い。wrapper を「消えた」にすると、次からこの番地は新しく包まれる。
         # 古い wrapper がもう 1 つ残っていれば sip はそれを返すので、合うまで繰り返す
@@ -49,6 +55,19 @@ def real(obj: Any) -> Any:
         base: Any = QObject  # sip が、そこから今の部品の型を見つける
         obj = sip.wrapinstance(address, base)
     return obj
+
+
+def _bound_class(kind: type) -> Any:
+    """``kind`` の系譜のうち、C++ のクラスに当たる一番下のもの。無ければ None。
+
+    C++ が作った部品でも、アプリが ``widget.__class__`` を Python のクラスに差し替えている
+    ことがある（``.ui`` の欄に機能を足すときなど）。そのクラスの名前は Qt の側の型には
+    出てこないので、比べると、生きている部品を古い wrapper と取り違える。
+    """
+    for base in kind.__mro__:
+        if base.__module__.startswith(_BINDINGS) and hasattr(base, "staticMetaObject"):
+            return base
+    return None
 
 
 def _as_derived(obj: Any, static: str) -> Any:

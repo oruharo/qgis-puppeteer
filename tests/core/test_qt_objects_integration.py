@@ -75,3 +75,21 @@ def test_a_base_class_wrapper_becomes_the_real_class(window: Any) -> None:
     found.setText("hello")
     assert button.text() == "hello"
     assert base.isEnabled()  # 元の wrapper も使える
+
+
+def test_a_widget_whose_class_was_replaced_in_python_is_kept(window: Any) -> None:
+    """アプリが、C++ の作った部品の ``__class__`` を差し替えても、その参照は使える。"""
+    buttons: Any = QtWidgets.QDialogButtonBox.StandardButton
+    box = QtWidgets.QDialogButtonBox(buttons.Ok | buttons.Cancel, window)
+    mine = box.findChildren(QtWidgets.QPushButton)  # Qt が作った部品
+    assert len(mine) == 2
+    for button in mine:
+        name = "MyButton" if button is mine[0] else "設定ボタン"
+        assert not sip.ispycreated(button)
+        mixin = type("Mixin", (), {"hello": lambda self: "hello"})
+        button.__class__ = type(name, (mixin, type(button)), {})
+        assert real(button) is button
+        assert not sip.isdeleted(button)
+        assert button.text()
+        assert button.hello() == "hello"
+    assert children(window, QtWidgets.QPushButton) == mine

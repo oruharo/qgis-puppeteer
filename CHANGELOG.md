@@ -1270,6 +1270,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The Hub started by pytest no longer keeps the current folder in use.
 
+- **A widget whose Python class the application replaced is left alone.** With
+  `widget.__class__ = MyEdit` on a widget made by Qt (from a `.ui` file, for
+  example), looking at the UI marked the application's own reference as deleted,
+  and its next use raised "wrapped C/C++ object ... has been deleted".
 - **The MCP launcher works from a folder with non-ASCII characters in any
   console.** On Windows, Claude could not start the server when the plugin was in
   such a folder (for example because of the user name) and the console used

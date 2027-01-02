@@ -160,3 +160,25 @@ def test_children_are_chosen_by_what_they_are_now() -> None:
     with fake_qgis(FAKES) as load:
         children = load("qt_objects").children
         assert [type(c) for c in children(parent, AbstractButton)] == [Button, Button]
+
+
+def test_a_widget_whose_class_was_replaced_in_python_is_kept() -> None:
+    """C++ が作った部品（``.ui`` の欄など）の ``__class__`` を、アプリが差し替えた形。"""
+
+    class Mixin:
+        pass
+
+    with fake_qgis(FAKES) as load:
+        real = load("qt_objects").real
+        for name in ("MyButton", "設定ボタン"):  # PyQt は、Python のクラスにも自分の名前を付ける
+            mine = type(name, (Mixin, Button), {"staticMetaObject": _Meta(name)})
+            held = _Place("QPushButton").stale(mine)
+            assert real(held) is held
+            assert not held.deleted
+            # 画面に出ている型のほうが新しくても、アプリが差し替えたものをそのまま返す
+            held.place.actual = "HostPanel"
+            assert real(held) is held
+            # その部品が消えて、別の部品が同じ番地にできたら、古いものとして外す
+            held.place.actual = "QLabel"
+            assert type(real(held)) is Label
+            assert held.deleted
