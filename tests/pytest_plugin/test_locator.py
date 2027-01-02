@@ -27,6 +27,18 @@ from pytest_qgis_puppeteer.locator import (
 # ============================================================
 
 
+def _fake_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """待った分だけ進む時計。今の時刻（1 要素の list）を返す。"""
+    now = [0.0]
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", sleep)
+    monkeypatch.setattr("qgis_puppeteer.deadline.time.monotonic", lambda: now[0])
+    return now
+
+
 class _FakeClient:
     """`E2EAutomationClient` の最小フェイク。
 
@@ -55,6 +67,7 @@ class _FakeClient:
         *,
         operation: str | None = None,
         instance: str | None = None,
+        timeout_s: float | None = None,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {"selector": selector}
         if operation is not None:
@@ -344,7 +357,7 @@ class TestAutoWaitClick:
         sleep を no-op 化しないと test が遅くなるので monkeypatch する。
         """
         sleeps: list[float] = []
-        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda s: sleeps.append(s))
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda s: sleeps.append(s))
         client = _FakeClient(
             {
                 "qgis_check_actionability": [
@@ -378,14 +391,8 @@ class TestAutoWaitClick:
         ]
 
     def test_click_raises_on_timeout(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """timeout までずっと non-actionable なら WidgetNotActionableError。
-
-        time.monotonic を制御して deadline を確実に超えさせる。
-        """
-        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda _s: None)
-        # 0, 0.5, 1.0, ... と進ませる。timeout=1s なら 3 回目以降 deadline 超過
-        ticks = iter([0.0, 0.5, 1.5, 2.0, 2.5])
-        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.monotonic", lambda: next(ticks))
+        """timeout までずっと non-actionable なら WidgetNotActionableError。"""
+        _fake_clock(monkeypatch)
 
         client = _FakeClient(
             {
@@ -398,7 +405,7 @@ class TestAutoWaitClick:
                         "actionable": False,
                     }
                 ]
-                * 5
+                * 20
             }
         )
         loc = Locator(client, {"object_name": "ok"}, default_timeout_s=1.0, poll_interval_s=0.1)
@@ -430,7 +437,7 @@ class TestRetryOnRefusal:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """待ち終えたあとにモーダルが開いて断られても、閉じれば押せる。"""
-        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         client = _FakeClient(
             {
                 "qgis_check_actionability": [self._READY] * 2,
@@ -492,7 +499,7 @@ class TestRetryOnRefusal:
         assert [c[0] for c in client.calls] == ["qgis_check_actionability", command]
 
     def test_nothing_done_yet_is_tried_again(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         unchanged = {
             "success": False,
             "error": "point_covered",
@@ -511,16 +518,14 @@ class TestRetryOnRefusal:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """押す点がずっと重なっていれば、時間切れで point_covered のまま失敗する。"""
-        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda _s: None)
-        ticks = iter([0.0, 0.0, 0.0, 0.6, 0.6, 0.6, 1.2])
-        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.monotonic", lambda: next(ticks))
+        _fake_clock(monkeypatch)
         client = _FakeClient(
             {
                 "qgis_check_actionability": [self._READY] * 2,
                 "qgis_click_widget": [self._refused("point_covered")] * 2,
             }
         )
-        loc = Locator(client, {"object_name": "ok"}, default_timeout_s=1.0)
+        loc = Locator(client, {"object_name": "ok"}, default_timeout_s=0.25)
 
         with pytest.raises(WidgetOperationError) as exc_info:
             loc.click(cell={"row": 0})
@@ -564,7 +569,7 @@ class TestSelectorAmbiguous:
         # sleep / monotonic は呼ばれないはず（早期 abort）。呼ばれたら test fail。
         sleep_calls = []
         monkeypatch.setattr(
-            "pytest_qgis_puppeteer.locator.time.sleep",
+            "qgis_puppeteer.deadline.time.sleep",
             lambda s: sleep_calls.append(s),
         )
 
@@ -588,7 +593,7 @@ class TestSelectorAmbiguous:
         assert "qgis_click_widget" not in [c[0] for c in client.calls]
 
     def test_exception_carries_diagnostics(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         client = _FakeClient({"qgis_check_actionability": [self._ambiguous_result()]})
         loc = Locator(client, {"class": "QPushButton"})
 
@@ -604,7 +609,7 @@ class TestSelectorAmbiguous:
 
     def test_fill_also_aborts_on_ambiguous(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """fill も auto-wait 経由なので同じく早期 abort されるべき。"""
-        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         client = _FakeClient({"qgis_check_actionability": [self._ambiguous_result()]})
         loc = Locator(client, {"class": "QLineEdit"})
         with pytest.raises(SelectorAmbiguousError):
@@ -620,7 +625,7 @@ class TestSelectorAmbiguous:
         この挙動を保証するため、queue に [ambiguous, ok] を入れても 2 個目は
         消費されない（abort で 1 回だけ呼ばれる）ことを確認。
         """
-        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         ok = {
             "exists": True,
             "visible": True,
@@ -699,7 +704,7 @@ class TestWaitPerOperation:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """読み取り専用の間は Worker が actionable=False を返し、外れれば通る。"""
-        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         client = _FakeClient(
             {
                 "qgis_check_actionability": [
@@ -721,12 +726,10 @@ class TestWaitPerOperation:
         ]
 
     def test_fill_times_out_when_it_stays_read_only(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda _s: None)
-        ticks = iter([0.0, 0.0, 0.5, 1.5, 2.0, 2.5])
-        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.monotonic", lambda: next(ticks))
+        _fake_clock(monkeypatch)
         client = _FakeClient(
             {
-                "qgis_check_actionability": [self._result(actionable=False, editable=False)] * 5,
+                "qgis_check_actionability": [self._result(actionable=False, editable=False)] * 20,
             }
         )
         loc = Locator(client, {"object_name": "name"}, default_timeout_s=1.0, poll_interval_s=0.1)
@@ -1155,7 +1158,7 @@ class TestStableCheck:
     ) -> None:
         """stable=True のとき、最初の actionable=True 1 回目では未確定で
         2 回目に同じ geometry を見て初めて click に進む。"""
-        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         # 1 回目: actionable=True, geometry={x:0,y:0,w:100,h:30} → 未確定（stable=True 初回）
         # 2 回目: 同じ geometry → stable! → click を呼ぶ
         same_geom = {"x": 0, "y": 0, "width": 100, "height": 30}
@@ -1180,7 +1183,7 @@ class TestStableCheck:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """geometry が変わり続ける間は poll を続ける（アニメ中の widget）。"""
-        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         # 3 回 geometry が動いて 4 回目で 3 回目と同じ → stable で click
         g1 = {"x": 0, "y": 0, "width": 100, "height": 30}
         g2 = {"x": 0, "y": 5, "width": 100, "height": 30}
@@ -1204,7 +1207,7 @@ class TestStableCheck:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """``stable=False`` (既定) なら 1 回目 actionable=True で即 click。"""
-        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         client = _FakeClient(
             {
                 "qgis_check_actionability": [
@@ -1220,7 +1223,7 @@ class TestStableCheck:
 
     def test_stable_resets_on_actionable_false(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """途中で actionable=False が来たら、それまでの stable 積み上げを reset。"""
-        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         same_geom = {"x": 0, "y": 0, "width": 100, "height": 30}
         client = _FakeClient(
             {

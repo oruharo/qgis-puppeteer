@@ -36,15 +36,16 @@ selector が複数マッチする場合、`Locator._wait_actionable` 同様に
 from __future__ import annotations
 
 import logging
-import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from qgis_puppeteer.client import NotConnectedError, RequestError
+from qgis_puppeteer.deadline import Deadline
 from qgis_puppeteer.protocol import error_code_value
 from qgis_puppeteer.selector_match import InvalidSelectorError
 from qgis_puppeteer.waiting import evaluate_check, node_checked, node_value
 
+from pytest_qgis_puppeteer._asking import NoAnswerError, ask
 from pytest_qgis_puppeteer.automation_client import WidgetOperationError
 from pytest_qgis_puppeteer.locator import (
     SelectorAmbiguousError,
@@ -60,9 +61,6 @@ logger = logging.getLogger("pytest_qgis_puppeteer.expect")
 _DEFAULT_TIMEOUT_S = 5.0
 _DEFAULT_POLL_INTERVAL_S = 0.25
 
-
-# QGIS の答えを待つ、最短の秒数。``timeout_s`` が短くても、忙しいだけの QGIS の答えは待つ
-_MIN_ANSWER_S = 5.0
 
 _QGIS_GONE = ("instance_lost", "instance_disconnected", "instance_not_found")
 
@@ -210,7 +208,7 @@ class _LocatorAssertions:
         読むなら ``locator.count()``（#41。これを繰り返し呼ぶ）。
         """
         effective_timeout = self._timeout_s if timeout_s is None else float(timeout_s)
-        deadline = time.monotonic() + effective_timeout
+        deadline = Deadline(effective_timeout)
         last = -1
 
         def fail(note: str | None) -> None:
@@ -218,13 +216,10 @@ class _LocatorAssertions:
                 "to_have_count", count, {"last_count": last}, effective_timeout, note=note
             )
 
-        while True:
+        for _ in deadline.polls(self._poll_interval_s):
             last = self._ask(lambda wait: self._locator._count(timeout_s=wait), deadline, fail)
             if (last == count) != self._negated:
                 return
-            if time.monotonic() >= deadline:
-                break
-            time.sleep(self._poll_interval_s)
         fail(None)
 
     # ------------------------------------------------------------
@@ -248,7 +243,7 @@ class _LocatorAssertions:
         無かっただけで、ほかの見えている窓に当たるなら満たさない。
         """
         effective_timeout = self._timeout_s if timeout_s is None else float(timeout_s)
-        deadline = time.monotonic() + effective_timeout
+        deadline = Deadline(effective_timeout)
         last_check: dict[str, Any] = {}
         # 待つ値。negated なら反転する
         wanted = expected != self._negated
@@ -257,7 +252,7 @@ class _LocatorAssertions:
         def no_answer(note: str) -> None:
             self._raise_assertion(name, expected, last_check, effective_timeout, note=note)
 
-        while True:
+        for _ in deadline.polls(self._poll_interval_s):
             last_check = self._ask(
                 lambda wait: self._locator._check_actionability(timeout_s=wait),
                 deadline,
@@ -270,9 +265,6 @@ class _LocatorAssertions:
                 met = bool(last_check.get(field, False)) == wanted
             if met and (not needs_widget or last_check.get("exists")):
                 return
-            if time.monotonic() >= deadline:
-                break
-            time.sleep(self._poll_interval_s)
 
         note = None
         if needs_widget and not last_check.get("exists"):
@@ -310,10 +302,11 @@ class _LocatorAssertions:
         ambiguous を検出して early-fail する設計にする。
         """
         effective_timeout = self._timeout_s if timeout_s is None else float(timeout_s)
-        deadline = time.monotonic() + effective_timeout
+        deadline = Deadline(effective_timeout)
         last_value: Any = None
         last_check: dict[str, Any] = {}
         found = False
+        met: bool | None = None
         read_error: Exception | None = None
 
         def fail(note: str | None) -> None:
@@ -325,7 +318,7 @@ class _LocatorAssertions:
                 note=note,
             )
 
-        while True:
+        for _ in deadline.polls(self._poll_interval_s):
             # ambiguous の早期検出
             last_check = self._ask(
                 lambda wait: self._locator._check_actionability(timeout_s=wait), deadline, fail
@@ -353,9 +346,6 @@ class _LocatorAssertions:
             met = condition(last_value) if found else None
             if met is not None and met != self._negated:
                 return
-            if time.monotonic() >= deadline:
-                break
-            time.sleep(self._poll_interval_s)
 
         note = None
         if read_error is not None:
@@ -369,7 +359,7 @@ class _LocatorAssertions:
     def _poll_cell_check(self, cell: dict[str, Any] | int, timeout_s: float | None) -> None:
         """``cell`` の行のチェックの状態（``qgis_read_rows`` の ``cell``）を poll する。"""
         effective_timeout = self._timeout_s if timeout_s is None else float(timeout_s)
-        deadline = time.monotonic() + effective_timeout
+        deadline = Deadline(effective_timeout)
         locator = self._locator
         last: dict[str, Any] = {}
 
@@ -378,7 +368,7 @@ class _LocatorAssertions:
                 "to_be_checked", {"cell": cell}, {"last": last}, effective_timeout, note=note
             )
 
-        while True:
+        for _ in deadline.polls(self._poll_interval_s):
             check = self._ask(
                 lambda wait: locator._check_actionability(timeout_s=wait), deadline, no_answer
             )
@@ -403,9 +393,6 @@ class _LocatorAssertions:
             state = last.get("value") if last.get("success") else None
             if state is not None and (state == "checked") != self._negated:
                 return
-            if time.monotonic() >= deadline:
-                break
-            time.sleep(self._poll_interval_s)
         note = None
         if not last.get("success"):
             note = f"the cell was not read: {last.get('error')}"
@@ -416,23 +403,17 @@ class _LocatorAssertions:
         )
 
     def _ask(
-        self, call: Callable[[float], Any], deadline: float, no_answer: Callable[[str], None]
+        self, call: Callable[[float], Any], deadline: Deadline, no_answer: Callable[[str], None]
     ) -> Any:
-        """``call`` を、残りの時間（少なくとも ``_MIN_ANSWER_S`` 秒）だけ待って呼ぶ。
+        """``call`` を、残りの時間だけ待って呼ぶ。
 
         client の既定の 30 秒で待つと、固まった QGIS では ``timeout_s`` が短くても長く
         待つ。答えが無ければ ``no_answer`` を呼ぶ（``AssertionError`` を上げる）。
         """
-        wait = max(deadline - time.monotonic(), _MIN_ANSWER_S)
         try:
-            return call(wait)
-        except RequestError as exc:
-            if _error_code(exc) != "instance_timeout":
-                raise
-            no_answer(
-                f"QGIS did not answer within {wait:.1f}s, so it is busy or hung; "
-                "raise timeout_s if it only needs more time"
-            )
+            return ask(call, deadline)
+        except NoAnswerError as exc:
+            no_answer(str(exc))
             raise  # no_answer は必ず例外を上げる
 
     def _abort_if_ambiguous(self, check_result: dict[str, Any]) -> None:

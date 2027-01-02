@@ -43,9 +43,9 @@ timeout まで待ち直して試す。時間切れなら最後の `WidgetOperati
 from __future__ import annotations
 
 import logging
-import time
 from typing import TYPE_CHECKING, Any
 
+from qgis_puppeteer.deadline import Deadline
 from qgis_puppeteer.selector_match import check_selector, find_in_snapshot
 from qgis_puppeteer.waiting import (
     RETRYABLE_ERRORS,
@@ -55,6 +55,7 @@ from qgis_puppeteer.waiting import (
     raise_if_invalid,
 )
 
+from pytest_qgis_puppeteer._asking import NoAnswerError, ask
 from pytest_qgis_puppeteer.automation_client import WidgetOperationError
 
 if TYPE_CHECKING:
@@ -306,17 +307,19 @@ class Locator:
     def _wait_visible(self, *, timeout_s: float | None) -> None:
         """見えるまで待つ（無効でもよい読み取り用）。曖昧なら即座に失敗。"""
         effective_timeout = self._default_timeout_s if timeout_s is None else float(timeout_s)
-        deadline = time.monotonic() + effective_timeout
-        while True:
-            last = self._check_actionability()
+        deadline = Deadline(effective_timeout)
+        last: dict[str, Any] = {}
+        for _ in deadline.polls(self._poll_interval_s):
+            try:
+                last = ask(lambda wait: self._check_actionability(timeout_s=wait), deadline)
+            except NoAnswerError as exc:
+                raise TimeoutError(f"Widget {self._selector!r} not visible: {exc}") from exc
             if last.get("exists") and last.get("visible"):
                 return
             self._abort_if_ambiguous(last)
-            if time.monotonic() >= deadline:
-                raise TimeoutError(
-                    f"Widget {self._selector!r} not visible within {effective_timeout}s: {last!r}"
-                )
-            time.sleep(self._poll_interval_s)
+        raise TimeoutError(
+            f"Widget {self._selector!r} not visible within {effective_timeout}s: {last!r}"
+        )
 
     def close(self, *, timeout_s: float | None = None, wait: bool = True) -> dict[str, Any]:
         """actionable になるまで待ってから、この widget の窓を × と同じく閉じる（#34）。
@@ -677,21 +680,23 @@ class Locator:
         （:func:`_partly_done`）は、その ``WidgetOperationError`` をそのまま上げる。
         """
         effective_timeout = self._default_timeout_s if timeout_s is None else float(timeout_s)
-        deadline = time.monotonic() + effective_timeout
-        while True:
-            remaining = max(0.0, deadline - time.monotonic())
-            self._wait_actionable(timeout_s=remaining, operation=operation)
+        deadline = Deadline(effective_timeout)
+        refused: WidgetOperationError | None = None
+        for last_try in deadline.polls(self._poll_interval_s):
+            try:
+                self._wait_actionable(timeout_s=deadline.remaining(), operation=operation)
+            except WidgetNotActionableError as exc:
+                if refused is not None and exc.last_check.get("actionable"):
+                    raise refused from None  # 断られた理由の方が役に立つ
+                raise
             try:
                 return call()
             except WidgetOperationError as exc:
-                if (
-                    exc.error not in RETRYABLE_ERRORS
-                    or _partly_done(exc.result)
-                    or time.monotonic() >= deadline
-                ):
+                if last_try or exc.error not in RETRYABLE_ERRORS or _partly_done(exc.result):
                     raise
+                refused = exc
                 logger.debug("Worker refused (%s); waiting again: %s", exc.error, self._selector)
-                time.sleep(self._poll_interval_s)
+        raise RuntimeError("unreachable")  # pragma: no cover
 
     def _wait_actionable(
         self,
@@ -713,7 +718,7 @@ class Locator:
         は見えることを要らない（D5）。
         """
         effective_timeout = self._default_timeout_s if timeout_s is None else float(timeout_s)
-        deadline = time.monotonic() + effective_timeout
+        deadline = Deadline(effective_timeout)
         last: dict[str, Any] = {}
         # stable check 用の前回 geometry。actionable が崩れたら reset。
         prev_geometry: dict[str, Any] | None = None
@@ -735,15 +740,17 @@ class Locator:
             prev_geometry = cur_geometry
             return False
 
-        # 即時 1 回目
-        last = self._check_actionability(operation)
-        if _ready(last):
-            return last
-        self._abort_if_ambiguous(last)
-
-        while time.monotonic() < deadline:
-            time.sleep(self._poll_interval_s)
-            last = self._check_actionability(operation)
+        for _ in deadline.polls(self._poll_interval_s):
+            try:
+                last = ask(
+                    lambda wait: self._check_actionability(operation, timeout_s=wait), deadline
+                )
+            except NoAnswerError as exc:
+                raise WidgetNotActionableError(
+                    f"Could not tell whether widget {self._selector!r} is ready for "
+                    f"{operation}: {exc}",
+                    last_check=last,
+                ) from exc
             if _ready(last):
                 return last
             self._abort_if_ambiguous(last)

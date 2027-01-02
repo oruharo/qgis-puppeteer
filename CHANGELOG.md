@@ -737,6 +737,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed (breaking)
 
+- **A wait asks QGIS only for the time that is left** (at least 5 seconds), not
+  for 30 seconds each time. With a short `timeout_s`, a QGIS that is busy for
+  longer now makes the wait fail earlier than before; raise `timeout_s` if it only
+  needs more time. The failure says that QGIS did not answer. `Locator` actions
+  raise `WidgetNotActionableError` and the `wait_for_*` methods raise
+  `TimeoutError` for it, instead of `RequestError` (`instance_timeout`), and
+  `qgis_wait_for` returns `wait_timeout`.
+
 - `qgis_set_canvas_extent` returns in `extent` what the canvas really shows, and
   no `extent` with `wait=false`. Empty, NaN and infinite extents are refused.
 
@@ -1183,6 +1191,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Hub's `pid`.
 
 ### Fixed
+
+- A wait with a long `timeout_s` no longer fails when QGIS is busy for more than
+  30 seconds.
+
+- `wait_for_*` with `timeout_s=0` check once instead of failing without looking,
+  and every wait checks once more when the time is up.
 
 - Searching for widgets no longer crashes QGIS when PyQt returns the Python
   object of a widget that is already gone.

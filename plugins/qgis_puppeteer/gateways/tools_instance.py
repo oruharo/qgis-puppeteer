@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
+import time
 from typing import Annotated, Any
 
 from qgis_puppeteer._version import __version__
 from qgis_puppeteer.client import AutomationClient, RegistrationRejectedError, RequestError
+from qgis_puppeteer.deadline import Deadline
 from qgis_puppeteer.gateways._mcp_server import CallToolResult, Context, Field
 from qgis_puppeteer.gateways.calls import (
     QUERY_HINT,
@@ -201,42 +202,40 @@ def register(tool: ToolDecorator) -> None:
         """
         gateway = gateway_of(ctx)
         target = resolve_target(gateway, instance)
-        loop = asyncio.get_running_loop()
-        started = loop.time()
-        deadline = started + timeout_s
+        started = time.monotonic()
+        deadline = Deadline(timeout_s)
 
         # Hub がまだ listen していない間はここで待つ。起動直後に「まずこれを呼べ」と
         # 言っている以上、1 回目が hub_unreachable で落ちるのでは説明と合わない。
-        while True:
+        exc: Any = None
+        async for _ in deadline.polls_async(1.0):
             exc = await connect_or_exc(gateway)
             if not isinstance(exc, BaseException):
                 break
-            remaining = deadline - loop.time()
-            if remaining <= 0:
-                return error_result(
-                    {
-                        "error": {
-                            "code": "not_ready",
-                            "message": (
-                                f"Hub (Hub file {gateway.hub_location}) did not start "
-                                f"listening within {timeout_s}s; QGIS, or the QGIS Puppeteer "
-                                "plugin inside it, is probably not running yet"
-                            ),
-                            "details": {
-                                "hub_unreachable": {
-                                    "type": type(exc).__name__,
-                                    "reason": str(exc),
-                                    "hub_file": gateway.hub_location,
-                                }
-                            },
-                            "instances": [],
-                        }
+        else:
+            return error_result(
+                {
+                    "error": {
+                        "code": "not_ready",
+                        "message": (
+                            f"Hub (Hub file {gateway.hub_location}) did not start "
+                            f"listening within {timeout_s}s; QGIS, or the QGIS Puppeteer "
+                            "plugin inside it, is probably not running yet"
+                        ),
+                        "details": {
+                            "hub_unreachable": {
+                                "type": type(exc).__name__,
+                                "reason": str(exc),
+                                "hub_file": gateway.hub_location,
+                            }
+                        },
+                        "instances": [],
                     }
-                )
-            await asyncio.sleep(min(1.0, remaining))
+                }
+            )
 
         async def op(client: AutomationClient) -> str | CallToolResult:
-            remaining = max(0.1, deadline - loop.time())
+            remaining = deadline.remaining()
             try:
                 info = await client.wait_for_ready(
                     target, timeout_s=remaining, require_project=require_project
@@ -281,7 +280,7 @@ def register(tool: ToolDecorator) -> None:
                 {
                     "ok": True,
                     "instance": _instance_info_to_dict(info),
-                    "waited_s": round(loop.time() - started, 1),
+                    "waited_s": round(time.monotonic() - started, 1),
                 }
             )
 

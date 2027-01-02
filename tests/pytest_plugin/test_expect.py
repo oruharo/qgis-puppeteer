@@ -90,8 +90,8 @@ def _fake_clock(monkeypatch: pytest.MonkeyPatch, *, step: float) -> None:
     def sleep(_seconds: float) -> None:
         now[0] += step
 
-    monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", sleep)
-    monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.monotonic", lambda: now[0])
+    monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", sleep)
+    monkeypatch.setattr("qgis_puppeteer.deadline.time.monotonic", lambda: now[0])
 
 
 def _act_result(
@@ -164,7 +164,7 @@ class TestToBeVisible:
         expect(loc).to_be_visible()
 
     def test_polls_until_visible(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         client = _FakeClient(
             {
                 "qgis_check_actionability": [
@@ -190,7 +190,7 @@ class TestToBeVisible:
 
 class TestToBeHidden:
     def test_passes_when_widget_disappears(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         client = _FakeClient(
             {
                 "qgis_check_actionability": [
@@ -210,7 +210,7 @@ class TestToBeHidden:
 
 class TestEnabledDisabled:
     def test_to_be_enabled_polls(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         client = _FakeClient(
             {
                 "qgis_check_actionability": [
@@ -223,7 +223,7 @@ class TestEnabledDisabled:
         expect(loc).to_be_enabled()
 
     def test_to_be_disabled(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         client = _FakeClient(
             {
                 "qgis_check_actionability": [
@@ -259,7 +259,7 @@ class TestEnabledDisabled:
     def test_to_be_disabled_waits_for_the_widget_to_appear(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         client = _FakeClient(
             {"qgis_check_actionability": [self._missing(), _act_result(enabled=False)]}
         )
@@ -275,7 +275,7 @@ class TestEnabledDisabled:
         expect(loc).not_.to_be_visible()
 
     def test_not_to_be_disabled_waits_for_enabled(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         client = _FakeClient(
             {"qgis_check_actionability": [self._missing(), _act_result(enabled=True)]}
         )
@@ -291,7 +291,7 @@ class TestEnabledDisabled:
 
 class TestToHaveText:
     def test_passes_when_text_matches(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         client = _FakeClient(
             {
                 "qgis_check_actionability": [_act_result()],
@@ -302,7 +302,7 @@ class TestToHaveText:
         expect(loc).to_have_text("Logged in")
 
     def test_polls_until_text_changes(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         client = _FakeClient(
             {
                 "qgis_check_actionability": [_act_result()] * 4,
@@ -334,7 +334,7 @@ class TestToHaveText:
 
 class TestToContainText:
     def test_substring_match(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         client = _FakeClient(
             {
                 "qgis_check_actionability": [_act_result()],
@@ -366,7 +366,7 @@ class TestToContainText:
 
 class TestNegation:
     def test_not_to_be_visible_passes_when_hidden(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         client = _FakeClient({"qgis_check_actionability": [_act_result(visible=False)]})
         loc = Locator(client, {"object_name": "spinner"})
         expect(loc).not_.to_be_visible()
@@ -374,7 +374,7 @@ class TestNegation:
     def test_not_to_have_text_passes_when_text_differs(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         client = _FakeClient(
             {
                 "qgis_check_actionability": [_act_result()],
@@ -416,7 +416,7 @@ class TestNegation:
     def test_value_negation_waits_for_the_widget_to_appear(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
         client = _FakeClient(
             {
                 "qgis_check_actionability": [_act_result(exists=False), _act_result()],
@@ -482,7 +482,7 @@ def _cell(state: str | None) -> dict[str, Any]:
 class TestToBeCheckedCell:
     @pytest.fixture(autouse=True)
     def _no_sleep(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
+        monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", lambda _s: None)
 
     def test_waits_until_the_row_is_checked(self) -> None:
         client = _FakeClient(

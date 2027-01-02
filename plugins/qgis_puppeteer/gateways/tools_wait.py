@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
+import time
 from typing import Annotated, Any, Optional
 
 from qgis_puppeteer import waiting
 from qgis_puppeteer.client import AutomationClient, RequestError
+from qgis_puppeteer.deadline import Deadline
 from qgis_puppeteer.gateways._mcp_server import CallToolResult, Context, Field
 from qgis_puppeteer.gateways.calls import (
     QUERY_HINT,
@@ -18,6 +19,7 @@ from qgis_puppeteer.gateways.calls import (
 )
 from qgis_puppeteer.gateways.connection import gateway_of
 from qgis_puppeteer.gateways.results import error_result, format_result, request_error_result
+from qgis_puppeteer.protocol import error_code_value
 from qgis_puppeteer.selector_match import live_only_keys, selector_problem
 from qgis_puppeteer.waiting import WaitUntil
 
@@ -74,99 +76,97 @@ async def _wait_for(
                 }
             )
 
-    loop = asyncio.get_running_loop()
-    started = loop.time()
-    deadline = started + timeout_s
-    snapshot_params = {"max_depth": 8, "include_invisible": False}
-    while True:
-        observed: dict[str, Any]
-        if selector is not None and until in waiting.CHECK_CONDITIONS | waiting.NODE_CONDITIONS:
-            check = await client.call(
-                "qgis_check_actionability", {"selector": selector}, instance=target
-            )
-            refused = _invalid_selector_result(check)
-            if refused is not None:
-                return refused
-            if waiting.is_ambiguous(check):
-                diagnostics = check.get("diagnostics") or {}
-                return error_result(
-                    {
-                        "error": {
-                            "code": "selector_ambiguous",
-                            "message": (
-                                f"selector matched {diagnostics.get('match_count')} widgets; "
-                                "add index or narrow the selector"
-                            ),
-                            "details": {
-                                "match_count": diagnostics.get("match_count"),
-                                "candidates": diagnostics.get("candidates"),
-                            },
-                        }
-                    }
-                )
-            if until in waiting.CHECK_CONDITIONS:
-                observed = {k: v for k, v in check.items() if k != "geometry"}
-                matched = waiting.evaluate_check(until, check)
-            else:
-                snapshot = await client.call(
-                    "qgis_snapshot_ui",
-                    {**snapshot_params, "include_main_window": True},
-                    instance=target,
-                )
-                found, value = waiting.read_node(until, snapshot, selector)
-                observed = {"found": found, "value": value}
-                matched = waiting.evaluate_node(until, value, expected, found=found)
-        elif selector is not None and until in waiting.COUNT_CONDITIONS:
-            check = await client.call(
-                "qgis_check_actionability",
-                {"selector": waiting.count_selector(selector)},
-                instance=target,
-            )
-            refused = _invalid_selector_result(check)
-            if refused is not None:
-                return refused
-            count = waiting.count_from_check(check)
-            observed = {"count": count}
-            matched = count == expected
-        else:
-            snapshot = await client.call(
-                "qgis_snapshot_ui",
-                {**snapshot_params, "include_main_window": False},
-                instance=target,
-            )
-            window = waiting.read_window(until, snapshot)
-            observed = {
-                "modal" if until.startswith("modal") else "popup": waiting.window_summary(window)
-            }
-            matched = waiting.evaluate_window(until, window, title_contains)
+    started = time.monotonic()
+    deadline = Deadline(timeout_s)
+    observed: dict[str, Any] = {}
 
-        if matched:
-            return format_result(
-                {
-                    "ok": True,
-                    "until": until,
-                    "waited_s": round(loop.time() - started, 2),
-                    "observed": observed,
+    async def ask(command: str, params: dict[str, Any]) -> Any:
+        timeout_ms = int(deadline.to_answer() * 1000)
+        return await client.call(command, params, instance=target, timeout_ms=timeout_ms)
+
+    def timed_out(reason: str) -> CallToolResult:
+        details: dict[str, Any] = {"until": until, "timeout_s": timeout_s}
+        if expected is not None:
+            details["expected"] = expected
+        if title_contains is not None:
+            details["title_contains"] = title_contains
+        details["observed"] = observed
+        message = f"until={until!r} was not met within {timeout_s}s{reason}"
+        return error_result(
+            {"error": {"code": "wait_timeout", "message": message, "details": details}}
+        )
+
+    snapshot_params = {"max_depth": 8, "include_invisible": False}
+    try:
+        async for _ in deadline.polls_async(WAIT_FOR_POLL_INTERVAL_S):
+            if selector is not None and until in waiting.CHECK_CONDITIONS | waiting.NODE_CONDITIONS:
+                check = await ask("qgis_check_actionability", {"selector": selector})
+                refused = _invalid_selector_result(check)
+                if refused is not None:
+                    return refused
+                if waiting.is_ambiguous(check):
+                    diagnostics = check.get("diagnostics") or {}
+                    return error_result(
+                        {
+                            "error": {
+                                "code": "selector_ambiguous",
+                                "message": (
+                                    f"selector matched {diagnostics.get('match_count')} widgets; "
+                                    "add index or narrow the selector"
+                                ),
+                                "details": {
+                                    "match_count": diagnostics.get("match_count"),
+                                    "candidates": diagnostics.get("candidates"),
+                                },
+                            }
+                        }
+                    )
+                if until in waiting.CHECK_CONDITIONS:
+                    observed = {k: v for k, v in check.items() if k != "geometry"}
+                    matched = waiting.evaluate_check(until, check)
+                else:
+                    snapshot = await ask(
+                        "qgis_snapshot_ui", {**snapshot_params, "include_main_window": True}
+                    )
+                    found, value = waiting.read_node(until, snapshot, selector)
+                    observed = {"found": found, "value": value}
+                    matched = waiting.evaluate_node(until, value, expected, found=found)
+            elif selector is not None and until in waiting.COUNT_CONDITIONS:
+                check = await ask(
+                    "qgis_check_actionability", {"selector": waiting.count_selector(selector)}
+                )
+                refused = _invalid_selector_result(check)
+                if refused is not None:
+                    return refused
+                count = waiting.count_from_check(check)
+                observed = {"count": count}
+                matched = count == expected
+            else:
+                snapshot = await ask(
+                    "qgis_snapshot_ui", {**snapshot_params, "include_main_window": False}
+                )
+                window = waiting.read_window(until, snapshot)
+                observed = {
+                    "modal" if until.startswith("modal") else "popup": waiting.window_summary(
+                        window
+                    )
                 }
-            )
-        remaining = deadline - loop.time()
-        if remaining <= 0:
-            details: dict[str, Any] = {"until": until, "timeout_s": timeout_s}
-            if expected is not None:
-                details["expected"] = expected
-            if title_contains is not None:
-                details["title_contains"] = title_contains
-            details["observed"] = observed
-            return error_result(
-                {
-                    "error": {
-                        "code": "wait_timeout",
-                        "message": f"until={until!r} was not met within {timeout_s}s",
-                        "details": details,
+                matched = waiting.evaluate_window(until, window, title_contains)
+
+            if matched:
+                return format_result(
+                    {
+                        "ok": True,
+                        "until": until,
+                        "waited_s": round(time.monotonic() - started, 2),
+                        "observed": observed,
                     }
-                }
-            )
-        await asyncio.sleep(min(WAIT_FOR_POLL_INTERVAL_S, remaining))
+                )
+    except RequestError as e:
+        if error_code_value(e.code) != "instance_timeout":
+            raise
+        return timed_out("; QGIS did not answer in the meantime, so it is busy or hung")
+    return timed_out("")
 
 
 def register(tool: ToolDecorator) -> None:

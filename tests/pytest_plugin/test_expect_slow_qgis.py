@@ -56,8 +56,8 @@ def now(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     def sleep(seconds: float) -> None:
         clock[0] += seconds
 
-    monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.monotonic", lambda: clock[0])
-    monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", sleep)
+    monkeypatch.setattr("qgis_puppeteer.deadline.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("qgis_puppeteer.deadline.time.sleep", sleep)
     return clock
 
 

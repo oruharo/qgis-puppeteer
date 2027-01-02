@@ -40,6 +40,7 @@ from typing import Any
 
 from qgis_puppeteer._version import __version__
 from qgis_puppeteer._websocket import Connection, ConnectionClosed, connect
+from qgis_puppeteer.deadline import Deadline
 from qgis_puppeteer.handshake import (
     ack_is_trusted,
     choose_protocol_version,
@@ -84,6 +85,9 @@ logger = logging.getLogger("qgis_puppeteer.client")
 # Origin ヘッダはデフォルトで "http://localhost"（ADR-0001 §9.2 で許可）
 DEFAULT_ORIGIN: str = "http://localhost"
 DEFAULT_REQUEST_TIMEOUT_SECONDS: float = 30.0
+# 使えるかを確かめる問い合わせ（wait_for_ready）の答えを待つ、最短の秒数
+_PROBE_ANSWER_S = 1.0
+
 # call() は Hub に timeout_ms を渡し、Hub が時間切れを instance_timeout で返す。
 # その返事が届くのを待つため、クライアントは timeout_ms よりこれだけ長く待つ
 _HUB_REPLY_GRACE_SECONDS: float = 1.0
@@ -724,16 +728,13 @@ class AutomationClient:
         Raises:
             TimeoutError: ``timeout_s`` 以内に一意解決しなかった。
         """
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeout_s
-        while True:
+        deadline = Deadline(timeout_s)
+        async for _ in deadline.polls_async(poll_interval_s):
             instances = [i for i in await self.list_instances() if i.state == "active"]
             match = _match_selector(selector, instances)
             if match is not None:
                 return match
-            if loop.time() >= deadline:
-                raise TimeoutError(f"No instance matched {selector!r} within {timeout_s}s")
-            await asyncio.sleep(poll_interval_s)
+        raise TimeoutError(f"No instance matched {selector!r} within {timeout_s}s")
 
     async def wait_for_ready(
         self,
@@ -771,9 +772,8 @@ class AutomationClient:
             RegistrationRejectedError: selector が launch_token で、その Worker の
                 登録を Hub が断った（待っても登録されないので待たない）。
         """
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeout_s
-        while True:
+        deadline = Deadline(timeout_s)
+        async for _ in deadline.polls_async(poll_interval_s):
             actives = [i for i in await self.list_instances() if i.state == "active"]
             if require_project:
                 actives = [i for i in actives if i.project]
@@ -796,15 +796,12 @@ class AutomationClient:
                         raise RegistrationRejectedError(rejection)
 
             if candidate is not None:
-                remaining = deadline - loop.time()
-                if remaining <= 0:
-                    break
                 try:
                     await self.call(
                         probe_command,
                         {},
                         instance=candidate.instance_id,
-                        timeout_ms=max(1, int(remaining * 1000)),
+                        timeout_ms=int(deadline.to_answer(at_least=_PROBE_ANSWER_S) * 1000),
                     )
                     return candidate
                 except RequestError as e:
@@ -819,10 +816,6 @@ class AutomationClient:
                         return candidate
                 except asyncio.TimeoutError:
                     break
-
-            if loop.time() >= deadline:
-                break
-            await asyncio.sleep(poll_interval_s)
 
         raise TimeoutError(
             f"No instance became ready within {timeout_s}s"
@@ -848,9 +841,8 @@ class AutomationClient:
             TimeoutError: ``timeout_s`` 以内に新規 instance が現れなかった。
             AttributionAmbiguousError: 窓内に 2 件以上の新規 instance が出現。
         """
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeout_s
-        while True:
+        deadline = Deadline(timeout_s)
+        async for _ in deadline.polls_async(poll_interval_s):
             instances = await self.list_instances()
             newer = [i for i in instances if i.registered_seq > since_seq and i.state == "active"]
             if len(newer) > 1:
@@ -861,11 +853,7 @@ class AutomationClient:
                 )
             if newer:
                 return newer[0]
-            if loop.time() >= deadline:
-                raise TimeoutError(
-                    f"No instance registered after seq={since_seq} within {timeout_s}s"
-                )
-            await asyncio.sleep(poll_interval_s)
+        raise TimeoutError(f"No instance registered after seq={since_seq} within {timeout_s}s")
 
     # ------------------------------------------------------------
     # 内部ヘルパ

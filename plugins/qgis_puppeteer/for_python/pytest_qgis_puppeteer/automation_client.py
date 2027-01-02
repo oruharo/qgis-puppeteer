@@ -44,11 +44,14 @@ from qgis_puppeteer.client import (
     WorkerCodeError,
     find_rejection,
 )
+from qgis_puppeteer.deadline import Deadline
 from qgis_puppeteer.hub_file import resolve_hub_file_path
 from qgis_puppeteer.hub_state import select_by_selector
 from qgis_puppeteer.protocol import ErrorCode, RejectedRegistration, Role, error_code_value
 from qgis_puppeteer.selector_match import find_in_snapshot as _find_in_snapshot
 from qgis_puppeteer.waiting import evaluate_window, read_window
+
+from pytest_qgis_puppeteer._asking import NoAnswerError, ask
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -279,6 +282,9 @@ _NOT_ROUTED_YET = (
     ErrorCode.INSTANCE_TIMEOUT,
 )
 
+
+# 使えるかを確かめる問い合わせ（wait_for_ready）の答えを待つ、最短の秒数
+_PROBE_ANSWER_S = 1.0
 
 # つないだままの接続が切れていないかを見る間、ループを動かす秒数
 _NOTICE_CLOSED_S = 0.05
@@ -662,9 +668,8 @@ class E2EAutomationClient:
         Returns:
             先頭 Worker の `instance_id`（単一 Worker 想定）。
         """
-        deadline = time.monotonic() + timeout_s
         last_count = -1
-        while time.monotonic() < deadline:
+        for _ in Deadline(timeout_s).polls(poll_interval_s):
             instances = [i for i in self.list_instances() if i.state == "active"]
             if instances:
                 logger.info(
@@ -676,7 +681,6 @@ class E2EAutomationClient:
             if last_count != 0:
                 logger.debug("Waiting for Worker to register...")
                 last_count = 0
-            time.sleep(poll_interval_s)
         raise TimeoutError(
             f"No QGIS Worker registered to Hub within {timeout_s}s (hub={self._hub_location()})"
         )
@@ -730,9 +734,9 @@ class E2EAutomationClient:
                 登録を Hub が断った（理由と QGIS の pid は ``rejection`` に入る）。
         """
         client, loop = self._require_connected()
-        deadline = time.monotonic() + timeout_s
+        deadline = Deadline(timeout_s)
         seen: list[InstanceInfo] = []
-        while True:
+        for _ in deadline.polls(poll_interval_s):
             seen = self.list_instances()
             candidates = [i for i in seen if i.state == "active"]
             if require_project:
@@ -749,16 +753,13 @@ class E2EAutomationClient:
                         raise RegistrationRejectedError(rejection)
 
             if candidate is not None:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
                 try:
                     loop.run_until_complete(
                         client.call(
                             probe_command,
                             {},
                             instance=candidate.instance_id,
-                            timeout_ms=max(1, int(remaining * 1000)),
+                            timeout_ms=int(deadline.to_answer(at_least=_PROBE_ANSWER_S) * 1000),
                         )
                     )
                     routed = True
@@ -779,9 +780,6 @@ class E2EAutomationClient:
 
             if on_poll is not None:
                 on_poll()
-            if time.monotonic() >= deadline:
-                break
-            time.sleep(poll_interval_s)
 
         raise TimeoutError(
             f"No QGIS Worker became usable within {timeout_s}s (hub={self._hub_location()}"
@@ -1840,24 +1838,19 @@ class E2EAutomationClient:
     ) -> dict[str, Any]:
         """`active_modal` の title に `title_contains` が部分一致するまで poll。
 
-        snapshot は `include_main_window=True` で取る（main window 上の非モーダル
-        ダイアログも `visible_dialogs` 経由で拾えるよう保険をかける）。
-
         Returns:
             条件を満たした時の `active_modal` 辞書（snapshot から抜き出したもの）。
 
         Raises:
             TimeoutError: `timeout_s` 以内にマッチする modal が現れなかった。
         """
-        deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            snap = self.snapshot_ui(include_main_window=True, instance=instance)
-            modal = read_window("modal", snap)
-            if modal is not None and evaluate_window("modal", modal, title_contains):
-                return modal
-            time.sleep(poll_interval_s)
-        raise TimeoutError(
-            f"No modal with title containing {title_contains!r} appeared within {timeout_s}s"
+        return self._wait_for_window(
+            "modal",
+            title_contains,
+            f"No modal with title containing {title_contains!r} appeared",
+            timeout_s=timeout_s,
+            poll_interval_s=poll_interval_s,
+            instance=instance,
         )
 
     def wait_for_modal_closed(
@@ -1872,13 +1865,14 @@ class E2EAutomationClient:
         Raises:
             TimeoutError: `timeout_s` 以内に modal が閉じなかった。
         """
-        deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            snap = self.snapshot_ui(include_main_window=True, instance=instance)
-            if evaluate_window("modal_closed", read_window("modal_closed", snap), None):
-                return
-            time.sleep(poll_interval_s)
-        raise TimeoutError(f"Active modal did not close within {timeout_s}s")
+        self._wait_for_window(
+            "modal_closed",
+            None,
+            "Active modal did not close",
+            timeout_s=timeout_s,
+            poll_interval_s=poll_interval_s,
+            instance=instance,
+        )
 
     def wait_for_popup(
         self,
@@ -1900,15 +1894,16 @@ class E2EAutomationClient:
         Raises:
             TimeoutError: `timeout_s` 以内にマッチするポップアップが現れなかった。
         """
-        deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            popup = read_window("popup", self.snapshot_ui(instance=instance))
-            # 題名の & を除いても比べる（"&Layer" を "Layer" で待てる）
-            if popup is not None and evaluate_window("popup", popup, title_contains):
-                return popup
-            time.sleep(poll_interval_s)
         what = "" if title_contains is None else f" with title containing {title_contains!r}"
-        raise TimeoutError(f"No popup{what} appeared within {timeout_s}s")
+        # 題名の & を除いても比べる（"&Layer" を "Layer" で待てる）
+        return self._wait_for_window(
+            "popup",
+            title_contains,
+            f"No popup{what} appeared",
+            timeout_s=timeout_s,
+            poll_interval_s=poll_interval_s,
+            instance=instance,
+        )
 
     def wait_for_popup_closed(
         self,
@@ -1922,13 +1917,43 @@ class E2EAutomationClient:
         Raises:
             TimeoutError: `timeout_s` 以内にポップアップが閉じなかった。
         """
-        deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            snap = self.snapshot_ui(instance=instance)
-            if evaluate_window("popup_closed", read_window("popup_closed", snap), None):
-                return
-            time.sleep(poll_interval_s)
-        raise TimeoutError(f"Active popup did not close within {timeout_s}s")
+        self._wait_for_window(
+            "popup_closed",
+            None,
+            "Active popup did not close",
+            timeout_s=timeout_s,
+            poll_interval_s=poll_interval_s,
+            instance=instance,
+        )
+
+    def _wait_for_window(
+        self,
+        until: str,
+        title_contains: str | None,
+        failure: str,
+        *,
+        timeout_s: float,
+        poll_interval_s: float,
+        instance: str | None,
+    ) -> dict[str, Any]:
+        """モーダル・ポップアップが ``until`` になるまで待ち、その窓を返す（閉じたなら空）。"""
+        deadline = Deadline(timeout_s)
+        for _ in deadline.polls(poll_interval_s):
+            snap = self._answer(
+                lambda wait: self.snapshot_ui(instance=instance, timeout_s=wait), deadline, failure
+            )
+            window = read_window(until, snap)
+            if evaluate_window(until, window, title_contains):
+                return window or {}
+        raise TimeoutError(f"{failure} within {timeout_s}s")
+
+    @staticmethod
+    def _answer(call: Callable[[float], Any], deadline: Deadline, failure: str) -> Any:
+        """待っている間の問い合わせ。QGIS が期限まで答えなければ TimeoutError。"""
+        try:
+            return ask(call, deadline)
+        except NoAnswerError as exc:
+            raise TimeoutError(f"{failure}: {exc}") from exc
 
     def wait_for_widget(
         self,
@@ -1957,9 +1982,16 @@ class E2EAutomationClient:
         Raises:
             TimeoutError: 条件成立前に `timeout_s` を超えた。
         """
-        deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            snap = self.snapshot_ui(include_main_window=True, instance=instance)
+        deadline = Deadline(timeout_s)
+        failure = f"Widget matching {selector!r} did not reach visible={visible}"
+        for _ in deadline.polls(poll_interval_s):
+            snap = self._answer(
+                lambda wait: self.snapshot_ui(
+                    include_main_window=True, instance=instance, timeout_s=wait
+                ),
+                deadline,
+                failure,
+            )
             found = _find_in_snapshot(snap, selector)
             if visible:
                 if found is not None and found.get("visible", True):
@@ -1967,10 +1999,7 @@ class E2EAutomationClient:
             else:
                 if found is None or not found.get("visible", True):
                     return found or {}
-            time.sleep(poll_interval_s)
-        raise TimeoutError(
-            f"Widget matching {selector!r} did not reach visible={visible} within {timeout_s}s"
-        )
+        raise TimeoutError(f"{failure} within {timeout_s}s")
 
     def wait_for_project_loaded(
         self,
@@ -2006,12 +2035,15 @@ class E2EAutomationClient:
             ModalBlockedError: 読み込み途中でモーダルが検出された。
             TimeoutError: `timeout_s` 内に layer > 0 にならなかった。
         """
-        deadline = time.monotonic() + timeout_s
+        deadline = Deadline(timeout_s)
+        failure = "Project did not finish loading"
         last_count = 0
-        while time.monotonic() < deadline:
+        for _ in deadline.polls(poll_interval_s):
             # モーダルがあれば QGIS 側はそこで止まっている可能性大。読み込み
             # 再開の見込みがないので専用例外で早期に break する。
-            snap = self.snapshot_ui(include_main_window=True, instance=instance)
+            snap = self._answer(
+                lambda wait: self.snapshot_ui(instance=instance, timeout_s=wait), deadline, failure
+            )
             modal = snap.get("active_modal")
             if isinstance(modal, dict):
                 raise ModalBlockedError(
@@ -2021,17 +2053,17 @@ class E2EAutomationClient:
                     modal=modal,
                 )
             # 読み込みの途中の失敗は待つので、例外にしない call() を使う
-            result = self.call("qgis_list_layers", {}, instance=instance)
+            result = self._answer(
+                lambda wait: self.call("qgis_list_layers", {}, instance=instance, timeout_s=wait),
+                deadline,
+                failure,
+            )
             layers = result.get("layers", []) if isinstance(result, dict) else []
             if layers:
                 logger.info("Project loaded: %d layers available", len(layers))
                 return result if isinstance(result, dict) else {"layers": layers}
             last_count = len(layers)
-            time.sleep(poll_interval_s)
-        raise TimeoutError(
-            f"Project did not finish loading within {timeout_s}s "
-            f"(last list_layers count={last_count})"
-        )
+        raise TimeoutError(f"{failure} within {timeout_s}s (last list_layers count={last_count})")
 
     # ------------------------------------------------------------
     # internal
