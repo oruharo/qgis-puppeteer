@@ -1,4 +1,4 @@
-"""テストのあとに残った状態を見つける（#28）。
+"""テストのあとに残った状態を見つける。
 
 テストの call の直前と、fixture の後片付けが終わったあとに、Worker の
 ``qgis_get_leftover_state`` で状態を読み、**始めに無かったのに残ったもの**を知らせる。
@@ -11,7 +11,7 @@ fixture が作って fixture が片付けたもの、ホストが始めから開
 
 製品の既知の振る舞いで、決まったテストがいつも残す項目は、テストに
 ``@pytest.mark.qgis_leftover_expected("map_tool", reason=...)`` を付けて判定から
-外せる（#31）。付けたのに残らなければ :class:`QgisLeftoverWarning` で知らせる。
+外せる。付けたのに残らなければ :class:`QgisLeftoverWarning` で知らせる。
 
 片付け（編集の破棄、窓を閉じる）はしない。利用者のデータを壊しうるので、
 利用側の conftest の役目。
@@ -43,7 +43,7 @@ MARKER = "qgis_leftover_expected"
 
 
 class QgisLeftoverWarning(UserWarning):
-    """``qgis_leftover_warn`` の項目で、テストのあとに状態が残っていた（#28）。"""
+    """``qgis_leftover_warn`` の項目で、テストのあとに状態が残っていた。"""
 
 
 def configured_items(config: pytest.Config) -> tuple[list[str], list[str]]:
@@ -54,7 +54,7 @@ def configured_items(config: pytest.Config) -> tuple[list[str], list[str]]:
 
 
 def expected_items(item: pytest.Item) -> dict[str, str | None]:
-    """テストに付いた ``qgis_leftover_expected`` の ``{項目: reason}``（#31）。
+    """テストに付いた ``qgis_leftover_expected`` の ``{項目: reason}``。
 
     function・class・module の印を合わせる。同じ項目は近い印の ``reason`` を使う。
     項目が無い、知らない項目、``reason`` 以外の引数は ``UsageError``。
@@ -206,7 +206,7 @@ def _project_dirty(before: Any, after: Any) -> list[str]:
 
 
 def _message_bar(before: list[dict], after: list[dict]) -> list[str]:
-    """始めに無かった、閉じるまで残る帯（#32）。
+    """始めに無かった、閉じるまで残る帯。
 
     時間で消える帯（``duration > 0``）は数えない。後片付けの時点でまだ出ている
     だけで、残るものではないため。
@@ -247,7 +247,7 @@ _DIFFS = {
 
 
 def format_unmet(nodeid: str, unmet: dict[str, str | None]) -> str:
-    """印を付けたのに残らなかった項目の知らせ（#31）。直ったなら印を外せるように。"""
+    """印を付けたのに残らなかった項目の知らせ。直ったなら印を外せるように。"""
     lines = [f"{nodeid} was expected to leave these behind, but did not:"]
     for item, reason in unmet.items():
         lines.append(f"  [{item}]" + (f" ({reason})" if reason else ""))

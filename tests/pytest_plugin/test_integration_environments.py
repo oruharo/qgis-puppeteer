@@ -1,4 +1,4 @@
-"""Integration tests for ADR-0003 environments using pytest's ``pytester`` fixture.
+"""Integration tests for QGIS environments using pytest's ``pytester`` fixture.
 
 実 QGIS は要らない。``pytester`` が temp dir に環境を作り、その上で pytest を
 サブプロセスで動かして、collection / marker / artifacts の振る舞いを検証する。
@@ -268,7 +268,7 @@ class TestOptInCartesian:
 
 
 # ============================================================
-# Phase 2: --qgis-env=all / --qgis-env=a,b の meta-parent モード
+# --qgis-env=all / --qgis-env=a,b の meta-parent モード
 # ============================================================
 
 
@@ -360,7 +360,7 @@ class TestMetaParentAll:
         assert result.ret == 1
 
     def test_meta_parent_no_tests_collected_returns_5(self, pytester: pytest.Pytester) -> None:
-        """全 env で該当するテストが無いときは 5（ADR ガード）。"""
+        """全 env で該当するテストが無いときは 5（1 つも動かないのに成功に見えるのを防ぐ）。"""
         _write_basic_envs_toml(pytester)
         pytester.makepyfile(test_no_match="def test_other(): pass")
         result = pytester.runpytest_subprocess("--qgis-env=all", "-k", "nothing_matches")

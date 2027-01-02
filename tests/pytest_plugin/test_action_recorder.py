@@ -1,6 +1,6 @@
 """``pytest_qgis_puppeteer._action_recorder`` の単体テスト。
 
-ActionRecorder は B5a 追加の純粋データ構造（network や fixture を要さない）。
+ActionRecorder は純粋なデータ構造（network や fixture を要さない）。
 record / step / dump_jsonl / clear / max_actions / serialise 失敗 / thread 安全
 を独立して検証する。
 """
@@ -16,7 +16,6 @@ from pytest_qgis_puppeteer._action_recorder import (
     DEFAULT_MAX_ACTIONS,
     ActionRecord,
     ActionRecorder,
-    _ensure_recorder_attached,
     _format_error,
     _safe_jsonify,
 )
@@ -65,7 +64,7 @@ class TestRecordBasic:
         assert rec.result is None
 
     def test_value_put_into_a_password_field_is_redacted(self) -> None:
-        """#10: Worker が masked を返したら、入れた値は記録に残さない。"""
+        """Worker が masked を返したら、入れた値は記録に残さない。"""
         r = ActionRecorder()
         params = {"selector": {"object_name": "password"}, "value": "s3cret"}
         r.record(
@@ -261,7 +260,7 @@ class TestMaxActions:
         assert len(r.actions()) == 1
 
     def test_default_max_is_high(self) -> None:
-        # ADR-0002 §13 の想定（数十〜数百 actions / test）に対し、5000 はゆとり
+        # 1 つのテストの action は数十〜数百なので、5000 はゆとり
         assert DEFAULT_MAX_ACTIONS >= 1000
 
 
@@ -285,7 +284,7 @@ class TestDumpJsonl:
         assert rec0["command"] == "cmd1"
         assert rec0["step_path"] == ["step_a"]
         assert rec1["command"] == "cmd2"
-        assert rec0["schema_version"] == 2  # B5b: bumped to 2
+        assert rec0["schema_version"] == 2
 
     def test_empty_actions_creates_empty_file(self, tmp_path: Path) -> None:
         r = ActionRecorder()
@@ -362,35 +361,7 @@ class TestFormatError:
 
 
 # ============================================================
-# _ensure_recorder_attached helper
-# ============================================================
-
-
-class TestEnsureRecorderAttached:
-    def test_calls_set_recorder(self) -> None:
-        class FakeClient:
-            def __init__(self) -> None:
-                self.attached: ActionRecorder | None = None
-
-            def set_recorder(self, recorder: ActionRecorder | None) -> None:
-                self.attached = recorder
-
-        client = FakeClient()
-        rec = ActionRecorder()
-        _ensure_recorder_attached(client, rec)
-        assert client.attached is rec
-
-    def test_no_setter_is_noop(self) -> None:
-        class OldClient:
-            pass
-
-        rec = ActionRecorder()
-        # 例外を出さない（後方互換）
-        _ensure_recorder_attached(OldClient(), rec)
-
-
-# ============================================================
-# B5b: screenshot_dir / next_screenshot_path / record(screenshot_path=...)
+# screenshot_dir / next_screenshot_path / record(screenshot_path=...)
 # ============================================================
 
 
@@ -527,12 +498,12 @@ class TestActionRecordToDict:
         assert d2["command"] == "cmd"
         assert d2["step_path"] == ["s1", "s2"]
         assert d2["instance"] == "A"
-        assert d2["schema_version"] == 2  # B5b: bumped
-        # B5b: screenshot_path は default None で常に含まれる
+        assert d2["schema_version"] == 2
+        # screenshot_path は default None で常に含まれる
         assert d2["screenshot_path"] is None
 
     def test_with_screenshot_path(self) -> None:
-        """B5b: ``screenshot_path`` が non-None なら to_dict に含まれる。"""
+        """``screenshot_path`` が non-None なら to_dict に含まれる。"""
         rec = ActionRecord(
             ts="2026-05-01T10:00:00.000000",
             duration_ms=0.0,

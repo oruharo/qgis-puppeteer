@@ -8,15 +8,14 @@ pytest fixture は sync で書くのが素直なので、非同期 API を薄く
 ## 提供 API
 
 - `connect()` / `close()` / `list_instances()` / `wait_for_worker()` / `call()`
-- 便利メソッド（ADR-0002 §2）: `execute_python` / `snapshot_ui` /
+- 便利メソッド: `execute_python` / `snapshot_ui` /
   `click_widget` / `fill` / `select` / `check` / `uncheck` / `set_value` /
   `screenshot` / canvas extent / 選択フィーチャ / `wait_for_*` の同期ラッパ。Worker 側のコマンド名は
   命令の表（`qgis_puppeteer.commands`）と対応する。
 
-`wait_for_*` は Worker 側に専用 handler が無いため、`snapshot_ui(
-include_main_window=True)` を `poll_interval_s` 間隔で繰り返し呼んで条件成立
-を判定する。timeout 時は `TimeoutError` を上げる（ADR-0002 §11 の Locator
-推奨 250ms に揃える）。
+画面を待つ `wait_for_*` は、`snapshot_ui` か `inspect_widget` を `poll_interval_s` 間隔
+（多くは Locator と同じ 250ms）で繰り返し呼んで条件成立を判定する。timeout 時は
+`TimeoutError` を上げる。
 """
 
 from __future__ import annotations
@@ -105,7 +104,7 @@ class QgisCommandError(RuntimeError):
 
 
 class WidgetOperationError(QgisCommandError):
-    """``click_widget`` や値の操作（``fill`` など）が ``success: false`` を返した（#23）。
+    """``click_widget`` や値の操作（``fill`` など）が ``success: false`` を返した。
 
     ``error`` は error コード（``widget_not_found`` / ``widget_disabled`` /
     ``index_out_of_range`` / ``value_not_applied`` など）、``widget`` は対象の要約。
@@ -117,7 +116,7 @@ class WidgetOperationError(QgisCommandError):
 
 
 class QgisUnusedDialogHandlerWarning(UserWarning):
-    """``once`` の dialog handler が、一度も確認に答えずに外された（#40）。
+    """``once`` の dialog handler が、一度も確認に答えずに外された。
 
     来るはずの確認が来なかった（predicate が当たらなかった、確認の出る操作が
     動かなかった）ことを知らせる。``-W error::...`` で失敗にもできる。
@@ -126,7 +125,7 @@ class QgisUnusedDialogHandlerWarning(UserWarning):
 
 @dataclass(frozen=True)
 class _DialogHandlerEntry:
-    """テストの終わりに外す handler の記録（#40）。"""
+    """テストの終わりに外す handler の記録。"""
 
     name: str
     instance: str | None
@@ -235,7 +234,7 @@ def _raise_for_execute_result(result: Any) -> None:
 
 
 def _with_wait(params: dict[str, Any], wait: bool) -> dict[str, Any]:
-    """``wait=False`` のときだけ params に ``wait`` を足す（#21）。
+    """``wait=False`` のときだけ params に ``wait`` を足す。
 
     既定の呼び出しは今までと同じ形のまま送る（``wait`` を知らない古い plugin でも、
     記録された操作の形でも、変わらないように）。
@@ -343,15 +342,15 @@ class E2EAutomationClient:
         # `instance=None` 時にこちらが使われる。multi-instance テスト
         # （`spawn_qgis()` 併用 / `@pytest.mark.fresh_qgis` 等）で routing 制御に使う。
         self._default_instance: str | None = None
-        # ADR-0002 §13 / B5a: 各 ``call(...)`` を timeline に記録する recorder。
+        # 各 ``call(...)`` を timeline に記録する recorder。
         # session fixture が test 開始前に attach、failure 時に jsonl で dump する。
-        # None なら no-op（既存テスト互換、後付け attach）。
+        # None なら記録しない。
         self._recorder: ActionRecorder | None = None
-        # B5b: per-action screenshot capture 中フラグ。True の間 call() は recorder
+        # per-action screenshot capture 中フラグ。True の間 call() は recorder
         # への記録を **skip** する（screenshot 取得自体は qgis_screenshot を内部で
         # 呼ぶため、recorder に二重記録すると jsonl が膨らむ + 再帰条件が複雑になる）。
         self._capture_in_progress = False
-        # register_dialog_handler で登録した、テストの終わりに外す handler（#40）。
+        # register_dialog_handler で登録した、テストの終わりに外す handler。
         # キーは (instance, name)。persist=True のものは入れない
         self._dialog_handlers: dict[tuple[str | None, str], _DialogHandlerEntry] = {}
         self._dialog_handler_count = 0
@@ -434,12 +433,12 @@ class E2EAutomationClient:
         return loop.run_until_complete(client.list_instances())
 
     def abandon_launch(self, launch_token: str) -> None:
-        """この launch_token で起こした QGIS をもう待たない、と Hub に知らせる（#16）。"""
+        """この launch_token で起こした QGIS をもう待たない、と Hub に知らせる。"""
         client, loop = self._require_connected()
         loop.run_until_complete(client.abandon_launch(launch_token))
 
     def list_rejected(self) -> list[RejectedRegistration]:
-        """Hub が断った Worker の登録を返す（#13）。旧 Hub では常に空。"""
+        """Hub が断った Worker の登録を返す。旧 Hub では常に空。"""
         client, loop = self._require_connected()
         return loop.run_until_complete(client.list_rejected())
 
@@ -476,14 +475,15 @@ class E2EAutomationClient:
         if timeout_s is not None:
             options["timeout_s"] = timeout_s
         # recorder が無い、または per-action screenshot 取得中の再帰呼び出しなら
-        # 記録なしの素通しパス（既存 sync API と完全互換）。
+        # 記録しない。
         if recorder is None or self._capture_in_progress:
             return loop.run_until_complete(client.call(command, actual_params, **options))
 
-        # B5a: recorder attached の場合は所要時間と error を timeline に記録する。
+        # 所要時間と error を timeline に記録する。
         # `loop.run_until_complete` の周りを wrap するだけ（call 自体の semantics は不変）。
-        # B5b: action 完了後に per-action screenshot を撮って record の screenshot_path に
-        # 紐付ける（``recorder.screenshot_dir`` が設定されている場合のみ）。
+        # action 完了後に per-action screenshot を撮って record の screenshot_path に
+        # 紐付ける（``recorder.screenshot_dir`` が設定されている場合のみ）。次の操作の前の
+        # 画面と同じなので、操作の前には撮らない。
         start = time.monotonic()
         try:
             result = loop.run_until_complete(client.call(command, actual_params, **options))
@@ -519,7 +519,7 @@ class E2EAutomationClient:
     def _capture_action_screenshot_safe(
         self, recorder: ActionRecorder, *, command: str
     ) -> str | None:
-        """B5b: action 完了直後に screenshot を撮り、bundle 相対 path を返す。
+        """action 完了直後に screenshot を撮り、bundle 相対 path を返す。
 
         ``recorder.screenshot_dir`` が None の場合は no-op（None 返却）。
         ``command == "qgis_screenshot"`` の場合も skip する（user が明示 screenshot を
@@ -612,7 +612,7 @@ class E2EAutomationClient:
         wait_for_started_qgis(instance or self._default_instance, timeout_s=timeout_s)
 
     # ------------------------------------------------------------
-    # ADR-0002 §13 / §15: action recorder + step
+    # action recorder + step
     # ------------------------------------------------------------
 
     def set_recorder(self, recorder: ActionRecorder | None) -> None:
@@ -623,11 +623,10 @@ class E2EAutomationClient:
         テスト失敗時に ``recorder.dump_jsonl(...)`` で diagnostic bundle に書き出す
         ことを想定（plugin 側 fixture が制御）。
 
-        ``None`` を渡すと記録を停止する。これは ``call(...)`` の semantics を変えない
-        no-op パスに切り替えるだけで、既存の sync API は完全互換。
+        ``None`` を渡すと記録を停止する。``call(...)`` の結果は、どちらでも変わらない。
 
         Args:
-            recorder: 既存 ``ActionRecorder`` または ``None``。
+            recorder: ``ActionRecorder`` または ``None``。
         """
         self._recorder = recorder
 
@@ -640,8 +639,8 @@ class E2EAutomationClient:
         """この中の ``call(...)`` を timeline に記録しない（操作後のスクリーンショットも撮らない）。
 
         QGIS を閉じるなど、テストの操作ではない呼び出し用。失敗の後に session の
-        QGIS を起こし直すと、閉じる依頼が次のテストの記録に入り、閉じかけの
-        QGIS を撮ろうとして失敗していた（#11）。
+        QGIS を起こし直すとき、記録すると、閉じる依頼が次のテストの記録に入り、
+        閉じかけの QGIS を撮ろうとして失敗する。
         """
         recorder = self._recorder
         self._recorder = None
@@ -787,7 +786,7 @@ class E2EAutomationClient:
                 matched = select_by_selector(selector, candidates)
                 candidate = matched[0] if len(matched) == 1 else None
                 if candidate is None:
-                    # 断られた Worker はつなぎ直さないので、待っても来ない（#13）
+                    # 断られた Worker はつなぎ直さないので、待っても来ない
                     rejection = find_rejection(selector, self.list_rejected())
                     if rejection is not None:
                         raise RegistrationRejectedError(rejection)
@@ -928,20 +927,20 @@ class E2EAutomationClient:
     ) -> dict[str, Any]:
         """`qgis_click_widget` を呼ぶ。selector 仕様は `qgis_tools.ui.find_widget`。
 
-        ``wait=False`` は click を QGIS 側のイベントループに積んですぐ返す（#21）。
+        ``wait=False`` は click を QGIS 側のイベントループに積んですぐ返す。
         押すと ``exec()`` の確認（``QMessageBox.question`` など）を出すボタン用で、
         確認には dialog handler（``action="button"``）で答える。click の中で出た
         失敗は戻り値ではなく ``get_recent_exceptions()`` に残る。
 
         ``kind`` は ``"left"``（既定）/ ``"double"`` / ``"right"``、``cell`` は表・
-        ツリー・リストの行（``{"row": N}`` か ``{"text": セルの文字, "column": 見出し}``、
-        #24。ツリーの子の行は ``{"path": ["グループ", "レイヤ"]}``、#30）。``cell``
+        ツリー・リストの行（``{"row": N}`` か ``{"text": セルの文字, "column": 見出し}``。
+        ツリーの子の行は ``{"path": ["グループ", "レイヤ"]}``）。``cell``
         付きならそのセルの位置に、``kind`` が左以外なら Qt のマウスのイベントで押す。
         右クリックで開くメニューは ``wait=False`` で積み、``scope="popup"`` で項目を
         選ぶ。
 
         Raises:
-            WidgetOperationError: 押せなかった（見つからない・無効など、#23）。
+            WidgetOperationError: 押せなかった（見つからない・無効など）。
         """
         params: dict[str, Any] = {"selector": selector}
         if kind != "left":
@@ -960,12 +959,12 @@ class E2EAutomationClient:
         role: str | int = "display",
         instance: str | None = None,
     ) -> dict[str, Any]:
-        """表・ツリー・リストの行を、snapshot の上限なしに読む（`qgis_read_rows`、#36）。
+        """表・ツリー・リストの行を、snapshot の上限なしに読む（`qgis_read_rows`）。
 
         Worker は 1 回に 1000 行までを返すので、ここで分けて読んでつなぐ。
-        ``max_rows=None`` は ``start`` から最後まで。``path`` はツリーの段（#30 と同じ形）、
-        ``role`` は読む値（``"display"`` / ``"edit"`` / ``"user"`` / ``"check"`` /
-        ``"tooltip"`` か Qt のロールの番号）。
+        ``max_rows=None`` は ``start`` から最後まで。``path`` はツリーの段（``["グループ", 0]``
+        のように、文字か番号で上から）、``role`` は読む値（``"display"`` / ``"edit"`` /
+        ``"user"`` / ``"check"`` / ``"tooltip"`` か Qt のロールの番号）。
 
         Returns:
             ``{"columns": [...], "rows": [[...]], "row_count": n, "start": start}``
@@ -1031,7 +1030,7 @@ class E2EAutomationClient:
         wait: bool = True,
         instance: str | None = None,
     ) -> dict[str, Any]:
-        """`qgis_close_widget` を呼ぶ。selector の widget の窓を × と同じく閉じる（#34）。
+        """`qgis_close_widget` を呼ぶ。selector の widget の窓を × と同じく閉じる。
 
         ``closeEvent`` が走る。閉じるのを断った窓は ``closed: False``。閉じるときに
         確認を ``exec()`` で出す窓は ``wait=False`` にして、確認には dialog handler か
@@ -1054,7 +1053,7 @@ class E2EAutomationClient:
         commit: bool = True,
         instance: str | None = None,
     ) -> dict[str, Any]:
-        """`qgis_fill` を呼ぶ：人と同じく入力欄に打ち、欄を離れる（ADR-0007 D1・D4）。
+        """`qgis_fill` を呼ぶ：人と同じく入力欄に打ち、欄を離れる。
 
         入力欄・スピンボックス・日付・時刻・``QgsFileWidget`` が相手。ほかの部品は
         ``wrong_method``。``wait`` / ``verify`` と戻り値は :meth:`set_value` と同じ。
@@ -1063,7 +1062,7 @@ class E2EAutomationClient:
 
         Raises:
             WidgetOperationError: 入れられなかった（途中の入力は ``input_not_acceptable``、
-                人には打てない値は ``no_user_path``）、または入った値が違った（#23）。
+                人には打てない値は ``no_user_path``）、または入った値が違った。
         """
         return self._value_operation(
             "qgis_fill", selector, value, wait, verify, None, instance, commit=commit
@@ -1143,10 +1142,10 @@ class E2EAutomationClient:
         反応しない。見えるか・モーダルに覆われているかは確かめない。
 
         入れたあとの値は ``value_after`` に返る。頼んだ値と違えば（Qt が黙って
-        丸めた・切り詰めた・無視した）失敗になる（#23）。``verify=False`` で
+        丸めた・切り詰めた・無視した）失敗になる。``verify=False`` で
         比べない。
 
-        ``wait=False`` は値を入れる処理を積んですぐ返す（#21）。値の変更に結ばれた
+        ``wait=False`` は値を入れる処理を積んですぐ返す。値の変更に結ばれた
         処理が ``exec()`` の確認を出す場合用。``prior_value`` は積む前の値。入れる前に
         分かる失敗（範囲外の番号など）だけが例外になり、入れたあとの失敗は
         ``get_recent_exceptions()`` に残る。
@@ -1156,7 +1155,7 @@ class E2EAutomationClient:
         ``"unchecked"`` / ``"partial"`` で返る。
 
         Raises:
-            WidgetOperationError: 入れられなかった、または入った値が違った（#23）。
+            WidgetOperationError: 入れられなかった、または入った値が違った。
         """
         return self._value_operation(
             "qgis_set_value", selector, value, wait, verify, cell, instance
@@ -1291,7 +1290,7 @@ class E2EAutomationClient:
         wait: bool = True,
         instance: str | None = None,
     ) -> dict[str, Any]:
-        """`qgis_set_canvas_extent` を呼ぶ。``wait`` は `click_widget` と同じ（#21）。
+        """`qgis_set_canvas_extent` を呼ぶ。``wait`` は `click_widget` と同じ。
 
         座標は地図の CRS（結果の ``crs``）。結果の ``extent`` は変えたあとに読み直した
         範囲（キャンバスの縦横比に合わせて広がる。``wait=False`` では無い）、
@@ -1325,7 +1324,7 @@ class E2EAutomationClient:
         )
 
     # ------------------------------------------------------------
-    # test.* namespace（ADR-0002 Roadmap "Worker test handler 追加"）
+    # test.* namespace：テストでだけ使うコマンド。Claude からは呼べない。
     # 利用するには Worker 側で QPUPPETEER_ALLOW_TEST_HANDLERS=1 が立っている必要がある。
     # ------------------------------------------------------------
 
@@ -1447,7 +1446,7 @@ class E2EAutomationClient:
     ) -> list[dict[str, Any]]:
         """Worker 側 ``sys.excepthook`` リングバッファに溜まった未捕捉例外を取る。
 
-        ADR-0002 §17 / Roadmap "Qt 未捕捉例外 → fail 連動" のクライアント側 API。
+        Qt の slot の中の例外は pytest に届かないので、Worker が記録している。
         plugin の auto-fail 機構（既定 ON）が利用するが、test 内から手動で照会
         しても良い。
 
@@ -1472,7 +1471,7 @@ class E2EAutomationClient:
         limit: int | None = None,
         instance: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Worker が記録した QgsMessageLog のメッセージを古い順に取る（#5）。
+        """Worker が記録した QgsMessageLog のメッセージを古い順に取る。
 
         例外を捕まえてログに流すプラグインの失敗は ``get_recent_exceptions()`` に
         出ない。こちらで拾う。メッセージバーに出たものも ``source="message_bar"``
@@ -1522,7 +1521,7 @@ class E2EAutomationClient:
     ) -> dict[str, Any]:
         """`qgis_select_features` を呼ぶ。
 
-        ``wait`` は `click_widget` と同じ（#21）。``wait=False`` では
+        ``wait`` は `click_widget` と同じ。``wait=False`` では
         ``selected_count`` は返らない。
 
         Raises:
@@ -1543,7 +1542,7 @@ class E2EAutomationClient:
         return self._ask("qgis_get_layer_info", {"layer_name": layer_name}, instance=instance)
 
     # ------------------------------------------------------------
-    # 確認に答える handler（#40）
+    # 確認に答える handler
     # ------------------------------------------------------------
 
     def register_dialog_handler(
@@ -1700,7 +1699,7 @@ class E2EAutomationClient:
         instance: str | None = None,
         timeout_s: float | None = None,
     ) -> dict[str, Any]:
-        """部品を 1 つ探し、今の状態と値をまとめて読む（``qgis_inspect_widget``、ADR-0009 D1）。
+        """部品を 1 つ探し、今の状態と値をまとめて読む（``qgis_inspect_widget``）。
 
         待たない。ふつうは `Locator` と ``expect`` を使う。
 
@@ -1744,7 +1743,7 @@ class E2EAutomationClient:
         wait: bool = True,
         instance: str | None = None,
     ) -> dict[str, Any]:
-        """`qgis_canvas_mouse` を呼ぶ（#26）。ふだんは :meth:`canvas` の道具から使う。
+        """`qgis_canvas_mouse` を呼ぶ。ふだんは :meth:`canvas` の道具から使う。
 
         Raises:
             WidgetOperationError: 送れなかった（地図の外の点、キャンバスが無い、など）。
@@ -1782,7 +1781,7 @@ class E2EAutomationClient:
         wait: bool = True,
         instance: str | None = None,
     ) -> dict[str, Any]:
-        """`qgis_press_key` を呼ぶ（#26）。ふだんは :meth:`canvas` の道具から使う。
+        """`qgis_press_key` を呼ぶ。ふだんは :meth:`canvas` の道具から使う。
 
         Raises:
             WidgetOperationError: 送れなかった（知らないキー、送り先が無い、など）。
@@ -1809,7 +1808,7 @@ class E2EAutomationClient:
         crs: str | None = None,
         instance: str | None = None,
     ) -> Any:
-        """地図のキャンバスを操作する道具 :class:`~pytest_qgis_puppeteer.canvas.Canvas`（#26）。
+        """地図のキャンバスを操作する道具 :class:`~pytest_qgis_puppeteer.canvas.Canvas`。
 
         ``selector`` を省くと QGIS のメインのキャンバス。ダイアログの中の小さな
         キャンバスなどは selector で指す。``crs`` を付けると、その道具に渡す座標を
@@ -1830,7 +1829,7 @@ class E2EAutomationClient:
         """`Locator` を生成する。`selector` 仕様は `qgis_tools.ui.find_widget` と同じ。
 
         ``stable=True`` で auto-wait に geometry stability check を有効化する
-        （ADR-0002 §8.3、アニメ中操作の吸収）。既定 False（普通 widget は最初から
+        （アニメ中操作の吸収）。既定 False（普通 widget は最初から
         stable で、stable 待ちは追加 1 RTT を使う opt-in）。
 
         circular import 回避のため遅延 import している。
@@ -1903,7 +1902,7 @@ class E2EAutomationClient:
         poll_interval_s: float = 0.25,
         instance: str | None = None,
     ) -> dict[str, Any]:
-        """ポップアップ（`QMenu.exec()` のメニューなど）が出るまで poll（#27）。
+        """ポップアップ（`QMenu.exec()` のメニューなど）が出るまで poll。
 
         `title_contains` を付ければ、題名にそれを含むポップアップが出るまで待つ
         （メニューなら `QMenu.title()`）。メニュー付きのボタンを `click(wait=False)`
@@ -1933,7 +1932,7 @@ class E2EAutomationClient:
         poll_interval_s: float = 0.25,
         instance: str | None = None,
     ) -> None:
-        """ポップアップが閉じるまで poll（#27）。
+        """ポップアップが閉じるまで poll。
 
         Raises:
             TimeoutError: `timeout_s` 以内にポップアップが閉じなかった。
@@ -2034,9 +2033,8 @@ class E2EAutomationClient:
         QGIS を `--project <path>` で起動した場合、QGIS Puppeteer プラグインの register
         完了（= `wait_for_worker` が返ったタイミング）は QGIS メインウィンドウ
         表示直後で、プロジェクト読み込みは async で後から走る。そのため
-        register 直後に `qgis_list_layers` を呼ぶと空で返ることがある（smoke
-        test で `count=0` が観測された root cause）。本メソッドは layer
-        数が 1 以上になるまで poll する。
+        register 直後に `qgis_list_layers` を呼ぶと空で返ることがある。本メソッドは
+        layer 数が 1 以上になるまで poll する。
 
         モーダルが開いている場合は読み込みが止まっているので、
         `ModalBlockedError` を raise して早期に break する（ログインダイアログ

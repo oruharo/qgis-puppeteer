@@ -1,4 +1,4 @@
-"""QGIS の外の Python に、プラグインの中の `qgis_puppeteer` を見せる（ADR-0008 D7）。
+"""QGIS の外の Python に、プラグインの中の `qgis_puppeteer` を見せる。
 
 このフォルダ（`for_python/`）が `sys.path` に入っているとき、`import qgis_puppeteer` は
 まずこのファイルを読み、1 つ上のプラグインのフォルダをパッケージとして読み込んで入れ替わる。

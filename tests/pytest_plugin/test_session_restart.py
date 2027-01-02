@@ -1,7 +1,7 @@
-"""``qgis_auto_fresh_after_failure = session``：失敗の後に session の QGIS を起こし直す（#11）。
+"""``qgis_auto_fresh_after_failure = session``：失敗の後に session の QGIS を起こし直す。
 
 実 QGIS は使わない。``SessionQgis`` は spawn の代役で、flag の立ち方は pytester で
-確かめる。実機での確認は user-guide / CHANGELOG を参照。
+確かめる。
 """
 
 from __future__ import annotations
@@ -140,9 +140,14 @@ class TestRestartSessionQgis:
         config = _Config()
         setattr(config, CONFIG_ATTR_RESTART_SESSION_QGIS, True)
         with caplog.at_level(logging.WARNING, logger="pytest_qgis_puppeteer._plugin"):
-            restart_session_qgis(config, session, "t.py::test_b")  # type: ignore[arg-type]
+            restart_session_qgis(
+                config,  # type: ignore[arg-type]
+                session,
+                "t.py::test_b",
+                reason="marked qgis_restart_before",
+            )
         assert getattr(config, CONFIG_ATTR_RESTART_SESSION_QGIS) is False
-        assert "has no effect" in caplog.text
+        assert "is not restarted before t.py::test_b (marked qgis_restart_before)" in caplog.text
 
 
 def test_failure_sets_the_restart_flag_unless_the_test_ran_on_a_fresh_qgis(
@@ -185,7 +190,7 @@ def test_failure_sets_the_restart_flag_unless_the_test_ran_on_a_fresh_qgis(
 
 
 # ============================================================
-# #19: pytest_qgis_ready フックと qgis_restart_before 印
+# pytest_qgis_ready フックと qgis_restart_before 印
 # ============================================================
 
 
@@ -315,7 +320,7 @@ def test_conftest_can_implement_the_hook_and_use_the_marker(pytester: pytest.Pyt
 
 
 # ============================================================
-# #29: pytest_qgis_before_spawn フック
+# pytest_qgis_before_spawn フック
 # ============================================================
 
 

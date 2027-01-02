@@ -43,13 +43,13 @@ DEFAULT_DIAG_DIR = "outputs/diagnostics"
 # 末尾を tail する。memory 抑制のため最大行数で truncate する。
 HUB_LOG_TAIL_LINES = 500
 
-# `pytest.Config` に乗せる attribute 名（_environments_config）。`getattr` で安全に
-# アクセスできるよう一意なプレフィックスを付ける。
+# `pytest.Config` に乗せる attribute 名。ほかのプラグインと重ならないよう、一意な
+# プレフィックスを付ける。
 CONFIG_ATTR_ENV_CONFIG = "_qgis_puppeteer_envs_config"
 
 CONFIG_ATTR_ACTIVE_ENV = "_qgis_puppeteer_active_env"
 
-# ADR-0003 Phase 2: meta-parent モードで子 invocation を回す env 名のタプル。
+# meta-parent モードで子 invocation を回す env 名のタプル。
 # None なら single-env モード（または env 機能未使用）。
 CONFIG_ATTR_META_ENVS = "_qgis_puppeteer_meta_envs"
 
@@ -57,23 +57,23 @@ CONFIG_ATTR_HUB_STDOUT_BUF = "_qgis_puppeteer_hub_stdout"
 
 CONFIG_ATTR_HUB_STDERR_BUF = "_qgis_puppeteer_hub_stderr"
 
-# ADR-0004 Phase 2: fresh_qgis で spawn 中の worker を nodeid → SpawnedWorker で
+# fresh_qgis で spawn 中の worker を nodeid → SpawnedWorker で
 # tracking する。makereport(call) で diag bundle に spawn_stdout/stderr を書き出す
 # ために fixture teardown より先に reference を取れるようにする。
 CONFIG_ATTR_ACTIVE_FRESH_WORKERS = "_qgis_puppeteer_active_fresh_workers"
 
-# ADR-0002 §17.5 失敗連鎖防止: 「直前テストが call で failed した」flag。
+# 失敗連鎖防止: 「直前テストが失敗した」flag。
 # 次テストの setup phase で読まれて fresh_qgis marker が動的付与されたあとクリアされる。
 CONFIG_ATTR_PRIOR_TEST_FAILED = "_qgis_puppeteer_prior_test_failed"
 
-# #11: ``qgis_auto_fresh_after_failure = session`` のとき「session の QGIS を起こし
+# ``qgis_auto_fresh_after_failure = session`` のとき「session の QGIS を起こし
 # 直す」flag。次に ``qgis`` を使うテストの setup で読まれ、起こし直したらクリアされる。
 CONFIG_ATTR_RESTART_SESSION_QGIS = "_qgis_puppeteer_restart_session_qgis"
 
 # session の QGIS（`SessionQgis`）。``qgis`` fixture が置く
 CONFIG_ATTR_SESSION_QGIS = "_qgis_puppeteer_session_qgis"
 
-# #15: QGIS の起動の間に出たメッセージ（QGIS の key → メッセージ）と、判定に
+# QGIS の起動の間に出たメッセージ（QGIS の key → メッセージ）と、判定に
 # 引っかかったもの（[{"qgis": 説明, "level": ..., "messages": [...]}]）。最後のまとめに出す
 CONFIG_ATTR_STARTUP_MESSAGES = "_qgis_puppeteer_startup_messages"
 
@@ -82,14 +82,14 @@ CONFIG_ATTR_STARTUP_PROBLEMS = "_qgis_puppeteer_startup_problems"
 # pytest-xdist の worker が、上の問題を親に渡すときの ``workeroutput`` のキー
 WORKEROUTPUT_STARTUP_PROBLEMS = "qgis_puppeteer_startup_problems"
 
-# #15: そのテストが動く QGIS の key（qgis_startup_messages fixture が読む）。qgis fixture
+# そのテストが動く QGIS の key（qgis_startup_messages fixture が読む）。qgis fixture
 # の準備が済んだ印でもある（準備の失敗を「落ちた」に数えるかを、これで決める）
 STARTUP_KEY = pytest.StashKey[str]()
 
-# #28: テストの始めに読んだ状態（テストのあとと比べる）
+# テストの始めに読んだ状態（テストのあとと比べる）
 LEFTOVER_BASELINE_KEY = pytest.StashKey[dict]()
 
-# #28: call で落ちたか（落ちたテストの残った状態は、エラーを重ねずに警告にする）
+# call で落ちたか（落ちたテストの残った状態は、エラーを重ねずに警告にする）
 CALL_FAILED_KEY = pytest.StashKey[bool]()
 
 # テスト本体の直前に未捕捉例外の記録を消せた QGIS と、消せなかった（もう居ない）QGIS
@@ -123,7 +123,7 @@ _CONFIG_ATTR_HIDDEN_VALUES = "_qgis_puppeteer_hidden_values"
 # fixture が use_instance で決めた宛先（`_routing.Routes`）
 CONFIG_ATTR_ROUTES = "_qgis_puppeteer_routes"
 
-# ADR-0003 Phase 3: 子側で test outcomes を集計するための buffer
+# 子側で test outcomes を集計するための buffer
 # (counts dict + failed_tests list + start time)。``pytest_sessionfinish`` で
 # ``_env_stats.json`` に書き出される。
 CONFIG_ATTR_ENV_STATS = "_qgis_puppeteer_env_stats"
@@ -150,12 +150,12 @@ class SessionQgis:
 
     `spawn_qgis` を ``ExitStack`` で持つので、session の途中で止めて起こし
     直せる。失敗したテストが残したもの（閉じ忘れのダイアログなど）で後続が
-    落ち続けるのを止めるため（#11）。
+    落ち続けるのを止めるため。
 
     Attributes:
         worker: 今の session の QGIS。止めている間は None。
-        startup_messages: 今の QGIS の起動の間に出た QgsMessageLog のメッセージ
-            （#15）。最初に ``qgis`` fixture を使うテストの準備で入る。それまでは None。
+        startup_messages: 今の QGIS の起動の間に出た QgsMessageLog のメッセージ。
+            最初に ``qgis`` fixture を使うテストの準備で入る。それまでは None。
     """
 
     def __init__(self, spawn: Callable[[], contextlib.AbstractContextManager[Any]]) -> None:

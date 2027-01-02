@@ -107,7 +107,7 @@ class _FakeAutomationClient:
             time.sleep(poll_interval_s)
 
     def bind_popens(self, popens: list[Any]) -> None:
-        """ADR-0005 D6: spawn_qgis が注入した launch_token を fed instance に
+        """spawn_qgis が注入した launch_token を fed instance に
         反映できるよう、生成された _FakePopen list を結びつける。
 
         feed() の scripted instance は token を事前に知り得ない（spawn 内部で
@@ -130,6 +130,8 @@ class _FakeAutomationClient:
             for inst in snapshot:
                 if inst.launch_token is None:
                     inst.launch_token = token
+                if not inst.label and self._popens:
+                    inst.label = self._popens[-1].env.get("QPUPPETEER_WORKER_LABEL", "")
         return snapshot
 
     # QGIS 側で起きることの代役（閉じる、応答しない等）。None なら何もしない
@@ -241,9 +243,9 @@ class TestBuildCommand:
     def test_qgis_bin_with_args(self) -> None:
         assert _build_command(
             qgis_bin="qgis-bin.exe",
-            args=["--profile=test", "--clean-canvas"],
+            args=["--profile=test", "--nocustomization"],
             command=None,
-        ) == ["qgis-bin.exe", "--profile=test", "--clean-canvas"]
+        ) == ["qgis-bin.exe", "--profile=test", "--nocustomization"]
 
     def test_command_only(self) -> None:
         assert _build_command(
@@ -347,12 +349,12 @@ class TestBuildEnv:
 
 
 # ============================================================
-# _wait_for_worker_by_token（ADR-0005 D6）
+# _wait_for_worker_by_token
 # ============================================================
 
 
 class TestWaitForWorkerByToken:
-    """launch_token による決定的 instance_id 解決（pid diff heuristic を置換）。
+    """launch_token による決定的 instance_id 解決（pid の差では推測しない）。
 
     実体は `E2EAutomationClient.wait_for_ready` に委譲しているので、ここで見るのは
     「token を selector として渡すこと」と「TimeoutError を
@@ -363,7 +365,7 @@ class TestWaitForWorkerByToken:
     def test_skips_unresponsive_instances(self) -> None:
         """register 直後に GUI が塞がっている個体は「使える」ではない。
 
-        `list_instances` が unresponsive も返すようになったので、state を見ずに
+        `list_instances` が unresponsive も返すので、state を見ずに
         token 一致だけで拾うと、何も処理できない個体を掴んでしまう。
         """
         client = _FakeAutomationClient()
@@ -599,7 +601,7 @@ class TestSpawnedWorker:
         assert b._captured_stdout == []
 
     def test_captured_stdout_returns_snapshot(self) -> None:
-        """ADR-0004 P2: ``captured_stdout()`` は list の snapshot を返す
+        """``captured_stdout()`` は list の snapshot を返す
         （drain thread が並行 append しても 安全に呼べる）。"""
         worker = SpawnedWorker(instance_id="i", pid=1, label="l")
         worker._captured_stdout.extend(["line 1", "line 2"])
@@ -726,19 +728,20 @@ class TestSpawnQgisContextManager:
         client.bind_popens(mock_popen)
         # 1 回目: register 後（launch_token が刻まれる）, 2 回目: teardown dangling
         client.feed(
-            [_FakeInstance(instance_id="inst-1", pid=12345)],  # register 後
+            [_FakeInstance(instance_id="inst-1", pid=12345, label="roads-2345")],  # register 後
+            [_FakeInstance(instance_id="inst-1", pid=12345, label="roads-2345")],
             [],  # teardown 時の dangling check
         )
         with spawn_qgis(
             automation_client=client,  # type: ignore[arg-type]
             qgis_bin="qgis-bin.exe",
-            args=["--clean-canvas"],
+            args=["--nocustomization"],
             register_timeout_s=2.0,
             graceful_shutdown_timeout_s=0.1,
         ) as worker:
             assert worker.instance_id == "inst-1"
             assert worker.pid == 12345
-            assert worker.label == "worker-12345"
+            assert worker.label == "roads-2345"  # Hub が付けた名前
         # teardown でプロセスが片付けられている
         assert mock_popen[0].terminated or mock_popen[0].killed
 
@@ -801,7 +804,7 @@ class TestSpawnQgisContextManager:
         label: str | None,
         env: dict[str, str] | None,
     ) -> None:
-        """#13: 起こしてから断られると、待ったあとに「登録されなかった」としか分からない。"""
+        """起こしてから断られると、待ったあとに「登録されなかった」としか分からない。"""
         monkeypatch.delenv("QPUPPETEER_E2E_USE_RUNNING_QGIS", raising=False)
         client = _FakeAutomationClient()
         with (
@@ -822,7 +825,7 @@ class TestSpawnQgisContextManager:
         mock_popen: list[_FakePopen],
         processes: _FakeProcesses,
     ) -> None:
-        """#13: Hub が断ったら待たずに失敗し、断られた QGIS（pid）を止める。"""
+        """Hub が断ったら待たずに失敗し、断られた QGIS（pid）を止める。"""
         monkeypatch.delenv("QPUPPETEER_E2E_USE_RUNNING_QGIS", raising=False)
         client = _FakeAutomationClient()
         client.bind_popens(mock_popen)
@@ -926,7 +929,7 @@ class TestSpawnQgisContextManager:
         processes: _FakeProcesses,
         state: str,
     ) -> None:
-        """#16: 待ちが切れても、Hub に見えている自分の QGIS は pid で分かるので止める。
+        """待ちが切れても、Hub に見えている自分の QGIS は pid で分かるので止める。
 
         閉じるよう頼まない（GUI が塞がっていると、応答の上限まで待つことになる）。
         """
@@ -945,7 +948,7 @@ class TestSpawnQgisContextManager:
         mock_popen: list[_FakePopen],
         processes: _FakeProcesses,
     ) -> None:
-        """#16 案 2: 遅れて登録してくる QGIS が自分で閉じるよう、Hub に知らせる。"""
+        """遅れて登録してくる QGIS が自分で閉じるよう、Hub に知らせる。"""
         monkeypatch.delenv("QPUPPETEER_E2E_USE_RUNNING_QGIS", raising=False)
         client = _FakeAutomationClient()
         client.bind_popens(mock_popen)
@@ -997,7 +1000,7 @@ class TestSpawnQgisContextManager:
         mock_popen: list[_FakePopen],
         processes: _FakeProcesses,
     ) -> None:
-        """#18: Hub に何も見えないときだけ、起動したプロセスの子孫をたどる。"""
+        """Hub に何も見えないときだけ、起動したプロセスの子孫をたどる。"""
         monkeypatch.delenv("QPUPPETEER_E2E_USE_RUNNING_QGIS", raising=False)
         searched: list[int] = []
         monkeypatch.setattr(
@@ -1025,9 +1028,9 @@ class TestSpawnQgisContextManager:
         mock_popen: list[_FakePopen],
         processes: _FakeProcesses,
     ) -> None:
-        """#9: ランチャーが先に終わっていても、一覧の pid の QGIS を閉じる。
+        """ランチャーが先に終わっていても、一覧の pid の QGIS を閉じる。
 
-        以前はここで、動いている QGIS の中で ``exitQgis()`` を呼んで落としていた。
+        動いている QGIS の中で ``exitQgis()`` を呼ぶと落ちるので、窓を閉じるよう頼む。
         """
         monkeypatch.delenv("QPUPPETEER_E2E_USE_RUNNING_QGIS", raising=False)
         client = _FakeAutomationClient()
@@ -1086,7 +1089,7 @@ class TestSpawnQgisContextManager:
         mock_popen: list[_FakePopen],
         processes: _FakeProcesses,
     ) -> None:
-        """Worker が一覧に居なければ、従来どおり起動したプロセスを止める。"""
+        """Worker が一覧に居なければ、起動したプロセスを止める。"""
         monkeypatch.delenv("QPUPPETEER_E2E_USE_RUNNING_QGIS", raising=False)
         client = _FakeAutomationClient()
         client.bind_popens(mock_popen)
@@ -1110,7 +1113,7 @@ class TestSpawnQgisContextManager:
         monkeypatch: pytest.MonkeyPatch,
         mock_popen: list[_FakePopen],
     ) -> None:
-        """#43: 固まって一覧から外れた QGIS 本体を、登録したときの pid で止める。
+        """固まって一覧から外れた QGIS 本体を、登録したときの pid で止める。
 
         ランチャー経由だと、起動したプロセスを止めても QGIS 本体は残る。
         """
@@ -1150,7 +1153,7 @@ class TestSpawnQgisContextManager:
         mock_popen: list[_FakePopen],
         processes: _FakeProcesses,
     ) -> None:
-        """一覧に居る QGIS は、今までどおり閉じるよう頼む（#43 の止め方は使わない）。"""
+        """一覧に居る QGIS は、閉じるよう頼む（一覧に居ないときの止め方は使わない）。"""
         monkeypatch.delenv("QPUPPETEER_E2E_USE_RUNNING_QGIS", raising=False)
         stopped: list[Any] = []
         monkeypatch.setattr(
@@ -1256,7 +1259,7 @@ class TestSpawnQgisContextManager:
 
 
 # ============================================================
-# stop_registered_worker / _force_kill_pid（#9）
+# stop_registered_worker / _force_kill_pid
 # ============================================================
 
 
@@ -1331,7 +1334,7 @@ class TestShutdownRegisteredWorkers:
 
 
 # ============================================================
-# spawn_qgis_fixture（ADR-0004 Phase 3 fixture factory）
+# spawn_qgis_fixture（fixture factory）
 # ============================================================
 
 
@@ -1401,7 +1404,7 @@ class TestSpawnQgisFixture:
 
 
 # ============================================================
-# 登録の要求を一度も送ってこない QGIS（#18）
+# 登録の要求を一度も送ってこない QGIS
 # ============================================================
 
 
@@ -1439,7 +1442,7 @@ class _FakeWindowsProcess:
 
 
 class TestKillQgisWithToken:
-    """環境変数の launch_token で、自分の起こした QGIS だけを止める（#18）。
+    """環境変数の launch_token で、自分の起こした QGIS だけを止める。
 
     ランチャーの途中（cmd、Python、start）が終わっていると親子関係はたどれないが、
     token は環境変数で QGIS まで届いている。調べるのも止めるのも同じハンドルで行う。
@@ -1497,7 +1500,7 @@ class TestKillQgisWithToken:
 
 
 class TestStopUnlistedQgis:
-    """一覧から外れた QGIS 本体を、覚えた pid で止める（#43）。"""
+    """一覧から外れた QGIS 本体を、覚えた pid で止める。"""
 
     TOKEN = "lt-mine"
 
@@ -1655,7 +1658,7 @@ def test_windows_process_list_and_creation_time_are_real() -> None:
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows API")
 def test_windows_process_handle_reads_the_token_and_kills() -> None:
-    """#18: token は環境変数で子プロセスに届き、外から読める。同じハンドルで止められる。"""
+    """token は環境変数で子プロセスに届き、外から読める。同じハンドルで止められる。"""
     import os
     import subprocess
 
@@ -1681,7 +1684,7 @@ def test_windows_process_handle_reads_the_token_and_kills() -> None:
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows API")
 def test_unlisted_qgis_is_stopped_through_a_real_handle() -> None:
-    """#43: 覚えた pid を開いて確かめ、閉じなければ強制終了する（本物のプロセス）。"""
+    """覚えた pid を開いて確かめ、閉じなければ強制終了する（本物のプロセス）。"""
     import os
     import subprocess
 

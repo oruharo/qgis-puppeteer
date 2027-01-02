@@ -86,7 +86,7 @@ logger = logging.getLogger(__name__)
 
 
 def pytest_addhooks(pluginmanager: pytest.PytestPluginManager) -> None:
-    """``pytest_qgis_ready`` / ``pytest_qgis_before_spawn`` を登録する（#19 / #29）。"""
+    """``pytest_qgis_ready`` / ``pytest_qgis_before_spawn`` を登録する。"""
     from pytest_qgis_puppeteer import hookspecs
 
     pluginmanager.add_hookspecs(hookspecs)
@@ -95,10 +95,10 @@ def pytest_addhooks(pluginmanager: pytest.PytestPluginManager) -> None:
 def pytest_configure(config: pytest.Config) -> None:
     """marker 登録 + qgis_environments.toml ロード + active env 解決。
 
-    `qgis_environments.toml` 不在は許容（後方互換）。`--qgis-env` 指定時に toml 不在なら
+    `qgis_environments.toml` 不在は許容。`--qgis-env` 指定時に toml 不在なら
     UsageError。
     """
-    # 残った状態の項目の綴り違いは、テストを回す前に知らせる（#28）
+    # 残った状態の項目の綴り違いは、テストを回す前に知らせる
     _leftover.configured_items(config)
     config.pluginmanager.register(_InterruptReport(config), "qgis_puppeteer_interrupt_report")
     config.addinivalue_line(
@@ -167,12 +167,12 @@ def pytest_configure(config: pytest.Config) -> None:
         )
     setattr(config, CONFIG_ATTR_ENV_CONFIG, envs_config)
 
-    # ADR-0003 Phase 4: --qgis-list-envs は他 option を評価する前に処理して exit する
+    # --qgis-list-envs は他 option を評価する前に処理して exit する
     if config.getoption("qgis_list_envs", default=False):
         print_envs_and_exit(envs_config)
         return  # 実際は pytest.exit で帰ってこないが defensive
 
-    # ADR-0003 Phase 2: --qgis-env 値をモード判定（none/single/multi/all）
+    # --qgis-env 値をモード判定（none/single/multi/all）
     cli_env_raw = config.getoption("qgis_env", default=None)
     try:
         mode, names = parse_env_arg(cli_env_raw)
@@ -191,7 +191,7 @@ def pytest_configure(config: pytest.Config) -> None:
         return
 
     # multi / all → meta-parent モード。env 名を確定して flag を立てるだけ。
-    # 実際の子 invocation 起動は pytest_sessionfinish で行う（ADR-0003 Approach (b)）。
+    # 実際の子 invocation 起動は pytest_sessionfinish で行う（理由はそちらに書いた）。
     if mode in ("multi", "all"):
         if mode == "all":
             env_names: tuple[str, ...] = tuple(e.name for e in envs_config.environments)
@@ -213,7 +213,7 @@ def pytest_configure(config: pytest.Config) -> None:
         )
         return
 
-    # single / none → Phase 1 経路
+    # single / none → この session で、1 つの env のテストを回す
     setattr(config, CONFIG_ATTR_META_ENVS, None)
     cli_single_name = names[0] if mode == "single" else None
     active_env = resolve_active_env(envs_config, cli_env_name=cli_single_name)
@@ -223,13 +223,13 @@ def pytest_configure(config: pytest.Config) -> None:
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """``--qgis-env=<name>`` に基づき item を絞り込む。
 
-    `qgis_environments.toml` 不在時は no-op（後方互換）。`strategy="fail"` で marker 無し
+    `qgis_environments.toml` 不在時は no-op。`strategy="fail"` で marker 無し
     item があれば UsageError。定義に無い env を挙げた marker も UsageError。
 
-    Phase 2 meta-parent モードでは親 invocation で **全 item を deselect** する
+    meta-parent モードでは親 invocation で **全 item を deselect** する
     （実テストは ``pytest_sessionfinish`` で env ごとに子 invocation を立てて回す）。
     """
-    # 残った状態の印の綴り違いは、テストを回す前に知らせる（#31）
+    # 残った状態の印の綴り違いは、テストを回す前に知らせる
     for item in items:
         _leftover.expected_items(item)
         # ほかの印の書き間違いも同じ。黙って捨てると、頼んだのと違う QGIS で緑になる
@@ -244,7 +244,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         # 書き間違えた印のテストは黙って抜けるので、回す前に止める
         check_env_markers(items, envs_config)
 
-    # Phase 2: meta-parent では親が 1 件も走らないようにする
+    # meta-parent では親が 1 件も走らないようにする
     meta_envs: tuple[str, ...] | None = getattr(config, CONFIG_ATTR_META_ENVS, None)
     if meta_envs is not None:
         if items:
@@ -276,7 +276,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:
-    """ADR-0003 Phase 3: child 側で session 開始時刻を ``_env_stats.json`` 用に記録する。
+    """child 側で session 開始時刻を ``_env_stats.json`` 用に記録する。
 
     meta-parent では active_env が None なので何もしない。single-env / meta-child の
     両方で呼ばれるが、 ``ensure_env_session_start`` は冪等。
@@ -291,16 +291,14 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     """meta-parent モードで env ごとの子 invocation を順次起動し、exit code を集約する。
 
-    ADR-0003 Approach (b) §"親 invocation の finalize 注意点":
-
-    - ``pytest_configure`` で ``sys.exit`` してしまうと親の ``pytest_unconfigure`` が
+    - ``pytest_configure`` で子を回して ``sys.exit`` すると、親の ``pytest_unconfigure`` が
       skip され、cov / cacheprovider の finalize が漏れる
-    - 対策: ``pytest_configure`` では flag を立てるだけ、子 invocation は
-      ``pytest_sessionfinish`` で起動、最後に ``session.exitstatus`` を上書き
+    - そのため ``pytest_configure`` では flag を立てるだけにし、子 invocation は
+      ここで起動して、最後に ``session.exitstatus`` を上書きする
     - ``tryfirst=True`` で他 plugin より先に走らせ、子 invocation 完了後に親側の
       finalize 群（pytest-cov 等）が動くようにする
 
-    Phase 3: child 側では active_env が解決されている場合に ``_env_stats.json`` を
+    child 側では active_env が解決されている場合に ``_env_stats.json`` を
     書き出す（meta-parent / single-env 共通）。meta-parent 自身では env stats は
     書かない（単に dispatch 役）。
 
@@ -321,7 +319,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         return
     meta_envs: tuple[str, ...] | None = getattr(config, CONFIG_ATTR_META_ENVS, None)
 
-    # #15: QGIS の起動の間に判定に引っかかったメッセージがあれば、テストが全部
+    # QGIS の起動の間に判定に引っかかったメッセージがあれば、テストが全部
     # 通っていても session を失敗にする（中身は pytest_terminal_summary が出す）
     if (
         not meta_envs
@@ -330,7 +328,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     ):
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
-    # Phase 3: child 側 (single-env / meta-child) で _env_stats.json を書き出す
+    # child 側 (single-env / meta-child) で _env_stats.json を書き出す
     if not meta_envs:
         try:
             write_env_stats(config, exitstatus=session.exitstatus)
@@ -399,7 +397,7 @@ def pytest_unconfigure(config: pytest.Config) -> None:
 
 
 def pytest_terminal_summary(terminalreporter: Any, exitstatus: int, config: pytest.Config) -> None:
-    """QGIS の起動の間に判定に引っかかったメッセージを、最後のまとめに出す（#15）。"""
+    """QGIS の起動の間に判定に引っかかったメッセージを、最後のまとめに出す。"""
     del exitstatus
     problems = getattr(config, CONFIG_ATTR_STARTUP_PROBLEMS, None)
     if not problems:
@@ -419,11 +417,10 @@ def pytest_terminal_summary(terminalreporter: Any, exitstatus: int, config: pyte
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_call(item: pytest.Item) -> Generator[None, Any, None]:
-    """test の call phase 直前に Worker 側の例外バッファをクリアする（ADR-0002 §17）。
+    """test の call phase 直前に Worker 側の例外バッファをクリアする。
 
-    setup/teardown phase の Qt slot 例外までは追わない（teardown は次テストにキャリー
-    オーバーされ、setup は通常 pytest が直接握る）。call phase の責任 boundary を
-    クリーンに切るためにここで clear する。
+    前のテストや fixture の間に出たものを、このテストの失敗に数えないため。消した分の
+    例外は、失敗ではなく警告（`QgisExceptionOutsideTestWarning`）にする。
     """
     client = try_get_automation_client(item)
     stash = getattr(item, "stash", None)
@@ -479,7 +476,7 @@ def pytest_runtest_makereport(
     note_unanswered(item, excinfo)
     raised = body_raised(call, report)
     if report.when == "teardown" and raised and uses_automation_client(item):
-        # QGIS を使ったテストの後片付けの失敗（残った状態、#28、や fixture の後片付けの
+        # QGIS を使ったテストの後片付けの失敗（残った状態や、fixture の後片付けの
         # エラー）も、QGIS の状態が分からなくなるので、起こし直しの「落ちた」に数える
         _flag_restart_after_failure(item)
     elif report.when == "setup" and raised and STARTUP_KEY in item.stash:
@@ -491,12 +488,12 @@ def pytest_runtest_makereport(
     if getattr(item, "stash", None) is not None:
         item.stash[CALL_FAILED_KEY] = raised
 
-    # ADR-0002 §17 / Roadmap "Qt 未捕捉例外 → fail 連動": call が pass / fail 関わらず
+    # Qt の slot の中の例外は pytest に届かないので、call が pass / fail 関わらず
     # Worker に積まれた未捕捉例外を取り、1 件でもあれば fail に格上げする。
     promoted_to_failed = False
     lost = False
     check_exceptions = resolve_fail_on_uncaught_exception(item.config)
-    # #5: QgsMessageLog のメッセージで落とす（opt-in）。流れは例外と同じ。
+    # QgsMessageLog のメッセージで落とす（opt-in）。流れは例外と同じ。
     message_level = resolve_fail_on_message_level(item.config)
     client = try_get_automation_client(item)
     if client is not None and not is_dev_mode() and (check_exceptions or message_level):
@@ -531,11 +528,10 @@ def pytest_runtest_makereport(
     if report.failed:
         dump_diagnostic_bundle(item, report=report, call=call, secrets=secrets)
     if report.failed or raised or lost:
-        # ADR-0002 §17.5: 失敗連鎖防止の自動 fresh_qgis を opt-in なら flag を立てる。
+        # 失敗連鎖防止の自動 fresh_qgis を opt-in なら flag を立てる。
         # 次テストの ``pytest_runtest_setup`` で flag を読んで fresh_qgis marker を
         # 動的付与する。XFAIL になった本体の失敗でも、QGIS の状態は分からなくなる。
         _flag_restart_after_failure(item)
-    # promoted_to_failed は将来 telemetry に使う想定（現状は info ログのみ）
     if promoted_to_failed:
         logger.info(
             "Test %s was reported as failed because of uncaught exceptions, logged messages "
@@ -570,8 +566,9 @@ def _flag_restart_after_failure(item: pytest.Item) -> None:
 
 
 def pytest_runtest_setup(item: pytest.Item) -> None:
-    """ADR-0002 §17.5: 直前テストが call で failed していた場合、現テストへ
-    動的に ``fresh_qgis`` marker を付与する（失敗連鎖防止）。
+    """直前テストが失敗していた場合、現テストへ動的に ``fresh_qgis`` marker を付与する。
+
+    失敗のあとの QGIS は状態が分からず、次のテストも失敗しうるため（opt-in）。
 
     setup phase は qgis fixture の setup より前に走るので、ここで marker を足せば
     fixture 側の ``request.node.get_closest_marker("fresh_qgis")`` が反応する。

@@ -88,7 +88,7 @@ def _hub_bootstrap_path() -> Path:
     QGIS 付属 Python launcher 経由で起動するとき、`-m qgis_puppeteer.hub` だと
     PYTHONPATH が QGIS bundle 側に切り替わって venv 上の qgis_puppeteer が見え
     なくなる。そこで bootstrap スクリプトを直接ファイル指定して起動し、そちら
-    で sys.path を組み直して `hub.main()` を呼ぶ仕組み（ADR-0001）。
+    で sys.path を組み直して `hub.main()` を呼ぶ仕組み。
     """
     import qgis_puppeteer
 
@@ -308,7 +308,7 @@ def _stop_hub_now_if_interrupted(
 def _stop_hub(
     proc: subprocess.Popen[bytes], *, hub_port: int | None, hub_pid: int | None = None
 ) -> None:
-    """pytest が起こした Hub を止める（#14）。
+    """pytest が起こした Hub を止める。
 
     Hub は ``qgis_python``（Windows の既定は ``python-qgis-ltr.bat``）で起こすので、
     ``proc`` は ``cmd.exe`` で、Hub の python はその子になる。``proc.terminate()``

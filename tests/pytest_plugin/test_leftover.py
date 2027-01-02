@@ -1,8 +1,8 @@
-"""テストのあとに残った状態を見つける（#28）。
+"""テストのあとに残った状態を見つける。
 
 比べ方（``_leftover``）は純粋な関数として、pytest の流れ（call の直前に読み、
 後片付けのあとにもう一度読んで、teardown のエラーか警告にする）は偽のクライアントで
-pytester を回して確かめる。実 QGIS での確認は user-guide / CHANGELOG を参照。
+pytester を回して確かめる。
 """
 
 from __future__ import annotations
@@ -385,7 +385,7 @@ def test_a_teardown_failure_without_qgis_does_not_ask_for_a_restart(
 
 
 def test_an_expected_leftover_is_not_reported(pytester: pytest.Pytester) -> None:
-    """印の項目は知らせない。印の無い項目は今まで通り（#31）。"""
+    """印の項目は知らせない。印の無いテストの分は知らせる。"""
     result = _run(
         pytester,
         "qgis_leftover_fail = dialogs\nqgis_leftover_warn = map_tool\n",

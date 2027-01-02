@@ -33,7 +33,7 @@ def qgis_client(
     del qgis_hub_process
     client = E2EAutomationClient(hub_file=qgis_hub_file, address=hub_address(pytestconfig))
     client.connect()
-    # ADR-0002 §13 / B5a: 各 ``call(...)`` を timeline に記録し、test 失敗時の
+    # 各 ``call(...)`` を timeline に記録し、test 失敗時の
     # diagnostic bundle に ``actions.jsonl`` として吐き出す。test 単位の clear は
     # ``_per_test_action_recorder`` (autouse) で行う。
     client.set_recorder(qgis_action_recorder)
@@ -66,7 +66,7 @@ def _per_test_action_recorder(
     ``qgis_client`` が要求されない test では recorder は使われないので、
     clear のコスト（list を空にする O(n)）だけ。
 
-    B5b: ini の ``qgis_diag_capture_screenshots`` が true（既定）なら、test 単位の
+    ini の ``qgis_diag_capture_screenshots`` が true（既定）なら、test 単位の
     pending screenshot dir を作って recorder.set_screenshot_dir(...) する。失敗時は
     ``dump_diagnostic_bundle`` が pending dir を bundle/screenshots/ に rename する。
     成功時は teardown で pending dir を削除する。
@@ -78,7 +78,7 @@ def _per_test_action_recorder(
     # step stack も念のため reset（前 test が step 中に SystemExit 等で死んだ保険）
     qgis_action_recorder.reset_step_stack()
 
-    # B5b: per-action screenshot capture
+    # per-action screenshot capture
     pending_dir: Path | None = None
     if resolve_diag_capture_screenshots(pytestconfig):
         try:

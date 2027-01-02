@@ -214,7 +214,7 @@ class TestResolveSetting:
 
 
 # ============================================================
-# B5b: resolve_diag_capture_screenshots / pending_screenshot_dir
+# resolve_diag_capture_screenshots / pending_screenshot_dir
 # ============================================================
 
 
@@ -283,7 +283,7 @@ class TestPendingScreenshotDir:
 
 
 # ============================================================
-# ADR-0002 §17.5: 失敗連鎖防止 自動 fresh_qgis（ini parse + hook）
+# 失敗連鎖防止 自動 fresh_qgis（ini parse + hook）
 # ============================================================
 
 
@@ -375,7 +375,7 @@ class TestPytestRuntestSetupAutoFresh:
 
 
 # ============================================================
-# ADR-0002 §17 / Roadmap "Qt 未捕捉例外 → fail 連動"
+# Qt の未捕捉例外があれば、テストを失敗にする設定
 # ============================================================
 
 
@@ -445,7 +445,7 @@ class TestFormatUncaughtExceptions:
 
 
 class TestPluginFingerprintCheck:
-    """#17: session の QGIS のプラグインと pytest 側の qgis-puppeteer の指紋を比べる。"""
+    """session の QGIS のプラグインと pytest 側の qgis-puppeteer の指紋を比べる。"""
 
     class _Client:
         def __init__(

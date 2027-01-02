@@ -56,7 +56,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "still come from the file). Use it when the Hub is reached through an "
         "address it does not know, e.g. a port forwarded by a VM's NAT.",
     )
-    # ADR-0003 Phase 1 / 2: Test Environments の active env 選択
+    # 使う環境（qgis_environments.toml）の選択
     group.addoption(
         "--qgis-env",
         dest="qgis_env",
@@ -68,7 +68,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "'--qgis-env=all' (all envs). For multi/all forms each env runs in "
         "its own pytest session and the exit codes are aggregated.",
     )
-    # ADR-0003 Phase 4: --qgis-list-envs / --qgis-env-strict
+    # --qgis-list-envs / --qgis-env-strict
     group.addoption(
         "--qgis-list-envs",
         dest="qgis_list_envs",
@@ -115,7 +115,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "Output directory for diagnostic bundles on failure.",
         default=DEFAULT_DIAG_DIR,
     )
-    # B5b (ADR-0002 §13.1): action 完了後に per-action screenshot を撮るかどうか。
+    # action 完了後に per-action screenshot を撮るかどうか。
     # 既定 ON。RTT が action ごとに +1 回（10〜140ms）増える点だけ留意。
     # 重い test suite で off にしたい場合は false を指定する。
     parser.addini(
@@ -124,10 +124,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "Set 'false' to disable (default: 'true').",
         default="true",
     )
-    # ADR-0002 §10.7 / §17.5: 失敗連鎖防止の自動 fresh_qgis。前テストの call フェーズが
-    # failed なら、次テスト setup 時に ``fresh_qgis`` marker を動的付与して QGIS を
-    # 再起動する。1 件の失敗で QGIS 状態が壊れて以降全滅する事故への保険。
-    # ``session`` なら次の 1 本ではなく session の QGIS そのものを起こし直す（#11）。
+    # 失敗連鎖防止の自動 fresh_qgis。前テストが失敗したら、次テスト setup 時に
+    # ``fresh_qgis`` marker を動的付与し、そのテストを新しい QGIS で動かす。
+    # 1 件の失敗で QGIS 状態が壊れて以降全滅する事故への保険。
+    # ``session`` なら次の 1 本ではなく session の QGIS そのものを起こし直す。
     # 既定 OFF（QGIS の起動は ~10s のコスト）。
     parser.addini(
         "qgis_auto_fresh_after_failure",
@@ -136,7 +136,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "next test that uses `qgis`. Default: 'false'.",
         default="false",
     )
-    # ADR-0002 §17 / Roadmap "Qt 未捕捉例外 → fail 連動": Worker 内の sys.excepthook
+    # Worker 内の sys.excepthook
     # に積まれた未捕捉例外を test 終了時に検査し、1 件でも有れば test を fail に
     # 落とす。Qt slot 内の例外 (C++ → Python boundary で握り潰される) も pytest が
     # 反映できるようになる「silent failure 根絶」スイッチ。
@@ -148,7 +148,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "otherwise be swallowed. Default: 'true'.",
         default="true",
     )
-    # #5 / ロードマップ B5c: QgsMessageLog に流れたメッセージで落とす（opt-in）。
+    # QgsMessageLog に流れたメッセージで落とす（opt-in）。
     # 例外を捕まえてログに流すプラグインの失敗は excepthook を通らないので、
     # 上の uncaught exception の仕組みでは拾えない。
     parser.addini(
@@ -158,7 +158,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "message bar messages. Default: '' (off).",
         default="",
     )
-    # #28: テストのあとに残った状態（閉じ忘れの窓、編集中のレイヤなど）を見つける。
+    # テストのあとに残った状態（閉じ忘れの窓、編集中のレイヤなど）を見つける。
     # 項目は _leftover.ITEMS から。既定はどれも見ない（opt-in）。
     parser.addini(
         "qgis_leftover_fail",

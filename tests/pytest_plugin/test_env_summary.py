@@ -1,4 +1,4 @@
-"""ADR-0003 Phase 3 (summary.json + env ごとの JUnit XML のまとめ + --maxfail 累計) の単体テスト。
+"""env ごとの結果のまとめ（summary.json・JUnit XML・--maxfail 累計）の単体テスト。
 
 実 pytest invocation を使わず、internal helper に対するユニットテスト中心。
 ``_run_envs_and_aggregate`` のフルフロー検証は integration スコープ（`pytest.main`
@@ -44,7 +44,7 @@ class _FakeOption:
 
 
 class _FakeConfig:
-    """``pytest_qgis_puppeteer.plugin`` の Phase 3 ヘルパが必要とする最小 Config。
+    """``pytest_qgis_puppeteer.plugin`` のまとめ用ヘルパが必要とする最小 Config。
 
     - getini("qgis_diag_dir"): outputs/diagnostics の親を ``outputs/`` にする
     - option: ``xmlpath`` / ``maxfail`` 等の argparse 結果
@@ -398,7 +398,7 @@ def _unused() -> Any:
 
 
 # ============================================================
-# Phase 4 smoke: --qgis-list-envs (uses pytest.exit, hard to test in-process)
+# smoke: --qgis-list-envs (uses pytest.exit, hard to test in-process)
 # ============================================================
 
 

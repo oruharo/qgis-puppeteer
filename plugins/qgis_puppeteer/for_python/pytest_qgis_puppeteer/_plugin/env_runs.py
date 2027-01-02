@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 
 def print_envs_and_exit(envs_config: EnvironmentsConfig | None) -> None:
-    """``--qgis-list-envs`` 用に env 一覧を stdout に出して exit 0 する（ADR-0003 Phase 4）。
+    """``--qgis-list-envs`` 用に env 一覧を stdout に出して exit 0 する。
 
     pytest 外部からも grep / shell completion で読みやすい形式（``name<TAB>description``）。
     description が空の env は名前のみを出す。qgis_environments.toml が無ければ何も出さない。
@@ -63,12 +63,14 @@ def _build_child_argv(parent_args: Sequence[str], *, env_name: str) -> list[str]
 
 
 def run_envs_and_aggregate(config: pytest.Config, env_names: Sequence[str]) -> int:
-    """env 名のリストを順に子 invocation で回し、ADR-0003 ルールで exit code を集約。
+    """env 名のリストを順に子 invocation で回し、exit code を 1 つに集約する。
+
+    env ごとに session を分けるのは、fixture の状態を混ぜないため。
 
     hard error（0/1/5 以外）を見たら break して即時伝播。それ以外は最後まで回して
     ``aggregate_exit_codes`` で集約する。各子の結果と最終集約コードは log にも残す。
 
-    Phase 3 追加:
+    失敗の数は全部の env で足して数える:
 
     - 各子の ``_env_stats.json`` を読み、累計 fail を ``--maxfail`` と比較
     - 累計が ``--maxfail`` に達したら break。残 env は ``skipped_reason`` 付きで
@@ -186,7 +188,7 @@ def run_envs_and_aggregate(config: pytest.Config, env_names: Sequence[str]) -> i
         ", ".join(f"{n}={c}" for n, c in results) or "<none>",
     )
 
-    # Phase 3: outputs/summary.json を最後に書き出す
+    # outputs/summary.json を最後に書き出す
     try:
         write_summary_json(
             config,

@@ -1,4 +1,4 @@
-"""QgsMessageLog のメッセージでテストを落とす判定（#5）。
+"""QgsMessageLog のメッセージでテストを落とす判定。
 
 ``qgis_fail_on_message_level`` を指定すると、call 直前に Worker のメッセージを
 消去し、call 後にそのレベル以上のメッセージがあれば pass を fail にする
@@ -30,7 +30,7 @@
 
 正規表現は本文に対する ``re.search``（部分一致）。
 
-## 起動の間のメッセージ（#15）
+## 起動の間のメッセージ
 
 QGIS の起動からテスト本体までに出たメッセージは、その QGIS を初めて使う
 ``qgis`` fixture の準備で取っておく（``qgis_startup_messages``）。判定は同じ
@@ -170,7 +170,7 @@ def unexpected_messages(
     item: Any = None,
     min_level: str | None = None,
 ) -> list[dict[str, Any]]:
-    """判定に引っかかるメッセージを返す（公開の窓口、#15）。
+    """判定に引っかかるメッセージを返す（公開の窓口）。
 
     ``min_level``（省略時は ini の ``qgis_fail_on_message_level``）以上のうち、
     ini の ``qgis_message_allowlist`` にも、``item`` を渡せばその

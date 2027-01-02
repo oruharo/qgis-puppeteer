@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 
 class QgisPluginMismatchWarning(UserWarning):
-    """QGIS のプラグインや Hub と、pytest 側の qgis-puppeteer が食い違っている（#17）。
+    """QGIS のプラグインや Hub と、pytest 側の qgis-puppeteer が食い違っている。
 
     片側にしか入っていない修正は効かない。``-W error::pytest_qgis_puppeteer.
     QgisPluginMismatchWarning`` で失敗にもできる。
@@ -25,7 +25,7 @@ def _warn_mismatch(message: str) -> None:
 
 
 def check_plugin_fingerprint(client: E2EAutomationClient, instance_id: str) -> None:
-    """session の Hub・QGIS のプラグインと、pytest 側のライブラリを比べる（#17）。
+    """session の Hub・QGIS のプラグインと、pytest 側のライブラリを比べる。
 
     session の最初に 1 回。食い違っていれば `QgisPluginMismatchWarning` を出す
     （失敗にはしない）。

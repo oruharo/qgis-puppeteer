@@ -1,4 +1,4 @@
-"""ADR-0002 §11 Locator の単体テスト。
+"""Locator の単体テスト。
 
 Worker / Hub / QGIS は使わず、`E2EAutomationClient` をフェイクに差し替えて
 Locator の auto-wait と各操作メソッドのコマンド配線だけを検証する。
@@ -204,7 +204,7 @@ class TestImmediateChecks:
 
 
 class TestCount:
-    """#41: 待たずに 1 回だけ数える。数え方は to_have_count と同じ"""
+    """待たずに 1 回だけ数える。数え方は to_have_count と同じ"""
 
     @staticmethod
     def _several(n: int | None) -> dict[str, Any]:
@@ -264,7 +264,7 @@ class TestAutoWaitClick:
         assert commands == ["qgis_inspect_widget", "qgis_click_widget"]
 
     def test_wait_false_is_forwarded(self) -> None:
-        """#21: ``wait=False`` は click にも値の設定にも渡る。既定では送らない。"""
+        """``wait=False`` は click にも値の設定にも渡る。既定では送らない。"""
         ready = {
             "status": "found",
             "visible": True,
@@ -292,7 +292,7 @@ class TestAutoWaitClick:
         ]
 
     def test_dblclick_and_right_click_forward_kind_and_cell(self) -> None:
-        """#24: dblclick は kind="double"、click(kind="right") は右クリック。"""
+        """dblclick は kind="double"、click(kind="right") は右クリック。"""
         ready = {
             "status": "found",
             "visible": True,
@@ -390,7 +390,7 @@ class TestAutoWaitClick:
 
 
 class TestRetryOnRefusal:
-    """ADR-0007 D2.5: Worker が待てば直る理由で断ったら、待ち直して試す。"""
+    """Worker が待てば直る理由で断ったら、待ち直して試す。"""
 
     _READY = {
         "status": "found",
@@ -499,9 +499,9 @@ class TestRetryOnRefusal:
 
 
 class TestSelectorAmbiguous:
-    """ADR-0002 §8.2 strict mode: 複数マッチで selector_ambiguous → 即時 abort。
+    """strict mode: 複数マッチで selector_ambiguous → 即時 abort。
 
-    poll を続けても候補は減らないので、auto-wait が早期に
+    黙って先頭を選ぶと、別の部品を操作する。auto-wait が早期に
     :class:`SelectorAmbiguousError` を上げて timeout を待たないこと。
     """
 
@@ -611,7 +611,7 @@ class TestSelectorAmbiguous:
 
 
 class TestWaitPerOperation:
-    """ADR-0007 D2.4・D5: Locator は操作の名前を付けて待ち、Worker の ``actionable`` に従う。
+    """Locator は操作の名前を付けて待ち、Worker の ``actionable`` に従う。
 
     何を要るか（読み取り専用でない・見える など）は Worker が操作ごとに決めるので、
     Locator は ``actionable`` だけを見る。
@@ -703,7 +703,7 @@ class TestWaitPerOperation:
 
 
 class TestAutoWaitVariants:
-    """fill / select / check / uncheck / set_value のコマンド配線（ADR-0007 D1）。"""
+    """fill / select / check / uncheck / set_value のコマンド配線。"""
 
     def _ok_check(self) -> dict[str, Any]:
         return {
@@ -728,7 +728,7 @@ class TestAutoWaitVariants:
         assert last[1]["value"] == "haruo"
 
     def test_fill_commit_false_and_blur(self) -> None:
-        """ADR-0007 D4: commit=False は欄に残り、blur で離れる。"""
+        """commit=False は欄に残り、blur で離れる。"""
         client = _FakeClient(
             {
                 "qgis_inspect_widget": [self._ok_check(), self._ok_check()],
@@ -752,7 +752,7 @@ class TestAutoWaitVariants:
         assert checks == ["fill", "blur"]
 
     def test_press_and_press_sequentially_send_keys_to_this_widget(self) -> None:
-        """ADR-0007 D6: 送り先はこの部品（Worker が押してフォーカスを移してから打つ）。"""
+        """送り先はこの部品（Worker が押してフォーカスを移してから打つ）。"""
         client = _FakeClient(
             {
                 "qgis_inspect_widget": [self._ok_check(), self._ok_check()],
@@ -846,7 +846,7 @@ class TestAutoWaitVariants:
 
 
 class TestLocatorChain:
-    """ADR-0002 Roadmap "Locator chain": ``parent.locator(child)`` で構築される
+    """``parent.locator(child)`` で構築される
     `_scope_chain` の挙動を確認する。
 
     Locator 自体は state を持たないので chain も不変オブジェクトとして実装。
@@ -1010,7 +1010,7 @@ class TestReading:
 
 
 # ============================================================
-# ADR-0002 §8.3: stable check (geometry stability)
+# stable check (geometry stability)
 # ============================================================
 
 

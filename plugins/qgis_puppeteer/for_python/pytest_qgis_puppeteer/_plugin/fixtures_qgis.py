@@ -59,7 +59,7 @@ def qgis_process(
     register された Worker を `shutdown_registered_workers` で閉じる。
 
     ``qgis_auto_fresh_after_failure = session`` のときは、失敗の後にこの
-    `SessionQgis` を `restart()` する（#11）。conftest から直接呼んでもよい。
+    `SessionQgis` を `restart()` する。conftest から直接呼んでもよい。
 
     dev モードでは spawn も teardown もせず、None を yield する。
     """
@@ -70,9 +70,9 @@ def qgis_process(
 
     active_env = get_active_env(pytestconfig)
 
-    # 優先順位（ADR-0003）: CLI > 環境変数 > qgis_environments.toml の env spec > ini。
+    # 優先順位: CLI > 環境変数 > qgis_environments.toml の env spec > ini。
     # `qgis_command` が解決されていればそれを丸ごと使う（ホスト独自の launcher
-    # 経路）。未解決なら従来の `qgis_bin + qgis_args` を使う。
+    # 経路）。未解決なら `qgis_bin + qgis_args` を使う。
     qgis_command = resolve_qgis_command_with_env(pytestconfig, active_env)
     spawn_kwargs: dict[str, Any] = {}
     if qgis_command:
@@ -99,17 +99,15 @@ def qgis_process(
         spawn_kwargs["qgis_bin"] = qgis_bin
         spawn_kwargs["args"] = resolve_qgis_args_with_env(pytestconfig, active_env)
 
-    # ADR-0004 Phase 4: spawn / register 待機 / drain thread / graceful kill /
-    # dangling worker last-resort をすべて spawn_qgis に委譲。重複ロジックを排除し、
-    # session worker でも stdout/stderr が capture される副次効果がある（diagnostic
-    # bundle 拡張で活用可能）。
+    # 起動と片付け（register 待機・drain thread・graceful kill など）は、すべて
+    # spawn_qgis に任せる。処理を 1 つにするため。
     from pytest_qgis_puppeteer.spawn import spawn_qgis
 
     user_env = dict(active_env.env) if (active_env is not None and active_env.env) else None
     register_timeout_s = resolve_startup_timeout(pytestconfig)
 
     def spawn_session() -> contextlib.AbstractContextManager[Any]:
-        # 起こすたびに利用側の準備（新しいプロファイルなど）を聞く（#29）
+        # 起こすたびに利用側の準備（新しいプロファイルなど）を聞く
         kind = "restart" if session.start_count > 0 else "session"
         kwargs, env = _with_spawn_extras(pytestconfig, kind, spawn_kwargs, user_env)
         return spawn_qgis(
@@ -140,7 +138,7 @@ def _with_spawn_extras(
     spawn_kwargs: dict[str, Any],
     env: dict[str, str] | None,
 ) -> tuple[dict[str, Any], dict[str, str] | None]:
-    """``pytest_qgis_before_spawn`` の足す引数と環境変数を、起動の設定に足す（#29）。
+    """``pytest_qgis_before_spawn`` の足す引数と環境変数を、起動の設定に足す。
 
     ``args`` は ``qgis_bin`` の ``args`` の後ろに、``command`` があればその後ろに
     つなぐ。元の ``spawn_kwargs`` / ``env`` は変えない（起こし直しのたびに聞くため）。
@@ -164,7 +162,7 @@ def _with_spawn_extras(
 
 
 def _before_spawn_extras(config: pytest.Config, kind: str) -> tuple[list[str], dict[str, str]]:
-    """``pytest_qgis_before_spawn`` を呼び、足す引数と環境変数を集める（#29）。"""
+    """``pytest_qgis_before_spawn`` を呼び、足す引数と環境変数を集める。"""
     hook = getattr(config, "hook", None)
     if hook is None or not hasattr(hook, "pytest_qgis_before_spawn"):
         return [], {}
@@ -236,9 +234,9 @@ def _resolve_fresh_qgis_spawn(
     extra_args: list[str],
     extra_env: dict[str, str],
 ) -> tuple[list[str] | None, str | None, list[str], dict[str, str]]:
-    """`fresh_qgis` marker の spawn パラメータを active env と合成する（ADR-0003）。
+    """`fresh_qgis` marker の spawn パラメータを active env と合成する。
 
-    合成ルール（ADR-0003 §fresh_qgis 合成ルール）:
+    合成ルール:
 
     - ``qgis_args``: env の args に ``fresh_qgis(args=...)`` を **append**
     - ``env`` table: env の env table に ``fresh_qgis(env=...)`` を shallow merge
@@ -255,7 +253,7 @@ def _resolve_fresh_qgis_spawn(
     """
     qgis_command = resolve_qgis_command_with_env(config, active_env)
     if qgis_command:
-        # ADR-0003 ルール: qgis_command 指定下では fresh_qgis args を末尾に append
+        # qgis_command 指定下では fresh_qgis args を末尾に append
         # （host launcher の責務として未知 arg を QGIS へ転送する）
         merged_command = locate_command(config, qgis_command) + list(extra_args)
         env_vars = dict(active_env.env) if active_env else {}
@@ -293,10 +291,10 @@ def qgis(
     使うほかの fixture（``spawn_qgis_fixture(yield_client=True)`` など）が
     ``use_instance`` で決めた宛先があれば、そちらに向ける。``@pytest.mark.fresh_qgis``
     が付いた test では、その test だけ別 QGIS を spawn してそちらに routing する
-    （ADR-0002 §10.4 / ADR-0003 §fresh_qgis 合成ルール）。
+    （プロジェクトの開き直しでは消えない状態を避けるため）。
 
     ``qgis_auto_fresh_after_failure = session`` で前のテストが失敗していれば、
-    先に session の QGIS を起こし直す（#11）。
+    先に session の QGIS を起こし直す。
     """
     del qgis_hub_ready  # session worker が register 済みであることを要求するだけ
     marker = request.node.get_closest_marker("fresh_qgis")
@@ -337,14 +335,14 @@ def qgis(
         target = requested if requested is not None else instance_id
         if target is not None:
             qgis_client.use_instance(target)
-        # 残った状態の検査の「始め」（#28）。テストの fixture は qgis に依存するので、
+        # 残った状態の検査の「始め」。テストの fixture は qgis に依存するので、
         # その準備より前に読める。fixture が作って片付けたものを「消えた」と出さない
         take_leftover_baseline(request.node, qgis_client)
         try:
             yield qgis_client
         finally:
             try:
-                # テストの fixture の後片付け（qgis に依存するので先に済む）のあとに外す（#40）
+                # テストの fixture の後片付け（qgis に依存するので先に済む）のあとに外す
                 release_dialog_handlers(request.node, qgis_client)
             finally:
                 qgis_client.use_instance(usable(before))
@@ -388,7 +386,7 @@ def qgis(
     }
 
     with spawn_qgis(**spawn_kwargs) as worker:
-        # ADR-0004 P2: active worker を tracking して diag bundle に spawn logs を入れる。
+        # active worker を tracking して diag bundle に spawn logs を入れる。
         # makereport(call) は fixture teardown より先に走るので、ここで register すれば
         # 失敗時に worker.captured_stdout()/captured_stderr() 経由で snapshot を取れる。
         active_fresh: dict[str, Any] | None = getattr(
@@ -398,7 +396,7 @@ def qgis(
             active_fresh = {}
             setattr(pytestconfig, CONFIG_ATTR_ACTIVE_FRESH_WORKERS, active_fresh)
         active_fresh[request.node.nodeid] = worker
-        # ラベルはテスト名を縮めたものになりうるので、どのテストの QGIS かを残す（#13）
+        # ラベルはテスト名を縮めたものになりうるので、どのテストの QGIS かを残す
         logger.info(
             "fresh_qgis: %s runs on instance_id=%s (label=%s, pid=%d)",
             request.node.nodeid,
@@ -423,7 +421,7 @@ def qgis(
             yield qgis_client
         finally:
             try:
-                # fresh の QGIS が止まる前に外す（#40）
+                # fresh の QGIS が止まる前に外す
                 release_dialog_handlers(request.node, qgis_client)
             finally:
                 qgis_client.use_instance(usable(saved_default))
@@ -448,7 +446,7 @@ def qgis_startup_messages(
 
 
 def _fresh_label(item: pytest.Item) -> str:
-    """fresh_qgis の QGIS に付けるラベル（#13）。
+    """fresh_qgis の QGIS に付けるラベル。
 
     ふつうは ``fresh-<テスト名>``。パラメータの値が長くて Hub の上限
     （``LABEL_MAX_LENGTH``）を超えるときは、値の代わりにパラメータの番号を使う

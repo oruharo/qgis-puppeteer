@@ -77,7 +77,7 @@ def connect(site_packages: Path) -> str:
         version = ""
     if tuple(int(n) for n in version.split(".")[:2] if n.isdigit()) < MINIMUM_PYTEST:
         need = ".".join(map(str, MINIMUM_PYTEST))
-        lines.append(f"To write tests, also install pytest: python -m pip install pytest>={need}")
+        lines.append(f'To write tests, also install pytest: python -m pip install "pytest>={need}"')
     return "\n".join(lines)
 
 

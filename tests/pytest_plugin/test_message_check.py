@@ -1,4 +1,4 @@
-"""QgsMessageLog のメッセージでテストを落とす判定（#5）のテスト。
+"""QgsMessageLog のメッセージでテストを落とす判定のテスト。
 
 判定の部品（`_message_check`）と、それを使う pytest hook（call 直前の消去・
 makereport での格上げ・setup でのマーカー検証）を stub の item / report で回す。
@@ -336,7 +336,7 @@ class TestSetupValidatesMarkers:
 
 
 # ============================================================
-# 起動の間のメッセージ（#15）
+# 起動の間のメッセージ
 # ============================================================
 
 WARNING = {"seq": 2, "level": "warning", "tag": "Startup", "message": "slow", "source": "log"}

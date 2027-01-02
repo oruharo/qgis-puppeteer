@@ -1,8 +1,8 @@
 """posix で、終わった子プロセスを「まだ生きている」と数えない。
 
 posix では、終わった子も親が回収するまで pid が残り、``os.kill(pid, 0)`` が成功する。
-QGIS を直接起こすとこれに当たり、閉じるたびに待ちの上限まで待って、閉じなかったと
-警告していた。Linux の無い所でも流せるように ``os`` を差し替える。
+QGIS を直接起こすとこれに当たり、生きていると数えると、閉じるたびに待ちの上限まで
+待って、閉じなかったと警告してしまう。Linux の無い所でも流せるように ``os`` を差し替える。
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ def test_a_running_child_is_alive(signals: list[tuple[int, int]]) -> None:
 def test_other_processes_are_asked_with_a_signal(
     signals: list[tuple[int, int]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ランチャーが起こした QGIS など、自分の子でないものは今までどおり。"""
+    """ランチャーが起こした QGIS など、自分の子でないものは、signal 0 で確かめる。"""
     assert spawn._pid_alive(987654) is True
     assert signals == [(987654, 0)]
 

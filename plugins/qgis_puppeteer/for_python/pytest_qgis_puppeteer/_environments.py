@@ -1,27 +1,19 @@
-"""Test Environments（partition モデル）の実装（ADR-0003 Phase 1 / 2）。
+"""環境（``qgis_environments.toml`` に書いた、名前付きの QGIS の起こし方）の読み込みと選択。
 
-`qgis_environments.toml` をロードし、``--qgis-env=<name>`` CLI 指定 + ``@pytest.mark.qgis_env``
-marker で「テスト群を env に partition する」仕組みを提供する。
+``@pytest.mark.qgis_env`` のあるテストは、印に書いた環境でだけ動く。同じテストを全部の環境で
+動かして比べるためのものではない。
 
-Phase 1 のスコープ:
+ここにあるのは、pytest の状態を持たない関数だけ:
 
-- ``qgis_environments.toml`` の TOML loader（``EnvironmentSpec`` への deserialize）
-- ``--qgis-env=<single_name>`` CLI option の登録
-- ``qgis_env`` marker の登録
-- ``pytest_collection_modifyitems`` での marker フィルタ
-- env 設定と既存 ``qgis_command`` / ``qgis_bin`` ini / CLI / 環境変数の優先順位解決
-- artifacts 出力先の env 別切替（``outputs/<env_name>/``）
-
-Phase 2 のスコープ（本モジュールに追加された pure 関数）:
-
+- ``load_environments``: TOML を読み、``EnvironmentSpec`` にする
+- ``resolve_active_env`` / ``filter_items_by_env_marker``: 使う env を決め、印でテストを絞る
+- ``resolve_qgis_setting``: CLI・環境変数・env・ini の優先順位で値を決める
 - ``parse_env_arg``: ``--qgis-env`` の値を ``("none"|"single"|"multi"|"all", names)`` に正規化
-- ``aggregate_exit_codes``: env ごとの pytest exit code を ADR-0003 §exit code 集約ルールに
-  従って 1 つに丸める
-- ``strip_env_args``: 子 invocation 用に argv から ``--qgis-env=...`` を削除
+- ``aggregate_exit_codes``: env ごとの pytest exit code を 1 つに丸める
+- ``strip_env_args`` / ``inject_maxfail``: 子 invocation に渡す argv を作る
 
-実際の dispatch（``pytest.main()`` の再帰呼び出し）は plugin.py 側で実装する。
-
-詳細は ADR-0003（``docs/architecture/0003-test-environments.md``）参照。
+env ごとに子の ``pytest.main()`` を呼ぶのは ``_plugin/env_runs.py``。考え方は
+``docs/architecture.md`` にある。
 """
 
 from __future__ import annotations
@@ -58,8 +50,7 @@ DEFAULT_FILENAMES: tuple[str, ...] = (
 class EnvironmentSpec:
     """1 つの environment の起動構成。
 
-    既存 plugin.py の ``_resolve_qgis_command`` / ``_resolve_qgis_args`` が解決する
-    キーと semantic を揃える（ADR-0003）。
+    キーの意味は、同じ名前の ini の設定と同じ。
     """
 
     name: str
@@ -76,9 +67,10 @@ class EnvironmentSpec:
 class DefaultEnvironmentConfig:
     """``[default_environment]`` table の解析結果。
 
-    Phase 1 の strategy:
+    strategy:
 
-    - ``"named"``: ``default_name`` 必須。marker 無しテストはこの env で走る。
+    - ``"named"``: ``default_name`` 必須。``--qgis-env`` を省くとこの env を使う。marker 無し
+      テストは、選んだどの env でも走る。
     - ``"fail"``: marker 必須。marker 無しテストは error。
     """
 
@@ -108,8 +100,7 @@ class EnvironmentsConfig:
 def find_environments_toml(rootpath: Path) -> Path | None:
     """``rootpath`` 配下から ``qgis_environments.toml`` を探す（既定の探索順）。
 
-    Phase 1 では単独ファイルのみサポート（``pyproject.toml`` インライン記法は
-    Phase 2 以降）。
+    ``pyproject.toml`` の中には書けない。
     """
     for relpath in DEFAULT_FILENAMES:
         candidate = rootpath / relpath
@@ -120,8 +111,6 @@ def find_environments_toml(rootpath: Path) -> Path | None:
 
 def load_environments(toml_path: Path) -> EnvironmentsConfig:
     """``qgis_environments.toml`` をパースして ``EnvironmentsConfig`` に整形。
-
-    形式は ADR-0003 §"環境定義（qgis_environments.toml）" を参照。
 
     Raises:
         ValueError: TOML の構造が不正、知らないキー、env 名重複、``strategy="named"`` で
@@ -147,8 +136,7 @@ def load_environments(toml_path: Path) -> EnvironmentsConfig:
             item, _ENVIRONMENT_KEYS, where=f"environments[{i}] ({name!r})", toml_path=toml_path
         )
 
-        # ADR-0003 Phase 4 §"`extends` による env 継承": forward reference 禁止
-        # （topological order を強制する）。base が同 toml の前方に出ているはず。
+        # 親にできるのは先に書いた env だけ。循環を作れないようにするため
         extends = item.get("extends")
         base_spec: EnvironmentSpec | None = None
         if extends is not None:
@@ -222,11 +210,11 @@ def _parse_environment_spec(
 ) -> EnvironmentSpec:
     """1 つの ``[[environments]]`` table を ``EnvironmentSpec`` に変換。
 
-    `qgis_command` と `qgis_bin`/`qgis_args` の排他は plugin 側 fixture 解決時
-    （`_resolve_qgis_command` 等）で評価されるので、ここでは型 / 必須チェックのみ。
+    `qgis_command` と `qgis_bin`/`qgis_args` のどちらを使うかは、QGIS を起こす fixture が
+    決めるので、ここでは型 / 必須チェックのみ。
 
-    ADR-0003 Phase 4 §"`extends` による env 継承": ``base`` が与えられた場合は
-    base の値を出発点にしつつ、本 item の値で上書き / 拡張する:
+    ``base``（``extends`` に書いた親）が与えられた場合は、base の値を出発点にしつつ、
+    本 item の値で上書き / 拡張する:
 
     - ``description``: 本 item に明示があればそれ。省略時は base からは継承しない
       （description は env 個別の説明なので継承不要）
@@ -382,7 +370,7 @@ def filter_items_by_env_marker(
         - marker `qgis_env(env_a, env_b, ...)` を持つテストは、引数のいずれかが
           ``active_env.name`` と一致すれば selected
         - marker 無しテストの扱いは ``strategy`` に従う:
-            - ``"named"``: active_env と同じ default なら selected、違えば deselected
+            - ``"named"``: どの active_env でも selected
             - ``"fail"``: 呼び出し側で error にすべき（ここでは deselected として扱う）
         - ``active_env`` が None（``strategy="fail"`` で marker 無し）は呼び出し側で error
     """
@@ -458,7 +446,7 @@ def find_unmarked_items(items: Sequence[pytest.Item]) -> list[pytest.Item]:
 
 
 # ============================================================
-# env と既存 ini / env / CLI の優先順位解決（ADR-0003）
+# CLI / 環境変数 / env / ini の優先順位解決
 # ============================================================
 
 
@@ -471,8 +459,7 @@ def resolve_qgis_setting(
 ) -> Any:
     """単一の設定項目について **CLI > env > toml(env_spec) > ini** で解決。
 
-    plugin.py の ``_resolve_setting`` と同じ semantics を `qgis_environments.toml` の
-    値と統合する。空文字列 / 空 list / None は「未設定」扱い。
+    その場の指定が、ファイルに書いた既定に勝つ。空文字列 / 空 list / None は「未設定」扱い。
     """
     if _is_set(cli_value):
         return cli_value
@@ -494,11 +481,11 @@ def _is_set(value: Any) -> bool:
 
 
 # ============================================================
-# Phase 2: --qgis-env=all / --qgis-env=a,b の引数解析と exit code 集約
+# --qgis-env=all / --qgis-env=a,b の引数解析と exit code 集約
 # ============================================================
 
 
-# `--qgis-env` の解釈モード。Phase 1 は "none" / "single" のみ、Phase 2 で "multi" / "all" を追加。
+# `--qgis-env` の解釈モード
 EnvArgMode = str  # Literal["none", "single", "multi", "all"]
 
 
@@ -532,7 +519,7 @@ def parse_env_arg(cli_value: str | None) -> tuple[EnvArgMode, tuple[str, ...]]:
     return ("single", (name,))
 
 
-# pytest 標準 exit code（参考用、ADR-0003 §exit code 集約ルール）
+# pytest 標準の exit code
 _PYTEST_EXIT_OK = 0
 _PYTEST_EXIT_TESTSFAILED = 1
 _PYTEST_EXIT_NOTESTSCOLLECTED = 5
@@ -550,9 +537,9 @@ def aggregate_exit_codes(
     *,
     strict: bool = False,
 ) -> int:
-    """env ごとの exit code を ADR-0003 §exit code 集約ルールで丸める。
+    """env ごとの exit code を 1 つに丸める。
 
-    Rules（ADR-0003 §"`--qgis-env=all` の exit code 集約ルール"）:
+    Rules:
 
     - 全 env が 0 → 0
     - いずれかが 0 / 1 / 5 以外（hard error）→ そのまま伝播。pytest の 2 / 3 / 4 の
@@ -562,9 +549,9 @@ def aggregate_exit_codes(
     - **全 env** が 5 → 5（CI green 誤検知を防ぐガード）
     - results が空（env 0 件で呼ばれた）→ 5
 
-    ADR-0003 Phase 4 §"`--qgis-env-strict`": ``strict=True`` の時は「ある env が 5 →
-    吸収」ルールを止め、5 を 1（fail）に格上げする。CI で「指定した env で実際に
-    テストが走ったか」を保証したいユースケース向け。
+    ``strict=True``（``--qgis-env-strict``）の時は「ある env が 5 → 吸収」ルールを止め、
+    5 を 1（fail）に格上げする。CI で「指定した env で実際にテストが走ったか」を保証
+    したいユースケース向け。
 
     呼び出し側は hard error code を見たら break すべき（後続 env を走らせない）。
     """
@@ -589,7 +576,7 @@ def aggregate_exit_codes(
 
 
 def is_hard_exit_code(code: int) -> bool:
-    """``code`` が ADR-0003 で「hard error」扱いなら True（呼び出し側で break するため）。"""
+    """``code`` が「hard error」（途中で止まった）なら True（呼び出し側で break するため）。"""
     return int(code) not in _COMPLETED_EXIT_CODES
 
 
@@ -635,7 +622,7 @@ def strip_env_args(argv: Sequence[str]) -> list[str]:
 def strip_maxfail_args(argv: Sequence[str]) -> list[str]:
     """argv から ``--maxfail=<N>`` および ``--maxfail <N>`` を除去（pure 関数）。
 
-    ADR-0003 Phase 3: meta-parent が子 invocation に「残許容数」を再注入する前段。
+    meta-parent が子 invocation に「残許容数」を再注入する前段。
     """
     out: list[str] = []
     skip_next = False
@@ -655,10 +642,9 @@ def strip_maxfail_args(argv: Sequence[str]) -> list[str]:
 def inject_maxfail(argv: Sequence[str], remaining: int) -> list[str]:
     """``--maxfail`` を ``remaining`` で書き換え（or 追加）した argv を返す（pure 関数）。
 
-    ADR-0003 Phase 3 §"`--maxfail` 累計": meta-parent は env 横断で fail を累計し、
-    各子 invocation には「残許容数」を渡す。``remaining <= 0`` は呼び出し側で break
-    することが期待される（本関数は呼ばれたら 1 を最小値として強制する＝ 0 だと pytest
-    が fail-fast 0 件で即 exit してしまう挙動を避ける）。
+    meta-parent は env 横断で fail を累計し、各子 invocation には「残許容数」を渡す。
+    ``remaining <= 0`` なら呼び出し側で break する。呼ばれたら 1 を最小値にするのは、
+    pytest の ``--maxfail=0`` が「無制限」の意味になるため。
     """
     base = strip_maxfail_args(argv)
     safe = max(int(remaining), 1)

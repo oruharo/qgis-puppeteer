@@ -1,10 +1,10 @@
-"""Action recorder for E2E diagnostic bundle (ADR-0002 §13 / §15).
+"""E2E の診断の資料（diagnostic bundle）に入れる、操作の記録。
 
 `E2EAutomationClient.call(...)` の呼び出しを timeline として記録し、テスト失敗時に
 ``actions.jsonl`` として diagnostic bundle に dump する。``step()`` context manager
 で手作業の論理ステップ（例: "ログイン", "feature 検索"）を hierarchically に
 ネストでき、各 action に ``step_path`` を付与することで失敗解析の文脈が読みやすく
-なる（ADR-0002 §15）。
+なる。
 
 ## 設計判断
 
@@ -39,7 +39,6 @@ from __future__ import annotations
 import json
 import logging
 import threading
-import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -83,13 +82,13 @@ class ActionRecorder:
         # ユーザコードが thread を立てても step を継承しない方が事故が少ない
         # （別 thread の step name が混ざるよりは、明示的に step を引き渡す方が安全）。
         self._tls = threading.local()
-        # B5b: per-action screenshot 保存先。None なら capture しない（既存互換）。
+        # per-action screenshot 保存先。None なら capture しない。
         # plugin 側 fixture が test 開始時に `_pending/<test_id>/` を作って set し、
         # 失敗時に bundle dir へ rename、成功時には削除する想定。
         self._screenshot_dir: Path | None = None
 
     # ------------------------------------------------------------
-    # B5b: screenshot_dir
+    # screenshot_dir
     # ------------------------------------------------------------
 
     @property
@@ -186,7 +185,7 @@ class ActionRecorder:
         ``error`` が non-None なら ``{"type": ..., "message": ...}`` を error フィールドに
         詰め、result は None 扱い。
 
-        ``screenshot_path`` は B5b の per-action screenshot 保存パス（client 側が
+        ``screenshot_path`` は per-action screenshot の保存パス（client 側が
         record の **前に** ``next_screenshot_path()`` で取って撮影し、ここに渡す）。
 
         max_actions を超えたら oldest を 1 件捨てて新規を append。
@@ -288,35 +287,8 @@ class ActionRecorder:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
-# ============================================================
-# 内部 helper
-# ============================================================
-
-
-def _ensure_recorder_attached(client: Any, recorder: ActionRecorder) -> None:
-    """``E2EAutomationClient`` 互換オブジェクトに recorder を attach する helper。
-
-    `client.set_recorder(recorder)` を呼ぶだけ。古い client（recorder 未対応）の
-    場合は no-op に倒す（duck-typing 安全）。
-    """
-    setter = getattr(client, "set_recorder", None)
-    if callable(setter):
-        setter(recorder)
-
-
 __all__ = [
     "ActionRecord",
     "ActionRecorder",
     "DEFAULT_MAX_ACTIONS",
 ]
-
-
-# 単独実行（debug 用、ad-hoc verification）。pytest 経路では呼ばれない。
-if __name__ == "__main__":  # pragma: no cover
-    r = ActionRecorder()
-    with r.step("demo"):
-        r.record(command="demo", params={"x": 1}, result={"ok": True})
-    for a in r.actions():
-        print(a.to_dict())
-    # smoke print
-    _ = time.monotonic()

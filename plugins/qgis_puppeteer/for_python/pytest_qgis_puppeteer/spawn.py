@@ -1,18 +1,17 @@
-"""Inline QGIS spawn helper（ADR-0004 Phase 1）。
+"""Inline QGIS spawn helper。
 
 「QGIS 起動 option 自体がテスト対象」のシナリオで、テストコード上に option を
 直接書ける context manager を提供する。fixture override や ``qgis_env`` marker と
 違い、option がテスト関数の中に出るので intent が明確になる:
 
-    with spawn_qgis(qgis_bin=QGIS_BIN, args=["--clean-canvas"], automation_client=client):
+    with spawn_qgis(qgis_bin=QGIS_BIN, args=["--nocustomization"], automation_client=client):
         client.wait_for_worker(timeout_s=60)
         # execute_python は _result の値を返す。コード例外時は WorkerCodeError。
         assert client.execute_python("_result = len(...)") == 0
 
 session-scoped な ``qgis_hub_process`` / ``qgis_client`` fixture は plugin 側を
 そのまま使い、helper は **Worker のみ** spawn する。Hub は session を通じて 1 つ。
-
-設計詳細は ADR-0004（``docs/architecture/0004-inline-qgis-spawn-helper.md``）を参照。
+session の QGIS も、この ``spawn_qgis()`` で起こす。
 """
 
 from __future__ import annotations
@@ -53,6 +52,8 @@ from pytest_qgis_puppeteer._settings import (
 )
 
 if TYPE_CHECKING:
+    from qgis_puppeteer.protocol import InstanceInfo
+
     from pytest_qgis_puppeteer.automation_client import E2EAutomationClient
 
 logger = logging.getLogger("pytest_qgis_puppeteer.spawn")
@@ -79,7 +80,7 @@ class WorkerRegisterTimeout(TimeoutError):
 
 
 class WorkerRegisterRejected(WorkerRegisterTimeout):
-    """spawn した QGIS の登録を Hub が断った（#13）。
+    """spawn した QGIS の登録を Hub が断った。
 
     断られた Worker はつなぎ直さないので、``register_timeout_s`` を待たずに出す。
     ``WorkerRegisterTimeout`` の下位型なので、「QGIS が登録されなかった」として
@@ -116,7 +117,7 @@ _started_procs: weakref.WeakValueDictionary[int, subprocess.Popen[bytes]] = (
 )
 
 # pytest の側から止めた QGIS の instance_id と label。テストの終わりに居なくても、
-# 落ちたのではない（`plugin.pytest_runtest_makereport`）
+# 落ちたのではない（`_plugin.hooks.pytest_runtest_makereport`）
 _stopped_instances: set[str] = set()
 
 
@@ -174,15 +175,14 @@ class SpawnedWorker:
         pid: 起動に使ったプロセスの pid。``qgis_bin`` を直接起こしたときは QGIS 本体。
             ランチャー（``.bat`` など）を通すと、ランチャーの pid で、QGIS より先に終わる
             ことがある。終わるのを待つには ``wait_for_exit()`` を使う。
-        label: ユーザー指定 or ``worker-{pid}`` 形式の自動採番ラベル。
+        label: 登録したときの label。``spawn_qgis(label=...)`` か、Hub が付けた名前。
     """
 
     instance_id: str
     pid: int
     label: str
-    # capture した stdout/stderr の生テキスト（drain thread が積む）。
-    # `_captured_stdout` / `_captured_stderr` という命名は ADR-0004 §"subprocess の
-    # stdout/stderr" に揃える。frozen dataclass なので list を field default に。
+    # capture した stdout/stderr の生テキスト。読まないとパイプが一杯になって QGIS が
+    # 止まるので、drain thread が読み続けて積む
     _captured_stdout: list[str] = field(default_factory=list, compare=False)
     _captured_stderr: list[str] = field(default_factory=list, compare=False)
     # 登録した QGIS 本体の pid。引けなかったら None
@@ -202,7 +202,7 @@ class SpawnedWorker:
             raise TimeoutError(f"QGIS (pid {pid}) was still running after {timeout_s}s")
 
     def captured_stdout(self) -> list[str]:
-        """drain thread が積んだ subprocess の stdout 行 snapshot を返す（ADR-0004 P2）。
+        """drain thread が積んだ subprocess の stdout 行 snapshot を返す。
 
         snapshot は Python list のコピーで、worker がまだ alive でも安全に呼べる
         （GIL 下で list iteration は atomic）。失敗テストの diagnostic bundle に
@@ -211,7 +211,7 @@ class SpawnedWorker:
         return list(self._captured_stdout)
 
     def captured_stderr(self) -> list[str]:
-        """drain thread が積んだ subprocess の stderr 行 snapshot を返す（ADR-0004 P2）。
+        """drain thread が積んだ subprocess の stderr 行 snapshot を返す。
 
         QGIS は GDAL/PROJ の警告等を大量に stderr に出すので、register timeout や
         モジュール loading エラーの調査では本 channel が一次情報になる。
@@ -233,12 +233,12 @@ def spawn_qgis(
 ) -> Iterator[SpawnedWorker]:
     """Test 内で直接 QGIS を起動・停止する context manager。
 
-    起動 option がテスト対象になるシナリオ向け（ADR-0004）。``qgis_bin`` /
+    起動 option がテスト対象になるシナリオ向け。``qgis_bin`` /
     ``command`` は排他で、両方指定すると ``ValueError``。
 
     Args:
         automation_client: 既存 session の ``qgis_client`` fixture を渡す。
-            register 検出（pid 一致 polling）に使う。QGIS はこの client と同じ
+            register 検出（``launch_token`` の一致を待つ）に使う。QGIS はこの client と同じ
             Hub ファイル（``automation_client.hub_file``）の Hub につなぐ。
         qgis_bin: QGIS 実行ファイルパス。``command`` 指定時は不要。
         args: ``qgis_bin`` 用の追加引数。
@@ -248,7 +248,7 @@ def spawn_qgis(
             （別の Hub ファイルを渡すと、この session の Hub に register 出来ないため）。
         register_timeout_s: Worker が Hub に register するまでの待機（秒）。
         graceful_shutdown_timeout_s: terminate → kill のタイムアウト（秒）。
-        label: ユーザー指定ラベル。未指定時は ``worker-{pid}`` で自動採番。
+        label: QGIS の label。省くと Hub が付ける（``SpawnedWorker.label`` で分かる）。
 
     Yields:
         ``SpawnedWorker``: instance_id / pid / label を持つ識別オブジェクト。
@@ -269,7 +269,7 @@ def spawn_qgis(
             呼ばれた場合、テストを skip する。
     """
     # dev mode は spawn の前提と矛盾する。silently no-op にすると assert が既存
-    # Worker に流れて誤検知になるため、明示 skip する（ADR-0004 §"dev mode"）。
+    # Worker に流れて誤検知になるため、明示 skip する。
     if dev_mode_enabled():
         import pytest
 
@@ -283,8 +283,8 @@ def spawn_qgis(
     cmd = _build_command(qgis_bin=qgis_bin, args=args, command=command)
     refuse_cmd_syntax(cmd)
     checked_env = _checked_environment(env, register_timeout_s=register_timeout_s)
-    # ADR-0005 D6: launch_token を発番・注入して決定的に相関する（pid diff の
-    # heuristic を廃止。pid 再利用 / 並列 spawn race に強い）。
+    # launch_token を発番・注入して決定的に相関する。pid の差から推測すると、
+    # pid の使い回しや、同時に起こしたときに取り違える
     launch_token = generate_launch_token()
     spawn_env = _build_env(
         base=os.environ,
@@ -292,7 +292,7 @@ def spawn_qgis(
         user_env=checked_env,
     )
     spawn_env = inject_launch_token(spawn_env, launch_token, label=label)
-    # Hub が断るラベルなら、QGIS を起こす前に知らせる（#13）。起こしてから
+    # Hub が断るラベルなら、QGIS を起こす前に知らせる。起こしてから
     # 断られると、待ったあとに「登録されなかった」としか分からない
     _check_worker_label(spawn_env.get(ENV_WORKER_LABEL))
 
@@ -301,7 +301,7 @@ def spawn_qgis(
         " ".join(str(c) for c in cmd),
         launch_token,
     )
-    # 起動した時刻（#18）。待ちが切れたとき、これより後に作られた子孫だけを
+    # 起動した時刻。待ちが切れたとき、これより後に作られた子孫だけを
     # 自分の起こした QGIS とみなす。時計の粒度の分だけ少し前に取る
     launched_at = time.time() - 1.0
     default_before = _default_instance(automation_client)
@@ -340,9 +340,10 @@ def spawn_qgis(
                 env=spawn_env,
             ),
         )
-        # QGIS 本体の pid（#43）。一覧から外れた後の後片付けで使う
+        registered = _registered_info(automation_client, instance_id)
         known_qgis = _KnownQgis(
-            pid=_registered_pid(automation_client, instance_id),
+            # QGIS 本体の pid。一覧から外れた後の後片付けで使う
+            pid=registered.pid if registered else None,
             launch_token=launch_token,
             launched_at=launched_at,
             registered_at=time.time(),
@@ -362,7 +363,9 @@ def spawn_qgis(
         _join_drain_threads(drain_threads, timeout_s=2.0)
         raise
 
-    effective_label = label or f"worker-{proc.pid}"
+    # 一覧から引けなければ、宛先に使える名前で代える
+    effective_label = registered.label if registered else spawn_env.get(ENV_WORKER_LABEL)
+    effective_label = effective_label or instance_id
     worker = SpawnedWorker(
         instance_id=instance_id,
         pid=proc.pid,
@@ -451,8 +454,7 @@ def _build_command(
 ) -> list[str]:
     """``qgis_bin`` / ``args`` と ``command`` の排他チェック + コマンド組み立て。
 
-    plugin.py の ``_resolve_qgis_command`` / ``_resolve_qgis_args`` の排他規則と
-    整合させる（ADR-0003 / ADR-0004）。
+    ``command`` は起動の全体なので、``qgis_bin`` / ``args`` と一緒には指定できない。
     """
     if command is not None:
         if qgis_bin is not None or args is not None:
@@ -646,7 +648,7 @@ def _faulthandler_hint(env: Mapping[str, str], tail: list[str]) -> str:
         "enable faulthandler and fails to start, so QGIS never registers. Give QGIS an "
         f'empty value, e.g. return {{"env": {{"{names[0]}": ""}}}} from '
         'pytest_qgis_before_spawn ("0" still turns it on), or pass stderr on in the '
-        'launcher (`start "" /b` does). See Troubleshooting in the user guide.'
+        'launcher (`start "" /b` does). See docs/troubleshooting.md.'
     )
 
 
@@ -672,14 +674,13 @@ def _wait_for_worker_by_token(
 ) -> str:
     """自分の launch_token の Worker が **使える** ようになるまで待つ。
 
-    ADR-0005 D6: pid diff heuristic を廃止し、helper が注入した
-    ``launch_token`` で **決定的** に相関する。pid 再利用や xdist 並列 spawn の
-    race に左右されない（U9）。
+    helper が注入した ``launch_token`` で **決定的** に相関する。pid 再利用や xdist
+    並列 spawn の race に左右されない。
 
     待つ条件は `E2EAutomationClient.wait_for_ready` に委譲する。``list_instances``
-    は heartbeat が途絶えた instance も ``state="unresponsive"`` で返すように
-    なったので、register されたことだけを見ると「登録はできたが GUI スレッドが
-    塞がっていて何も処理できない」個体を掴んでしまう。
+    は heartbeat が途絶えた instance も ``state="unresponsive"`` で返すので、
+    register されたことだけを見ると「登録はできたが GUI スレッドが塞がっていて
+    何も処理できない」個体を掴んでしまう。
 
     ``launch`` を渡すと、待つ間に起動のコマンドが 0 以外の終了コードで終わったら、
     待ちを打ち切って `WorkerLaunchFailed` を上げる。0 で終わったら待ち続ける
@@ -728,7 +729,7 @@ def _wait_for_worker_by_token(
 
 
 def _check_worker_label(label: str | None) -> None:
-    """Hub が断るラベルなら ``ValueError``（#13）。None はラベル無し（Hub が自動で付ける）。"""
+    """Hub が断るラベルなら ``ValueError``。None はラベル無し（Hub が自動で付ける）。"""
     if label is None:
         return
     result = validate_label(label)
@@ -763,11 +764,11 @@ def _clean_up_failed_launch(
         else:
             # まず Hub に「もう待たない」と知らせ、これから登録してくる QGIS には
             # 自分で閉じてもらう。Hub に QGIS がもう見えていれば、そちらはここで
-            # 止める（#16）。ランチャー経由だと proc はもう居ない
+            # 止める。ランチャー経由だと proc はもう居ない
             _abandon_launch(automation_client, launch_token)
             if not _stop_late_worker(automation_client, launch_token=launch_token):
                 # Hub に何も届いていない QGIS（登録の要求を送ってこない）は、
-                # 環境変数の launch_token で見つけて止める（#18）
+                # 環境変数の launch_token で見つけて止める
                 _kill_unregistered_qgis(
                     proc, launch_token=launch_token, launched_at=launched_at, gave_up_at=time.time()
                 )
@@ -817,7 +818,7 @@ def _kill_launch_command(proc: subprocess.Popen[bytes]) -> None:
 
 
 def _abandon_launch(automation_client: E2EAutomationClient, launch_token: str) -> None:
-    """この token の QGIS をもう待たない、と Hub に知らせる（#16、best-effort）。"""
+    """この token の QGIS をもう待たない、と Hub に知らせる（best-effort）。"""
     abandon = getattr(automation_client, "abandon_launch", None)
     if abandon is None:
         return
@@ -832,7 +833,7 @@ def _stop_late_worker(
     *,
     launch_token: str,
 ) -> bool:
-    """待ち時間が切れた後、Hub に見えている自分の QGIS を止める（#16、best-effort）。
+    """待ち時間が切れた後、Hub に見えている自分の QGIS を止める（best-effort）。
 
     Hub に自分の QGIS が見えていれば True（止められたかどうかは問わない）。
 
@@ -840,12 +841,12 @@ def _stop_late_worker(
 
     - 登録はされたが、まだ使える状態でない（プロジェクトの読み込みで GUI が
       塞がっている、待ち時間ぎりぎりで登録した）→ 一覧にいる
-    - 登録を断られた（#13 の記録）→ 断られた登録にいる
+    - 登録を断られた → 断られた登録の記録（``list_rejected``）にいる
 
     どちらでも pid が分かるので、pid で止める。閉じるよう頼まないのは、使える
     状態にならなかった QGIS は GUI が塞がっていることが多く、頼むと応答の上限
     （30 秒）まで待つことになるため。起動の途中の QGIS に守るべき作業は無い。
-    待ちが切れた後に登録してくる QGIS には効かない（#16 の案 2）。
+    待ちが切れた後に登録してくる QGIS には効かない。
     """
     pid: int | None = None
     try:
@@ -887,7 +888,7 @@ def _kill_unregistered_qgis(
     launched_at: float,
     gave_up_at: float,
 ) -> None:
-    """登録の要求を一度も送ってこない QGIS を見つけて止める（#18）。
+    """登録の要求を一度も送ってこない QGIS を見つけて止める。
 
     ランチャーが QGIS を起こしてすぐ終わると、``proc`` を止めても QGIS は残り、
     Hub にも見えないので pid が分からない。
@@ -990,7 +991,7 @@ def _is_our_qgis(
 
 
 class _WindowsProcess:
-    """1 つのプロセスのハンドル。調べるのも止めるのも、これ 1 つで行う（#18）。"""
+    """1 つのプロセスのハンドル。調べるのも止めるのも、これ 1 つで行う。"""
 
     # PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_TERMINATE | SYNCHRONIZE
     _ACCESS = 0x0400 | 0x0010 | 0x0001 | 0x00100000
@@ -1204,7 +1205,7 @@ def _kill_rejected_worker(rejection: RejectedRegistration) -> None:
 
 @dataclass(frozen=True)
 class _KnownQgis:
-    """``spawn_qgis`` が起こして登録された QGIS 本体（#43）。
+    """``spawn_qgis`` が起こして登録された QGIS 本体。
 
     Attributes:
         pid: 登録したときの一覧の pid。引けなかったら None。
@@ -1222,12 +1223,14 @@ class _KnownQgis:
     group: int
 
 
-def _registered_pid(automation_client: E2EAutomationClient, instance_id: str) -> int | None:
-    """登録された QGIS の pid を一覧から引く（#43）。引けなければ None。"""
+def _registered_info(
+    automation_client: E2EAutomationClient, instance_id: str
+) -> InstanceInfo | None:
+    """登録された QGIS を一覧から引く。引けなければ None。"""
     try:
         for info in automation_client.list_instances():
             if info.instance_id == instance_id:
-                return info.pid
+                return info
     except Exception:  # noqa: BLE001 - 引けなくても起動は成功している
         logger.warning(
             "list_instances() failed after QGIS registered (instance_id=%s)",
@@ -1281,14 +1284,14 @@ def _shut_down_worker(
 
     止める相手は ``proc`` ではなく、Hub に登録されている Worker の pid（QGIS
     本体）。``command`` がランチャーで、QGIS を起こしてすぐ終わる場合、``proc``
-    はもう居ないので、``proc`` だけを見ると QGIS が残る（#9）。
+    はもう居ないので、``proc`` だけを見ると QGIS が残る。
 
     1. Worker がまだ一覧に居れば `stop_registered_worker` で閉じる（閉じるよう
        頼み、消えなければその pid だけを強制終了）
     2. 一覧に居なければ（固まって登録が外れた、Hub に聞けない）、登録したときに
-       覚えた ``known_qgis`` を `_stop_unlisted_qgis` で止める（#43）。ランチャー
+       覚えた ``known_qgis`` を `_stop_unlisted_qgis` で止める。ランチャー
        経由だと ``proc`` を止めても QGIS 本体は残るため
-    3. ``proc`` が残っていれば従来どおり止める。``qgis_bin`` を直接起こした場合は
+    3. ``proc`` が残っていれば止める。``qgis_bin`` を直接起こした場合は
        ``proc`` が QGIS 本体なので、2 ではなくここで止める
     4. 失敗は warning ログだけ出す（次のテストに進む方を優先）
     """
@@ -1328,7 +1331,7 @@ def _shut_down_worker(
 
 
 def _stop_unlisted_qgis(known: _KnownQgis, *, graceful_timeout_s: float) -> None:
-    """Hub の一覧から外れた QGIS 本体を止める（#43、best-effort）。
+    """Hub の一覧から外れた QGIS 本体を止める（best-effort）。
 
     固まって heartbeat が切れた QGIS は、Hub が接続を切り、猶予の後に一覧から
     外す。閉じるよう頼めないので、外から止める。
@@ -1610,9 +1613,7 @@ def _wait_proc(proc: subprocess.Popen[bytes], *, timeout_s: float) -> bool:
 def _terminate_worker(proc: subprocess.Popen[bytes], *, graceful_timeout_s: float) -> None:
     """proc を graceful terminate → timeout 後 force kill する。
 
-    Phase 1 は plugin._terminate_pid_tree と同等のロジック（固定 sleep 含む）。
-    Phase 4 で ``proc.wait(timeout=)`` ベースに切替予定（ADR-0004 §"Windows での
-    graceful kill"）。
+    決まった時間を寝て待たず、終わったらすぐ進む。
     """
     if proc.poll() is not None:
         return  # すでに死んでいる
@@ -1672,7 +1673,7 @@ def spawn_qgis_fixture(
     graceful_shutdown_timeout_s: float = 15.0,
     label: str | None = None,
 ) -> Any:  # pytest.fixture() の戻り値の型は pytest の版で違う
-    """``spawn_qgis()`` を任意 scope の pytest fixture として生やす factory（ADR-0004 P3）。
+    """``spawn_qgis()`` を任意 scope の pytest fixture として生やす factory。
 
     `with spawn_qgis(...)` を毎テストで書くより、module / class / session 単位で
     1 つの fresh QGIS を共有したいシナリオで便利。

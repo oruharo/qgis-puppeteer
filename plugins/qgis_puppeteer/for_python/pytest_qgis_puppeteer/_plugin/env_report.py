@@ -37,14 +37,14 @@ def _outputs_root(config: pytest.Config) -> Path:
 
 
 def _env_output_dir(config: pytest.Config, env_name: str) -> Path:
-    """``outputs/<env_name>/`` パスを返す（ADR-0003 Phase 1 と同じ規則）。"""
+    """``outputs/<env_name>/`` パスを返す（診断の資料と同じく、env ごとに分ける）。"""
     return _outputs_root(config) / env_name
 
 
 def ensure_env_session_start(config: pytest.Config) -> dict[str, Any]:
     """child の session start 時刻を ``CONFIG_ATTR_ENV_STATS`` に記録する（idempotent）。
 
-    ADR-0003 Phase 3: ``pytest_sessionstart`` で初期化、``pytest_sessionfinish`` で
+    ``pytest_sessionstart`` で初期化、``pytest_sessionfinish`` で
     duration 計算に使う。terminalreporter から count は取得するので、ここでは時刻のみ。
     """
     stats: dict[str, Any] | None = getattr(config, CONFIG_ATTR_ENV_STATS, None)
@@ -67,7 +67,7 @@ def _collect_counts_from_terminalreporter(
     - ``"passed"`` / ``"failed"`` / ``"skipped"`` / ``"error"`` / ``"xfailed"`` / ``"xpassed"``
 
     failed_tests には call-phase failed と setup/teardown errored の両方の nodeid を
-    重複なく入れる（ADR-0003 §"`--maxfail` 累計" の cumulative_fails と整合させる）。
+    重複なく入れる（``--maxfail`` と比べる累計も、両方を数える）。
     """
     counts = {
         "passed": 0,
@@ -109,7 +109,7 @@ def _collect_counts_from_terminalreporter(
 
 
 def write_env_stats(config: pytest.Config, *, exitstatus: int) -> None:
-    """active env がある child 側で ``_env_stats.json`` を書き出す（ADR-0003 Phase 3）。"""
+    """active env がある child 側で ``_env_stats.json`` を書き出す。"""
     active_env = get_active_env(config)
     if active_env is None:
         return
@@ -137,7 +137,7 @@ def write_env_stats(config: pytest.Config, *, exitstatus: int) -> None:
         encoding="utf-8",
     )
     logger.info(
-        "Phase 3: wrote %s (env=%s, exit=%d, counts=%s)",
+        "Wrote %s (env=%s, exit=%d, counts=%s)",
         out_dir / "_env_stats.json",
         active_env.name,
         exitstatus,
@@ -308,7 +308,7 @@ def write_summary_json(
     aggregated_exit: int,
     started_at: str,
 ) -> None:
-    """meta-parent が ``outputs/summary.json`` を書く（ADR-0003 Phase 3）。"""
+    """meta-parent が ``outputs/summary.json`` を書く。"""
     totals: dict[str, int] = {
         "passed": 0,
         "failed": 0,
@@ -334,4 +334,4 @@ def write_summary_json(
         json.dumps(payload, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-    logger.info("Phase 3: wrote %s (envs=%d totals=%s)", out, len(env_results), totals)
+    logger.info("Wrote %s (envs=%d totals=%s)", out, len(env_results), totals)

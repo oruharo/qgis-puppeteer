@@ -1,4 +1,4 @@
-"""E2EAutomationClient の便利メソッド単体テスト（ADR-0002 §2）。
+"""E2EAutomationClient の便利メソッド単体テスト。
 
 `AutomationClient.call()` をモックに差し替えて、各便利メソッドが
 - 期待した command 名
@@ -186,7 +186,7 @@ class TestCommandWiring:
         inner.call.assert_awaited_once_with("qgis_click_widget", {"selector": sel}, instance=None)
 
     def test_value_operations_call_the_command_of_the_same_name(self) -> None:
-        """ADR-0007 D1: クライアントのメソッドと Worker の RPC は同じ名前。"""
+        """クライアントのメソッドと Worker の RPC は同じ名前。"""
         e2e, inner = _make_client([{"success": True}] * 5)
         sel = {"object_name": "lineEditFoo"}
         e2e.fill(sel, "hello", instance="x")
@@ -228,7 +228,7 @@ class TestCommandWiring:
         ]
 
     def test_a_failed_widget_operation_raises(self) -> None:
-        """#23: success: false を黙って返さず、WidgetOperationError にする。"""
+        """success: false を黙って返さず、WidgetOperationError にする。"""
         failed = failure(
             "value_not_applied",
             requested=150,
@@ -246,7 +246,7 @@ class TestCommandWiring:
             e2e.click_widget({"object_name": "b"})
 
     def test_canvas_sends_mouse_and_key_params(self) -> None:
-        """#26: Canvas の道具は既定の引数を送らず、指定したものだけ送る。"""
+        """Canvas の道具は既定の引数を送らず、指定したものだけ送る。"""
         e2e, inner = _make_client([{"success": True}] * 8)
         canvas = e2e.canvas()
         canvas.click((1.0, 2.0))
@@ -298,7 +298,7 @@ class TestCommandWiring:
         }
 
     def test_read_rows_joins_the_pages(self) -> None:
-        """#36: Worker は 1 回に 1000 行まで。続きを読んでつなぐ。"""
+        """Worker は 1 回に 1000 行まで。続きを読んでつなぐ。"""
         page = {"success": True, "columns": ["a"], "row_count": 2500}
         e2e, inner = _make_client(
             [
@@ -329,7 +329,6 @@ class TestCommandWiring:
         }
 
     def test_close_widget_passes_the_selector_and_raises_on_failure(self) -> None:
-        """#34"""
         e2e, inner = _make_client([{"success": True, "closed": True}])
         assert e2e.close_widget({"title": "属性"}, wait=False)["closed"] is True
         assert inner.call.await_args_list[0].args[:2] == (
@@ -346,7 +345,7 @@ class TestCommandWiring:
             e2e.canvas().click((1e9, 0))
 
     def test_kind_and_cell_are_sent_only_when_given(self) -> None:
-        """#24: 既定の呼び出しの形は変えず、kind が左以外・cell があるときだけ足す。"""
+        """既定の呼び出しの形は変えず、kind が左以外・cell があるときだけ足す。"""
         e2e, inner = _make_client([{"success": True}] * 3)
         sel = {"object_name": "t"}
         e2e.click_widget(sel)
@@ -370,7 +369,7 @@ class TestCommandWiring:
         ]
 
     def test_wait_false_is_sent_only_when_given(self) -> None:
-        """#21: 既定の呼び出しの形は変えず、``wait=False`` のときだけ足す。"""
+        """既定の呼び出しの形は変えず、``wait=False`` のときだけ足す。"""
         e2e, inner = _make_client()
         sel = {"object_name": "b"}
         e2e.click_widget(sel, wait=False)
@@ -525,7 +524,7 @@ class TestWaitForReady:
         assert inner.call.await_args.kwargs["instance"] == "w-mine"
 
     def test_rejected_registration_fails_without_waiting(self) -> None:
-        """#13: Hub が断った Worker は来ないので、待ち時間を待たずに理由付きで失敗する。"""
+        """Hub が断った Worker は来ないので、待ち時間を待たずに理由付きで失敗する。"""
         e2e, inner = _make_client()
         inner.list_instances = AsyncMock(return_value=[])
         inner.list_rejected = AsyncMock(
@@ -679,7 +678,7 @@ class TestWaitForModal:
 
 
 class TestWaitForPopup:
-    """#27: ポップアップが出るまで / 閉じるまで待つ（wait_for_modal と同じ形）。"""
+    """ポップアップが出るまで / 閉じるまで待つ（wait_for_modal と同じ形）。"""
 
     @staticmethod
     def _snap(popup: dict[str, Any] | None) -> dict[str, Any]:
@@ -856,7 +855,7 @@ class TestWaitForProjectLoaded:
 
 
 # ============================================================
-# B5a: action recorder の wire-up（call() が record する）
+# action recorder の wire-up（call() が record する）
 # ============================================================
 
 
@@ -913,7 +912,7 @@ class TestActionRecorderWireup:
         assert actions[1].step_path == ()
 
     def test_unrecorded_calls_are_left_out(self) -> None:
-        """#11: QGIS を閉じるなど、テストの操作ではない呼び出しは記録しない。"""
+        """QGIS を閉じるなど、テストの操作ではない呼び出しは記録しない。"""
         e2e, _inner = _make_client(call_results=[{"ok": True}, {"ok": True}, {"ok": True}])
         rec = self._attach(e2e)
         e2e.click_widget({"object_name": "before"})
@@ -958,13 +957,13 @@ class TestActionRecorderWireup:
 
 
 # ============================================================
-# B5b: per-action screenshot capture
+# per-action screenshot capture
 # ============================================================
 
 
 class TestPerActionScreenshotCapture:
     """``recorder.screenshot_dir`` 設定下で各 ``call(...)`` 後に screenshot を撮り、
-    ``ActionRecord.screenshot_path`` を bundle 相対 path で記録する（ADR-0002 §13.1）。
+    ``ActionRecord.screenshot_path`` を bundle 相対 path で記録する。
 
     実 screenshot ファイルの作成は Worker 側 handler の責務なので、ここでは
     ``screenshot_path`` の値と ``inner.call`` の呼び出し回数だけ検証する。
@@ -1230,7 +1229,7 @@ class TestRaiseForExecuteResultHelper:
 
 
 # ============================================================
-# QgsMessageLog（#5）
+# QgsMessageLog
 # ============================================================
 
 
@@ -1257,7 +1256,7 @@ class TestRecentMessages:
 
 
 class TestDialogHandlers:
-    """#40: 確認に答える handler のクライアントの口"""
+    """確認に答える handler のクライアントの口"""
 
     _OK = {"success": True, "registered_count": 1}
 
@@ -1357,7 +1356,7 @@ class TestDialogHandlers:
 
 
 class TestReleaseDialogHandlersAtTheEndOfATest:
-    """#40: qgis fixture の後片付けで外し、使われなかった once を警告にする"""
+    """qgis fixture の後片付けで外し、使われなかった once を警告にする"""
 
     class _Item:
         def __init__(self, *, failed: bool) -> None:

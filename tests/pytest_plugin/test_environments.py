@@ -454,7 +454,7 @@ class TestResolveQgisSetting:
 
 
 # ============================================================
-# Phase 2: parse_env_arg / aggregate_exit_codes / strip_env_args
+# parse_env_arg / aggregate_exit_codes / strip_env_args
 # ============================================================
 
 
@@ -498,7 +498,7 @@ class TestParseEnvArg:
 
 
 class TestAggregateExitCodes:
-    """ADR-0003 §exit code 集約ルール。"""
+    """環境ごとの exit code を 1 つにまとめる決まり。"""
 
     def test_empty_results_returns_5(self) -> None:
         assert aggregate_exit_codes([]) == 5
@@ -575,7 +575,7 @@ class TestStripEnvArgs:
 
 
 # ============================================================
-# Phase 3: --maxfail 累計用 argv 操作
+# --maxfail 累計用 argv 操作
 # ============================================================
 
 
@@ -624,7 +624,7 @@ class TestInjectMaxfail:
 
 
 # ============================================================
-# Phase 4: extends 継承
+# extends 継承
 # ============================================================
 
 
@@ -773,7 +773,7 @@ default_name = "a"
 
 
 # ============================================================
-# Phase 4: aggregate_exit_codes(strict=True)
+# aggregate_exit_codes(strict=True)
 # ============================================================
 
 

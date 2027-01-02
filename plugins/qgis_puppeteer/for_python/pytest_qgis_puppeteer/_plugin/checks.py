@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 
 
 def release_dialog_handlers(item: pytest.Item, client: E2EAutomationClient) -> None:
-    """テスト中に ``register_dialog_handler`` で登録した handler を外す（#40）。
+    """テスト中に ``register_dialog_handler`` で登録した handler を外す。
 
     次のテストに持ち越さない。使われずに残っていた ``once`` の handler は
     :class:`QgisUnusedDialogHandlerWarning` で知らせる（落ちたテストは途中で止まった

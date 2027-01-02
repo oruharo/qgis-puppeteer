@@ -1,6 +1,6 @@
 """``@pytest.mark.fresh_qgis`` の単体・統合テスト。
 
-ADR-0002 §10.4 / ADR-0003 §fresh_qgis 合成ルール の実装を検証する:
+次の 2 つを検証する:
 
 - ``_resolve_fresh_qgis_spawn``: env spec と marker 引数の合成規則
 - pytester 統合: marker が collection を通り、fixture が active env と組み合わさる
@@ -71,12 +71,12 @@ class TestResolveFreshQgisSpawnWithoutEnv:
         cmd, qgis_bin, args, env_vars = _resolve_fresh_qgis_spawn(
             config,  # type: ignore[arg-type]
             None,
-            extra_args=["--clean-canvas"],
+            extra_args=["--nocustomization"],
             extra_env={},
         )
         assert cmd is None
         assert qgis_bin == "qgis-bin.exe"
-        assert args == ["--clean-canvas"]
+        assert args == ["--nocustomization"]
         assert env_vars == {}
 
     def test_qgis_bin_with_existing_args_appends(self) -> None:
@@ -89,13 +89,13 @@ class TestResolveFreshQgisSpawnWithoutEnv:
         cmd, qgis_bin, args, env_vars = _resolve_fresh_qgis_spawn(
             config,  # type: ignore[arg-type]
             None,
-            extra_args=["--clean-canvas"],
+            extra_args=["--nocustomization"],
             extra_env={},
         )
         assert cmd is None
         assert qgis_bin == "qgis-bin.exe"
         # 既存 args + extra_args の append
-        assert args == ["--profile=test", "--clean-canvas"]
+        assert args == ["--profile=test", "--nocustomization"]
         assert env_vars == {}
 
     def test_qgis_command_appends_extra_args_at_end(self) -> None:
@@ -147,7 +147,7 @@ class TestResolveFreshQgisSpawnWithoutEnv:
 
 
 class TestResolveFreshQgisSpawnWithEnv:
-    """active_env が set されている場合の合成（ADR-0003 §fresh_qgis ルール）。"""
+    """active_env が set されている場合の合成。args は後ろに足し、env は marker が勝つ。"""
 
     def test_env_args_plus_marker_args_appends(self) -> None:
         env = EnvironmentSpec(
@@ -159,13 +159,13 @@ class TestResolveFreshQgisSpawnWithEnv:
         cmd, qgis_bin, args, env_vars = _resolve_fresh_qgis_spawn(
             config,  # type: ignore[arg-type]
             env,
-            extra_args=["--clean-canvas"],
+            extra_args=["--nocustomization"],
             extra_env={},
         )
         assert cmd is None
         assert qgis_bin == "env-qgis.exe"
-        # ADR-0003: env.qgis_args + extra_args を append
-        assert args == ["--profile=auth", "--clean-canvas"]
+        # env.qgis_args + extra_args を append
+        assert args == ["--profile=auth", "--nocustomization"]
 
     def test_env_table_merged_with_extra_env(self) -> None:
         """``env`` table の shallow merge: 同一キーは fresh_qgis(env=) 優先。"""
@@ -198,10 +198,10 @@ class TestResolveFreshQgisSpawnWithEnv:
         cmd, qgis_bin, args, env_vars = _resolve_fresh_qgis_spawn(
             config,  # type: ignore[arg-type]
             env,
-            extra_args=["--clean-canvas"],
+            extra_args=["--nocustomization"],
             extra_env={},
         )
-        assert cmd == ["launcher.bat", "--config", "e2e", "--clean-canvas"]
+        assert cmd == ["launcher.bat", "--config", "e2e", "--nocustomization"]
         assert qgis_bin is None
         assert args == []
 
@@ -232,7 +232,7 @@ class TestFreshQgisMarkerRegistration:
                 """
                 import pytest
 
-                @pytest.mark.fresh_qgis(args=["--clean-canvas"])
+                @pytest.mark.fresh_qgis(args=["--nocustomization"])
                 def test_x():
                     pass
                 """
@@ -243,7 +243,7 @@ class TestFreshQgisMarkerRegistration:
 
 
 # ============================================================
-# _fresh_label（#13）
+# _fresh_label
 # ============================================================
 
 

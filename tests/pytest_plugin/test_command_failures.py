@@ -137,7 +137,7 @@ def test_timeout_s_is_passed_on(connect: Any) -> None:
 
 
 def test_wait_for_signal_waits_longer_than_the_signal(connect: Any) -> None:
-    """60 秒待つよう頼んでも、応答を 30 秒で諦めていた。"""
+    """signal を 60 秒待つよう頼んだら、応答もそれより長く待つ。"""
     qgis, inner = connect({"fired": True})
     qgis.wait_for_signal({"object_name": "l"}, "done", timeout_s=60)
     [(_, params, timeout_s)] = inner.calls
@@ -146,7 +146,7 @@ def test_wait_for_signal_waits_longer_than_the_signal(connect: Any) -> None:
 
 
 def test_images_overwrite_an_existing_file(connect: Any) -> None:
-    """同じ場所へ撮り直すテストは、これまでどおり動く。"""
+    """同じ場所へ撮り直せるように、いつも上書きを許す。"""
     qgis, inner = connect({"success": True})
     qgis.screenshot(output_path="C:/a.png")
     qgis.render_map(output_path="C:/a.png")

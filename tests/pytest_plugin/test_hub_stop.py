@@ -1,7 +1,7 @@
-"""pytest が起こした Hub の片付け（#14）。
+"""pytest が起こした Hub の片付け。
 
 Windows では Hub を ``python-qgis-ltr.bat`` で起こすので、``Popen`` が握るのは
-``cmd.exe`` で、Hub の python はその子になる。``terminate()`` では Hub が残っていた。
+``cmd.exe`` で、Hub の python はその子になる。``terminate()`` だけでは Hub が残る。
 実プロセスは使わず、``subprocess.run`` とポートの確認を差し替えて手順を確かめる。
 """
 

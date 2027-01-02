@@ -60,7 +60,7 @@ def resolve_qgis_command(config: pytest.Config) -> list[str]:
 
     空 list を返したら未設定（呼び出し側は `qgis_bin + qgis_args` 経路に進む）。
 
-    後方互換のため env spec を見ない。env spec 込みで解決したい場合は
+    env spec は見ない。env spec 込みで解決したい場合は
     ``resolve_qgis_command_with_env`` を使う。
     """
     cli_val = config.getoption("qgis_command", default=None)
@@ -80,9 +80,9 @@ def resolve_qgis_command(config: pytest.Config) -> list[str]:
 def resolve_qgis_command_with_env(
     config: pytest.Config, active_env: EnvironmentSpec | None
 ) -> list[str]:
-    """`qgis_command` を CLI > env > env_spec > ini で解決（ADR-0003）。
+    """`qgis_command` を CLI > env > env_spec > ini で解決。
 
-    既存の ``resolve_qgis_command`` に env spec の値を挟んだ拡張。CLI / env が
+    ``resolve_qgis_command`` に env spec の値を挟んだもの。CLI / env が
     未指定で env spec が ``qgis_command`` を持っていればそれを使う。
     """
     cli_val = config.getoption("qgis_command", default=None)
@@ -104,7 +104,7 @@ def resolve_qgis_command_with_env(
 def resolve_qgis_args_with_env(
     config: pytest.Config, active_env: EnvironmentSpec | None
 ) -> list[str]:
-    """`qgis_args` を CLI > env > env_spec > ini で解決（ADR-0003）。
+    """`qgis_args` を CLI > env > env_spec > ini で解決。
 
     ``--qgis-args=""`` と env の ``qgis_args = []`` は、「引数なしで起こす」（ini の値を
     使わない）。空の環境変数は、設定していないのと同じ。

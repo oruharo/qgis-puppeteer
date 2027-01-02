@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 
 def _leftover_items(item: pytest.Item) -> tuple[list[str], list[str]] | None:
-    """残った状態を見るテストなら ``(失敗の項目, 警告の項目)``（#28）。
+    """残った状態を見るテストなら ``(失敗の項目, 警告の項目)``。
 
     dev モード、項目を選んでいない、``fresh_qgis``（その QGIS は捨てる）のテストは
     見ない。
@@ -45,7 +45,7 @@ def _read_leftover_state(client: Any, items: list[str], target: Target) -> dict[
 
 
 def take_leftover_baseline(item: pytest.Item, client: Any) -> None:
-    """テストの始めの状態を、QGIS ごとに読んでおく（#28）。読めない QGIS は見ない。"""
+    """テストの始めの状態を、QGIS ごとに読んでおく。読めない QGIS は見ない。"""
     items = _leftover_items(item)
     if items is None or client is None:
         return
@@ -112,13 +112,13 @@ def _warn_leftover_unreadable(item: pytest.Item, when: str, exc: BaseException) 
 
 @pytest.fixture(autouse=True)
 def _qgis_leftover_check(request: pytest.FixtureRequest) -> Iterator[None]:
-    """fixture の後片付けが終わったあとに、残った状態を見る（#28）。
+    """fixture の後片付けが終わったあとに、残った状態を見る。
 
     plugin の autouse fixture は最初に準備され、最後に片付けられるので、ここの後半は
     ほかの function の fixture の後片付けのあとに走る。始め（call の直前）に無かった
     のに残ったものを、``qgis_leftover_fail`` の項目ならエラー（teardown）、
     ``qgis_leftover_warn`` の項目なら警告にする。``qgis_leftover_expected`` の印の
-    項目は知らせず、印を付けたのに残らなかったら警告にする（#31）。
+    項目は知らせず、印を付けたのに残らなかったら警告にする。
     """
     yield
     item = request.node

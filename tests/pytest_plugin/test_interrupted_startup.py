@@ -1,7 +1,7 @@
 """起動を待つ間に止められても、QGIS と Hub を残さない。
 
-Ctrl+C（``KeyboardInterrupt``）や Hub の切断は時間切れではないので、前はそのまま
-抜けて、起こしたばかりのプロセスが残っていた。QGIS の代わりに、眠るだけの Python を
+Ctrl+C（``KeyboardInterrupt``）や Hub の切断は時間切れではないので、時間切れの
+後片付けだけでは、起こしたばかりのプロセスが残る。QGIS の代わりに、眠るだけの Python を
 本当に起こして確かめる（残っても、各テストの終わりに必ず止める）。
 """
 
@@ -97,7 +97,7 @@ class TestSpawnQgis:
         def _interrupt(*_args: Any) -> int:
             raise KeyboardInterrupt
 
-        monkeypatch.setattr(spawn, "_registered_pid", _interrupt)
+        monkeypatch.setattr(spawn, "_registered_info", _interrupt)
         with pytest.raises(KeyboardInterrupt), _spawn(client):
             pass
         assert procs[0].poll() is not None
@@ -208,7 +208,7 @@ def test_a_restarted_qgis_with_the_same_label_is_watched_again(
     """起こし直した QGIS が落ちたら気づけるよう、同じ label の「止めた」印は外す。"""
     monkeypatch.setattr(spawn, "_stopped_instances", set())
     monkeypatch.setattr(spawn, "_wait_for_worker_by_token", lambda *_a, **_k: "w-2")
-    monkeypatch.setattr(spawn, "_registered_pid", lambda *_a, **_k: None)
+    monkeypatch.setattr(spawn, "_registered_info", lambda *_a, **_k: None)
     monkeypatch.setattr(
         spawn, "_shutdown_worker_best_effort", lambda proc, **_k: (proc.kill(), proc.wait())
     )

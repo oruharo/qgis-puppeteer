@@ -1,4 +1,4 @@
-"""diagnostic bundle 出力ロジックの単体テスト（ADR-0002 §13、B4）。
+"""diagnostic bundle 出力ロジックの単体テスト。
 
 実 QGIS / Hub に依存せず、fake client / fake item で `_build_diag_meta` と
 ``dump_diagnostic_bundle`` の動作を検証する。``_drain_pipe_to_list`` の
@@ -40,7 +40,7 @@ class _FakeInstance:
 
 class _FakeAutomationClient:
     """``screenshot`` / ``snapshot_ui`` / ``list_instances`` / ``get_recorder`` だけ
-    実装したスタブ。recorder は B5a 以降の actions.jsonl 出力に必要。
+    実装したスタブ。recorder は actions.jsonl の出力に必要。
     """
 
     def __init__(self) -> None:
@@ -439,7 +439,7 @@ class TestDumpDiagnosticBundle:
 
 
 # ============================================================
-# B5a: actions.jsonl 出力の検証
+# actions.jsonl 出力の検証
 # ============================================================
 
 
@@ -507,7 +507,7 @@ class TestActionsJsonlDump:
         assert rec1["step_path"] == []
         assert rec1["error"] == {"type": "RuntimeError", "message": "worker dead"}
         assert rec1["result"] is None
-        # schema_version は両方 2（B5b 以降）
+        # schema_version は両方 2
         assert rec0["schema_version"] == 2 == rec1["schema_version"]
 
     def test_actions_jsonl_empty_when_no_records(self, tmp_path: Path) -> None:
@@ -523,7 +523,7 @@ class TestActionsJsonlDump:
         assert actions_path.read_text(encoding="utf-8") == ""
 
     def test_no_actions_jsonl_when_recorder_not_attached(self, tmp_path: Path) -> None:
-        """既存テスト（recorder 未対応 client）との互換性: actions.jsonl は出ない。"""
+        """recorder の付いていない client なら、actions.jsonl は出ない。"""
         config = _FakeConfig(
             ini={
                 "qgis_bin": "qgis-bin.exe",
@@ -549,13 +549,13 @@ class TestActionsJsonlDump:
 
 
 # ============================================================
-# B5b: per-action screenshots dir rename
+# per-action screenshots dir rename
 # ============================================================
 
 
-class TestB5bScreenshotsRename:
+class TestScreenshotsRename:
     """``recorder.screenshot_dir`` 配下の pending PNG が失敗時に
-    ``<bundle>/screenshots/`` に rename される（ADR-0002 §13.1）。"""
+    ``<bundle>/screenshots/`` に rename される。"""
 
     def _setup(
         self, tmp_path: Path, *, with_pending: bool
@@ -660,14 +660,14 @@ class TestB5bScreenshotsRename:
 
 
 # ============================================================
-# ADR-0004 Phase 2: spawn stdout/stderr in diagnostic bundle
+# spawn stdout/stderr in diagnostic bundle
 # ============================================================
 
 
 class TestSpawnLogsInBundle:
     """``fresh_qgis`` で spawn 中の worker の captured stdout/stderr が、失敗時の
     diagnostic bundle に ``spawn_stdout.log`` / ``spawn_stderr.log`` として書き出される
-    （ADR-0004 Phase 2）。
+    。
     """
 
     def _setup_with_active_worker(
@@ -754,7 +754,7 @@ class TestSpawnLogsInBundle:
 
 
 class TestBundleQgisMessages:
-    """#5: Worker が記録した QgsMessageLog を qgis_messages.jsonl に出す。"""
+    """Worker が記録した QgsMessageLog を qgis_messages.jsonl に出す。"""
 
     def test_messages_are_written_as_jsonl(self, tmp_path: Path) -> None:
         class _Client(_FakeAutomationClient):

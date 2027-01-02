@@ -1,6 +1,6 @@
 """Web-first assertions（Playwright 流の retry 内蔵 assertion）。
 
-ADR-0002 §12 で計画されていた `expect(locator).to_*` を提供する。
+`expect(locator).to_*` を提供する。画面の変化は操作の少しあとに来るので、
 通常の `assert locator.is_visible()` は 1-shot で flaky だが、
 ``expect(locator).to_be_visible()`` は内部で poll して条件を満たすまで待つ
 （既定 5s × 250ms 間隔、`Locator.auto-wait` と同じ周期）。
@@ -57,7 +57,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("pytest_qgis_puppeteer.expect")
 
-# Locator と揃える（ADR-0002 §8.3 推奨値）
+# Locator と揃える
 _DEFAULT_TIMEOUT_S = 5.0
 _DEFAULT_POLL_INTERVAL_S = 0.25
 
@@ -179,7 +179,7 @@ class _LocatorAssertions:
         self._poll("checked", lambda v: v is True, "to_be_checked", True, timeout_s)
 
     def to_have_row_count(self, count: int, *, timeout_s: float | None = None) -> None:
-        """表・ツリー・リストの行の数が ``count`` になるまで poll（#36）。
+        """表・ツリー・リストの行の数が ``count`` になるまで poll。
 
         全体の行の数を見る（snapshot の 100 行の上限は効かない）。
         ツリーは一番上の段の行の数。
@@ -187,13 +187,13 @@ class _LocatorAssertions:
         self._poll("row_count", lambda v: v == count, "to_have_row_count", count, timeout_s)
 
     def to_have_count(self, count: int, *, timeout_s: float | None = None) -> None:
-        """selector に当たる**見えている** widget の数が ``count`` になるまで poll（#35）。
+        """selector に当たる**見えている** widget の数が ``count`` になるまで poll。
 
         ``to_have_count(0)`` で「1 つも無い」（窓が全部閉じた、など）を待てる。ほかの
         ``to_*`` と違い、複数に当たる selector でもよい（数えるのが目的なので）。
         ``index`` は無視する。閉じたがまだ消えていない窓のような、見えていない widget は
         数えない（数えるなら ``attr={"visible": False}`` などで明示する）。待たずに今の数を
-        読むなら ``locator.count()``（#41。これを繰り返し呼ぶ）。
+        読むなら ``locator.count()``（これを繰り返し呼ぶ）。
         """
         self._poll("count", lambda v: v == count, "to_have_count", count, timeout_s)
 

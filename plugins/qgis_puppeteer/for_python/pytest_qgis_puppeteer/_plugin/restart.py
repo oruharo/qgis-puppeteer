@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 def wants_session_restart(config: pytest.Config, item: pytest.Item, *, fresh: bool) -> bool:
-    """``@pytest.mark.qgis_restart_before`` で、このテストの前に起こし直すか（#19）。
+    """``@pytest.mark.qgis_restart_before`` で、このテストの前に起こし直すか。
 
     ``fresh_qgis`` のテストは session の QGIS を使わないので起こし直さない。
     """
@@ -26,7 +26,7 @@ def wants_session_restart(config: pytest.Config, item: pytest.Item, *, fresh: bo
 def restart_session_qgis(
     config: pytest.Config, session: Any, nodeid: str, *, reason: str = "prior test failed"
 ) -> None:
-    """失敗の後、session の QGIS を起こし直す（#11）。
+    """失敗の後、session の QGIS を起こし直す。
 
     起こし直せなければ flag を残す（次に ``qgis`` を使うテストでもう一度試す）。
     ``session`` が `SessionQgis` でない（dev モード、または ``qgis_process`` を
@@ -35,9 +35,10 @@ def restart_session_qgis(
     if not isinstance(session, SessionQgis):
         setattr(config, CONFIG_ATTR_RESTART_SESSION_QGIS, False)
         logger.warning(
-            "qgis_auto_fresh_after_failure = session has no effect: the session QGIS "
-            "is not one this plugin started (dev mode, %s=1, or an overridden "
-            "qgis_process fixture), so it is not restarted",
+            "The session QGIS is not restarted before %s (%s): this plugin did not start "
+            "it (dev mode, %s=1, or an overridden qgis_process fixture)",
+            nodeid,
+            reason,
             ENV_DEV_MODE,
         )
         return
@@ -49,7 +50,7 @@ def restart_session_qgis(
 def resolve_auto_fresh_after_failure(config: pytest.Config) -> str | None:
     """``qgis_auto_fresh_after_failure`` ini を解釈する。
 
-    - ``"session"`` → ``"session"``：session の QGIS を起こし直す（#11）
+    - ``"session"`` → ``"session"``：session の QGIS を起こし直す
     - truthy（"true"/"yes"/"1"/"on"）→ ``"test"``：次の 1 本を fresh_qgis にする
     - falsy（既定の "false"/"no"/"0"/"off"）→ None：何もしない（QGIS の起動は重いので
       opt-in）

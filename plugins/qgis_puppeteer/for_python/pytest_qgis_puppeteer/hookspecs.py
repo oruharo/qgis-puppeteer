@@ -9,7 +9,7 @@ import pytest
 
 @pytest.hookspec
 def pytest_qgis_before_spawn(config: pytest.Config, kind: str) -> dict[str, Any] | None:
-    """pytest が QGIS を起こす直前に呼ばれる（#29）。
+    """pytest が QGIS を起こす直前に呼ばれる。
 
     起動のたびに準備が要るもの（新しい QGIS のプロファイルを一時フォルダに作る、
     など）をここで済ませ、その起動だけに足す起動の引数と環境変数を返す::
@@ -45,7 +45,7 @@ def pytest_qgis_before_spawn(config: pytest.Config, kind: str) -> dict[str, Any]
 def pytest_qgis_ready(
     config: pytest.Config, client: Any, instance_id: str | None, kind: str
 ) -> None:
-    """QGIS を起こしたあと、起動の間のメッセージを取る前に呼ばれる（#19）。
+    """QGIS を起こしたあと、起動の間のメッセージを取る前に呼ばれる。
 
     ホストの準備（プロジェクトを開いたあとに出るログイン画面を済ませる、
     起こし直しの前にデータベースを戻した後の確認、など）をここで済ませると、

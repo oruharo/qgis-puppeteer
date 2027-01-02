@@ -1,12 +1,10 @@
-"""ADR-0002 §11 Locator 抽象（Playwright 流）。
+"""Locator 抽象（Playwright 流）。
 
-selector dict を毎回 API に渡すスタイルから、`Locator` オブジェクトに
-カプセル化するスタイルへ移行するための薄い層。Locator 自体は state を持たず、
-操作のたびに内部で selector を Worker 側に再投入するので、QGIS 側の再描画で
-widget pointer が無効化されても影響を受けない（§11.1 stale widget pointer
-問題の構造的回避）。
+selector dict を `Locator` オブジェクトにカプセル化する薄い層。Locator 自体は
+state を持たず、操作のたびに内部で selector を Worker 側に再投入するので、
+QGIS 側で画面が作り直されて widget pointer が無効化されても影響を受けない。
 
-## 提供メソッド（ADR-0002 §11.2）
+## 提供メソッド
 
 | メソッド | 用途 |
 |---|---|
@@ -14,13 +12,13 @@ widget pointer が無効化されても影響を受けない（§11.1 stale widg
 | `fill(value)` | 入力系（LineEdit / TextEdit / SpinBox 等）。人の操作の段 |
 | `select(value)` | ComboBox / Tab / 表・ツリー・リストの行。人の操作の段 |
 | `check() / uncheck()` | CheckBox / RadioButton / 行のチェック。人の操作の段 |
-| `set_value(value)` | プログラムから値を入れる。前提を作る状況作りの段（ADR-0007） |
+| `set_value(value)` | プログラムから値を入れる。前提を作る状況作りの段 |
 | `get_text() / get_value()` | 現在値の取得（wait なし） |
 | `is_visible() / is_enabled() / exists()` | 即時状態チェック（wait なし） |
 | `count()` | 当たる見えている widget の数（wait なし） |
 | `snapshot()` | 配下のウィジェットツリー取得（wait なし） |
 
-## auto-wait（ADR-0002 §8.3）
+## auto-wait
 
 `click` / `fill` / `select` / `check` / `uncheck` / `set_value` は実行前に
 `qgis_inspect_widget` を操作の名前付きで poll し、その操作の条件が揃うまで待つ
@@ -32,7 +30,7 @@ timeout 時は `WidgetNotActionableError` を上げる。例外には最後の
 actionability 結果が `last_check` 属性で残るので、テスト失敗時に
 「どの項目で落ちたか」を診断バンドルに出せる。
 
-Worker も操作の直前に同じ判断で確かめ、人にできない操作は断る（ADR-0007 D2）。
+Worker も操作の直前に同じ判断で確かめ、人にできない操作は断る。
 待ち終えてから操作までの間に状態が変わって、待てば直る理由（見えない・覆われている・
 押す点が重なっている など。`qgis_puppeteer.errors.RETRYABLE_ERRORS`）で断られたら、
 timeout まで待ち直して試す。時間切れなら最後の `WidgetOperationError` を上げる。
@@ -65,8 +63,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("pytest_qgis_puppeteer.locator")
 
 
-# poll 間隔は ADR-0002 §8.3 の推奨値 250ms（RTT 中央値より十分長く CPU 負荷も
-# 抑えられる）。default_timeout は §8.3 表の 5s に揃える。
+# poll 間隔の 250ms は、RTT 中央値より十分長く、問い合わせが重ならない。
 _DEFAULT_TIMEOUT_S = 5.0
 _DEFAULT_POLL_INTERVAL_S = 0.25
 
@@ -106,7 +103,7 @@ def _partly_done(details: dict[str, Any]) -> bool:
 
 
 class Locator:
-    """ADR-0002 §11 Locator。selector を保持して操作のたびに再解決する。
+    """selector を保持し、操作のたびに再解決する。
 
     `E2EAutomationClient.locator(selector)` から生成する。直接 `__init__`
     を呼んでもよいが、通常はクライアント経由が推奨。
@@ -120,8 +117,7 @@ class Locator:
         ``form = qgis.locator({"object_name": "login_form"})`` のような親 Locator
         を作った後、``form.locator({"object_name": "username"})`` で子 Locator を
         作ると、操作時に ``_scope_chain`` 経由で「親 widget 内で子 selector を
-        探す」セマンティクスになる。Worker 側でも同 selector 仕様を解釈する
-        （ADR-0002 §8 / Roadmap "Locator chain"）。
+        探す」セマンティクスになる。同じ名前の widget が別の窓にあっても迷わない。
     """
 
     def __init__(
@@ -141,7 +137,7 @@ class Locator:
         self._instance = instance
         self._default_timeout_s = default_timeout_s
         self._poll_interval_s = poll_interval_s
-        # ADR-0002 §8.3 stable check: 直前 2 回 ``qgis_inspect_widget`` の geometry
+        # stable check: 直前 2 回 ``qgis_inspect_widget`` の geometry
         # が一致するまで待つ（アニメ中操作の吸収）。opt-in なのは普通の widget では
         # 1 回目で stable な前提で、無駄に 1 RTT 増やしたくないため。
         self._stable = bool(stable)
@@ -203,21 +199,21 @@ class Locator:
         ``editable`` は要求しない。表示専用 (readOnly な) widget でも click は
         可能なため。
 
-        ``wait=False`` は click を QGIS 側に積んですぐ返す（#21）。押すと
+        ``wait=False`` は click を QGIS 側に積んですぐ返す。押すと
         ``exec()`` の確認を出すボタンは、確認が閉じるまで click が返らないので、
         dialog handler（``action="button"``）と組み合わせる。他の操作の
         ``wait`` も同じ意味。
 
         ``kind="right"`` は右クリック、``cell`` は表・ツリー・リストの行
-        （``{"row": N}`` か ``{"text": セルの文字, "column": 見出し}``、#24。ツリーの
-        子の行は ``{"path": ["グループ", "レイヤ"]}``、#30）。
+        （``{"row": N}`` か ``{"text": セルの文字, "column": 見出し}``。ツリーの
+        子の行は ``{"path": ["グループ", "レイヤ"]}``）。
         ダブルクリックは :meth:`dblclick`。
 
         既定の左クリックは部品自身の ``click()`` で押す（コンボは一覧を開くだけ。
         項目を選ぶのは :meth:`select`）。``click()`` を持たない独自の部品は、人と同じく
         中心へのマウスで押す（その点に別の部品が重なっていれば ``point_covered``）。
 
-        押せなければ ``WidgetOperationError``（#23）。
+        押せなければ ``WidgetOperationError``。
         """
         return self._act(
             lambda: self._client.click_widget(
@@ -237,7 +233,7 @@ class Locator:
         """actionable になるまで待ってからダブルクリック（``click(kind="double")``）。
 
         表・ツリーなら ``cell`` で行を指す。最初の押しで行が選ばれ、
-        ``doubleClicked`` / ``cellDoubleClicked`` が出る（#24）。
+        ``doubleClicked`` / ``cellDoubleClicked`` が出る。
         """
         return self.click(timeout_s=timeout_s, wait=wait, kind="double", cell=cell)
 
@@ -250,7 +246,7 @@ class Locator:
         role: str | int = "display",
         timeout_s: float | None = None,
     ) -> dict[str, Any]:
-        """見えるまで待ってから、表・ツリー・リストの行を上限なしに読む（#36）。
+        """見えるまで待ってから、表・ツリー・リストの行を上限なしに読む。
 
         snapshot は 100 行で打ち切るので、大きな表（属性テーブルなど）の中身はこれで読む::
 
@@ -289,7 +285,7 @@ class Locator:
         )
 
     def close(self, *, timeout_s: float | None = None, wait: bool = True) -> dict[str, Any]:
-        """actionable になるまで待ってから、この widget の窓を × と同じく閉じる（#34）。
+        """actionable になるまで待ってから、この widget の窓を × と同じく閉じる。
 
         ``closeEvent`` が走る（``QDialog`` なら ``reject()`` 相当）。閉じるのを断った窓は
         戻り値が ``closed: False``。閉じるときに確認を出す窓は ``wait=False``::
@@ -313,7 +309,7 @@ class Locator:
         verify: bool = True,
         commit: bool = True,
     ) -> dict[str, Any]:
-        """人と同じく入力欄に打ち、欄を離れる（ADR-0007 D1 の人の操作の段、D4）。
+        """人と同じく入力欄に打ち、欄を離れる（人の操作の段）。
 
         入力欄・スピンボックス・日付・時刻・``QgsFileWidget`` が相手。見えて、モーダルに
         覆われず、有効で、読み取り専用でなくなるまで待つ。ほかの部品は
@@ -322,13 +318,14 @@ class Locator:
 
         人が欄を押して全体を選んで打ち、欄を離れたのと同じ合図が出る（``textEdited``、
         離れたときの ``editingFinished``。``keyboardTracking`` が off のスピンボックスにも
-        値が入る）。Playwright の ``fill`` と違い、既定で欄を離れる。``commit=False`` は
+        値が入る）。Playwright の ``fill`` と違い、既定で欄を離れる。Qt では、欄を離れた
+        ときに動く処理が多いため。``commit=False`` は
         欄に残る（補完の候補を見る、``press("Enter")`` で確定する など）。離れるには
         :meth:`blur`。途中の入力（validator が「途中」と見る文字）は
         ``input_not_acceptable``、表示の書式で表せない日付などは ``no_user_path``。
 
         入れたあとに値を読み直し、頼んだ値と違えば（validator が受け付けない、
-        ``maxLength`` で切れた）``WidgetOperationError``（#23）。``verify=False`` で比べない。
+        ``maxLength`` で切れた）``WidgetOperationError``。``verify=False`` で比べない。
         ``commit=False`` で読み直すのは欄の文字。
         ほかの値の操作（``select`` / ``check`` / ``uncheck`` / ``set_value``）も同じ。
         """
@@ -353,7 +350,7 @@ class Locator:
         timeout_s: float | None = None,
         wait: bool = True,
     ) -> dict[str, Any]:
-        """この部品でキーを押す（ADR-0007 D6 の生の入力の段。Playwright の ``press``）。
+        """この部品でキーを押す（生の入力の段。Playwright の ``press``）。
 
         人と同じく、まずこの部品を押して窓をアクティブにし、フォーカスを移してから、
         フォーカスのある部品にキーを送る（press と release）。見えて、モーダルに覆われず、
@@ -401,7 +398,7 @@ class Locator:
         )
 
     def blur(self, *, timeout_s: float | None = None) -> dict[str, Any]:
-        """欄を離れる（``fill(commit=False)`` のあと、ADR-0007 D4）。
+        """欄を離れる（``fill(commit=False)`` のあと）。
 
         :meth:`fill` の確定と同じく、補完の一覧を閉じてから離れる。フォーカスがこの部品の
         中に無ければ何もしない（戻り値の ``left`` が False）。途中の入力なら
@@ -559,7 +556,7 @@ class Locator:
         return self._read_now("enabled") is True
 
     def count(self) -> int:
-        """selector に当たる**見えている** widget の数を、待たずに 1 回だけ数える（#41）。
+        """selector に当たる**見えている** widget の数を、待たずに 1 回だけ数える。
 
         当たらなければ 0。2 件以上でも曖昧さのエラーにしない（数えるのが目的なので）。親の
         Locator や ``root_object_name`` が複数に当たったときは、どの中を数えるか決まらないので
@@ -648,7 +645,7 @@ class Locator:
         """``operation`` ができるまで待って ``call`` を呼ぶ。待てば直る理由で断られたら試し直す。
 
         Worker は操作の直前に確かめ直すので、待ち終えてから呼ぶまでの間に状態が
-        変わると断られる（ADR-0007 D2.5）。理由が ``RETRYABLE_ERRORS`` なら、残りの
+        変わると断られる。理由が ``RETRYABLE_ERRORS`` なら、残りの
         時間で待ち直してもう一度呼ぶ。直らない理由と時間切れ、途中まで実行されたもの
         （:func:`_partly_done`）は、その ``WidgetOperationError`` をそのまま上げる。
         """
@@ -679,14 +676,15 @@ class Locator:
     ) -> dict[str, Any]:
         """``operation`` で `actionable=True` になるまで poll。timeout 時は例外。
 
-        最初の 1 回は即時評価（既に actionable なら 0 RTT で返す、§8.3）。
+        最初の 1 回は待たずに確かめる（既に actionable なら 1 RTT で返す）。
 
-        複数の widget に当たったら、待たずに :class:`SelectorAmbiguousError`（ADR-0002 §8.2
-        strict mode）。
+        複数の widget に当たったら、待たずに :class:`SelectorAmbiguousError`。黙って先頭を
+        選ぶと、別の widget を操作するため。
 
-        何を待つかは Worker が ``operation`` ごとに決める（Worker が操作の直前に確かめる
-        のと同じ条件、ADR-0007 D2.4）。値の操作は読み取り専用でないことも、``set_value``
-        は見えることを要らない（D5）。
+        何を待つかは Worker が ``operation`` ごとに決める。Worker が操作の直前に確かめる
+        のと同じ条件なので、待つ側と断る側の判断が食い違わない。値の操作は読み取り専用で
+        ないことも要る。``set_value`` は、開いていないタブの欄にも前提の値を入れられるように、
+        見えることを要らない。
         """
         effective_timeout = self._default_timeout_s if timeout_s is None else float(timeout_s)
         deadline = Deadline(effective_timeout)
@@ -702,7 +700,7 @@ class Locator:
                 return False
             if not self._stable:
                 return True
-            # ADR-0002 §8.3 stable check: 直前 1 回と geometry が一致したら ready。
+            # stable check: 直前 1 回と geometry が一致したら ready。
             # 初回は prev_geometry=None なので必ず False を返し、最低 2 RTT で
             # アニメ中の widget を吸収する。
             cur_geometry = result.get("geometry")

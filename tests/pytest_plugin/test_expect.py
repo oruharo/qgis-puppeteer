@@ -1,4 +1,4 @@
-"""ADR-0002 §12 web-first assertions の単体テスト。
+"""web-first assertions の単体テスト。
 
 `expect(locator).to_*` が:
 - 条件を満たすまで poll し、満たせば return
@@ -495,7 +495,7 @@ class TestToBeCheckedCell:
 
 
 # ============================================================
-# to_have_count（#35）
+# to_have_count
 # ============================================================
 
 
@@ -525,7 +525,7 @@ class TestToHaveCount:
 
 
 class TestToHaveRowCount:
-    """#36"""
+    """行の数が合うまで待つ。"""
 
     def test_waits_for_the_row_count(self) -> None:
         states = [_act_result(row_count=100), _act_result(row_count=2500)]
@@ -535,7 +535,7 @@ class TestToHaveRowCount:
 
 
 class TestLocatorReadRows:
-    """#36: 見えるまで待ち（無効でもよい）、client の read_rows に渡す。"""
+    """見えるまで待ち（無効でもよい）、client の read_rows に渡す。"""
 
     def test_waits_until_visible_then_reads(self) -> None:
         class Client(_FakeClient):

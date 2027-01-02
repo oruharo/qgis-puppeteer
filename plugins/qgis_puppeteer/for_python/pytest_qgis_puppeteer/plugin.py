@@ -1,9 +1,9 @@
 """pytest-qgis-puppeteer の pytest plugin。
 
-ADR-0002 に従い、pytest session が **Hub subprocess を所有** し、QGIS を
-`qgis_bin` で指定された実行ファイル経由で spawn する構成。QGIS 内の
-QGIS Puppeteer プラグインは `QPUPPETEER_HUB_FILE` env（pytest の Hub の Hub ファイル）
-を見て、自前で Hub を spawn せずその Hub につなぐ（ADR-0001 §6）。
+pytest session が **Hub subprocess を所有** し、QGIS を `qgis_bin` で指定された
+実行ファイル経由で spawn する構成。QGIS 内の QGIS Puppeteer プラグインは
+`QPUPPETEER_HUB_FILE` env（pytest の Hub の Hub ファイル）を見て、自前で Hub を
+spawn せずその Hub につなぐ。テストの QGIS が、ふだん使う QGIS と混ざらない。
 
 ## 設定の優先順位
 

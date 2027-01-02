@@ -55,7 +55,7 @@ def resolve_diag_capture_screenshots(config: pytest.Config) -> bool:
 
 
 def pending_screenshot_dir(config: pytest.Config, node: pytest.Item) -> Path:
-    """B5b: per-action screenshot の pending dir を作る。
+    """per-action screenshot の pending dir を作る。
 
     ``<diag_root>/_pending/<safe_nodeid>_<ts>``。失敗時は同じ disk volume に置かれる
     ``<diag_root>/<bundle_dir>/screenshots`` へ rename される（atomic）。
@@ -99,7 +99,7 @@ def _build_diag_meta(
 ) -> dict[str, Any]:
     """diagnostic bundle の meta.json 内容を組み立てる（pure 関数）。
 
-    ADR-0002 §13 の meta.json 仕様に準拠:
+    集めた資料がどのテスト・環境・QGIS のものかを、機械でも読める形で残す:
 
     - test 識別: nodeid / safe_name / timestamp
     - environment: env_name / qgis_bin / qgis_args / qgis_command 解決値
@@ -173,9 +173,8 @@ def _dump_qgis_state(
         )
 
     def get_recent_exceptions() -> None:
-        # ADR-0002 §17 / Roadmap "Qt 未捕捉例外"。makereport が pass→fail 格上げした
-        # 場合の証拠物件。失敗オリジナルが Qt slot 例外のとき、longrepr に同じ内容を
-        # 入れているが bundle にも独立 file として残す。
+        # makereport が未捕捉例外で pass→fail 格上げしたときは、longrepr にも同じ内容が
+        # 入るが、bundle にも独立 file として残す。
         excs = client.get_recent_exceptions(**options)
         if excs:
             (folder / "uncaught_exceptions.json").write_text(
@@ -183,7 +182,7 @@ def _dump_qgis_state(
             )
 
     def get_recent_messages() -> None:
-        # #5 / ロードマップ B5c。判定を有効にしていなくても出す。判定が有効なら call
+        # 判定を有効にしていなくても出す。判定が有効なら call
         # 直前に消去しているので call 中のもの、無効なら QGIS の起動（プラグインの
         # 読み込み）以降の直近の分（リングバッファ）。
         messages = read_messages(client, target)
@@ -212,7 +211,7 @@ def dump_diagnostic_bundle(
 ) -> None:
     """失敗テストの Worker 状態 + メタ情報を diag dir に dump（best-effort）。
 
-    出力ファイル（ADR-0002 §13）:
+    出力ファイル:
 
     - ``screenshot.png``: マップキャンバスの画像（``qgis_screenshot``）。
       メインウィンドウやダイアログは写らない
@@ -221,8 +220,8 @@ def dump_diagnostic_bundle(
     - ``meta.json``: nodeid / env / qgis_bin / exception / instances 等
     - ``traceback.txt``: pytest report.longrepr のテキスト形
     - ``hub_stdout.log`` / ``hub_stderr.log``: Hub プロセスの直近出力
-    - ``qgis_messages.jsonl``: #5。Worker が記録した QgsMessageLog のメッセージ
-    - ``actions.jsonl``: B5a 追加。test 中の各 Worker call の timeline
+    - ``qgis_messages.jsonl``: Worker が記録した QgsMessageLog のメッセージ
+    - ``actions.jsonl``: test 中の各 Worker call の timeline
       （schema_version=1。``ts`` / ``command`` / ``params`` / ``result`` /
       ``error`` / ``duration_ms`` / ``step_path`` / ``instance``）
 
@@ -243,7 +242,7 @@ def dump_diagnostic_bundle(
     secrets = secrets or Secrets()
     mask = secrets.mask
     diag_root = Path(item.config.getini("qgis_diag_dir") or DEFAULT_DIAG_DIR)
-    # ADR-0003 Phase 1: artifacts を env 別に分離（outputs/<env_name>/diagnostics/...）
+    # artifacts を env 別に分離（outputs/<env_name>/diagnostics/...）
     active_env = get_active_env(item.config)
     if active_env is not None:
         diag_root = diag_root.parent / active_env.name / diag_root.name
@@ -335,11 +334,10 @@ def dump_diagnostic_bundle(
         except Exception:  # noqa: BLE001
             logger.warning("%s failed during diagnostic dump", filename, exc_info=True)
 
-    # ADR-0004 Phase 2: fresh_qgis で spawn 中の worker の captured stdout/stderr。
+    # fresh_qgis で spawn 中の worker の captured stdout/stderr。
     # active dict に worker が居るのは「test 中に fresh_qgis で立てて、まだ
     # ``spawn_qgis()`` の with を抜けていない」状態。register timeout 等で setup phase
-    # 失敗のケースは worker reference が無いので skip（今後 spawn 内例外への attach は
-    # 別タスクで検討）。
+    # 失敗のケースは worker reference が無いので skip。
     active_fresh: dict[str, Any] | None = getattr(
         item.config, CONFIG_ATTR_ACTIVE_FRESH_WORKERS, None
     )
@@ -347,7 +345,7 @@ def dump_diagnostic_bundle(
         worker = active_fresh.get(item.nodeid)
         if worker is not None:
             try:
-                # どの QGIS で動いたか（ラベルはテスト名を縮めたものになりうる、#13）
+                # どの QGIS で動いたか（ラベルはテスト名を縮めたものになりうる）
                 (bundle_dir / "fresh_qgis.json").write_text(
                     json.dumps(
                         {
@@ -377,7 +375,7 @@ def dump_diagnostic_bundle(
             except Exception:  # noqa: BLE001
                 logger.warning("spawn_stdout/stderr failed during diagnostic dump", exc_info=True)
 
-    # actions.jsonl（ADR-0002 §13 / B5a）。recorder が attach されていなければ skip。
+    # actions.jsonl。recorder が attach されていなければ skip。
     # client.get_recorder() が公開 API。空 actions の test でも空 file が生成される
     # （bundle に「ファイルが在る = 確実に試みた」と分かる方が運用が楽）。
     try:
@@ -390,7 +388,7 @@ def dump_diagnostic_bundle(
         except Exception:  # noqa: BLE001
             logger.warning("actions.jsonl failed during diagnostic dump", exc_info=True)
 
-        # B5b: per-action screenshots を pending dir から bundle/screenshots/ へ移動。
+        # per-action screenshots を pending dir から bundle/screenshots/ へ移動。
         # actions.jsonl 内の screenshot_path は ``screenshots/<seq>.png`` の bundle
         # 相対 path として記録されているので、rename 後にそのまま整合する。
         ss_dir = recorder.screenshot_dir
