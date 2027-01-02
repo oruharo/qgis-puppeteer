@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 from typing import Any
 
 import pytest
@@ -45,6 +46,27 @@ def test_false_is_sent_when_it_is_not_the_default() -> None:
         "qgis_select_features", {"layer_name": "a", "expression": "", "wait": False}
     )
     assert params == {"layer_name": "a", "expression": "", "wait": False}
+
+
+@pytest.mark.parametrize("given", [{}, {"once": True}])
+def test_once_is_always_sent(given: dict[str, Any]) -> None:
+    """前の版の Worker の既定は false。送らないと、確認に答え続ける handler になる。"""
+    _, params, *_ = _sent(
+        "qgis_register_dialog_handler",
+        {"name": "h", "predicate": {}, "action": "accept", **given},
+    )
+    assert params == {"name": "h", "predicate": {}, "action": "accept", "once": True}
+
+
+def test_the_tools_keep_their_arguments_when_wraps_does_not_copy_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Python 3.14 の functools.wraps は、関数に直接書いた ``__annotations__`` を写さない。"""
+    names = tuple(n for n in functools.WRAPPER_ASSIGNMENTS if n != "__annotations__")
+    wraps = functools.wraps
+    monkeypatch.setattr(functools, "wraps", lambda fn: wraps(fn, assigned=names))
+    _, params, *_ = _sent("qgis_select", {"selector": {"object_name": "c"}, "value": 1})
+    assert params == {"selector": {"object_name": "c"}, "value": 1}
 
 
 def test_a_required_argument_is_sent_even_when_it_is_null() -> None:

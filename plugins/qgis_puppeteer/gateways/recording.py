@@ -108,6 +108,7 @@ class McpRecorder:
             previous = self._close_locked()
             self._file = file
             self._path = path
+            self._step = ()  # 記録していない間に付けた区切りは、この記録のものではない
         logger.info("MCP recording started: %s", path)
         result: dict[str, Any] = {"recording": True, "path": str(path)}
         if previous is not None:

@@ -81,6 +81,7 @@ def _function_of(command: Command) -> Callable[..., Any]:
     if extra is not None:
         params.append(extra[0])
     defaults = {param.name: param.default for param in params}
+    always = {param.name: param.default for param in params if param.always_sent}
 
     async def call(ctx: Context, **arguments: Any) -> Any:
         instance = arguments.pop("instance", None)
@@ -89,6 +90,7 @@ def _function_of(command: Command) -> Callable[..., Any]:
         # 見せている既定値と同じものは送らない。書かなかったのと同じ意味なのに、その引数を知らない
         # 古い版の Worker や、ほかの引数と一緒に使えない引数（cell と start）で断られてしまう
         given = {k: v for k, v in arguments.items() if defaults[k] is REQUIRED or v != defaults[k]}
+        given = {**always, **given}
         return await call_command(
             ctx, command.name, given, instance=instance, timeout_s=timeout_s, present=present
         )

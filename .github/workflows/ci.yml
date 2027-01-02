@@ -21,6 +21,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.11", "3.12"]
+        include:
+          # The newest Python that a QGIS of a Linux distribution may run on
+          - os: ubuntu-latest
+            python-version: "3.14"
     # Pin uv's target Python at the job level so `uv sync` and `uv run` both
     # resolve to the same env. Without this, `uv sync` builds a default-Python
     # env and `uv run --python <ver>` switches to an empty env at test time.

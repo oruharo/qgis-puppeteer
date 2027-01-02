@@ -28,6 +28,14 @@ class TestRecorder:
         assert not r.active
         assert list(tmp_path.iterdir()) == []
 
+    def test_a_step_named_before_the_start_is_not_kept(self, tmp_path: Path) -> None:
+        r = rec.McpRecorder(tmp_path)
+        assert r.step("前の区切り")["recording"] is False
+        path = Path(r.start("x")["path"])
+        r.record(command="c", params={}, result="{}", is_error=False, instance=None, duration_ms=1)
+        r.stop()
+        assert not json.loads(path.read_text(encoding="utf-8")).get("step_path")
+
     def test_start_step_stop(self, tmp_path: Path) -> None:
         r = rec.McpRecorder(tmp_path)
         started = r.start("explore parcels")

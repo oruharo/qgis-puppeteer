@@ -52,6 +52,8 @@ class Param:
     description: str | None = None
     typed: bool = False
     """利用者が打った文字が入る。パスワードかもしれない（伏せるかは ``masking_params``）。"""
+    always_sent: bool = False
+    """既定値と同じでも送る。前の版の Worker と既定値が違うもの（省くと、前の既定で動く）。"""
 
     @property
     def required(self) -> bool:
@@ -734,7 +736,7 @@ value_not_applied（verify=false で比べない）。wait は qgis_fill と同�
                 ),
             ),
             Param("action", Literal["accept", "reject", "close", "button"]),
-            Param("once", bool, True),
+            Param("once", bool, True, always_sent=True),
             Param("button", Optional[str], None),
         ),
         title="ダイアログ自動処理を登録",

@@ -220,6 +220,8 @@ def _guard_tool(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[An
         record(result)
         return result
 
+    # Python 3.14 の wraps は、関数に直接書いた注釈を写さない（ツールの定義は注釈から作る）
+    guarded.__annotations__ = fn.__annotations__
     return guarded
 
 
