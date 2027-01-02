@@ -97,15 +97,15 @@ def _install_fake_tools() -> dict[str, Any]:
     render_tools = types.ModuleType("qgis_puppeteer.qgis_tools.render_tools")
     render_tools.render_map = _CallRecorder({"success": True, "path": "/tmp/r.png"})
 
-    ui_tools = types.ModuleType("qgis_puppeteer.qgis_tools.ui_tools")
-    ui_tools.snapshot_ui = _CallRecorder({"active_modal": None})
-    ui_tools.click_widget = _CallRecorder({"success": True})
+    ui = types.ModuleType("qgis_puppeteer.qgis_tools.ui")
+    ui.snapshot_ui = _CallRecorder({"active_modal": None})
+    ui.click_widget = _CallRecorder({"success": True})
     for name in ("fill", "select", "check", "uncheck", "set_value"):
-        setattr(ui_tools, name, _CallRecorder({"success": True}))
-    ui_tools.blur = _CallRecorder({"success": True, "left": True})
-    ui_tools.close_widget = _CallRecorder({"success": True})
-    ui_tools.read_rows = _CallRecorder({"success": True, "rows": []})
-    ui_tools.check_actionability = _CallRecorder({"actionable": True})
+        setattr(ui, name, _CallRecorder({"success": True}))
+    ui.blur = _CallRecorder({"success": True, "left": True})
+    ui.close_widget = _CallRecorder({"success": True})
+    ui.read_rows = _CallRecorder({"success": True, "rows": []})
+    ui.check_actionability = _CallRecorder({"actionable": True})
 
     dialog_handler_tools = types.ModuleType("qgis_puppeteer.qgis_tools.dialog_handler_tools")
     dialog_handler_tools.register_dialog_handler = _CallRecorder({"success": True})
@@ -135,7 +135,7 @@ def _install_fake_tools() -> dict[str, Any]:
     qgis_tools_pkg.render_tools = render_tools
     qgis_tools_pkg.canvas_tools = canvas_tools
     qgis_tools_pkg.leftover_tools = leftover_tools
-    qgis_tools_pkg.ui_tools = ui_tools
+    qgis_tools_pkg.ui = ui
     qgis_tools_pkg.dialog_handler_tools = dialog_handler_tools
     qgis_tools_pkg.exception_recorder = exception_recorder
     qgis_tools_pkg.message_recorder = message_recorder
@@ -147,7 +147,7 @@ def _install_fake_tools() -> dict[str, Any]:
     sys.modules["qgis_puppeteer.qgis_tools.render_tools"] = render_tools
     sys.modules["qgis_puppeteer.qgis_tools.canvas_tools"] = canvas_tools
     sys.modules["qgis_puppeteer.qgis_tools.leftover_tools"] = leftover_tools
-    sys.modules["qgis_puppeteer.qgis_tools.ui_tools"] = ui_tools
+    sys.modules["qgis_puppeteer.qgis_tools.ui"] = ui
     sys.modules["qgis_puppeteer.qgis_tools.dialog_handler_tools"] = dialog_handler_tools
     sys.modules["qgis_puppeteer.qgis_tools.exception_recorder"] = exception_recorder
     sys.modules["qgis_puppeteer.qgis_tools.message_recorder"] = message_recorder
@@ -160,7 +160,7 @@ def _install_fake_tools() -> dict[str, Any]:
         "render": render_tools,
         "canvas": canvas_tools,
         "leftover": leftover_tools,
-        "ui": ui_tools,
+        "ui": ui,
         "dialog": dialog_handler_tools,
         "exc": exception_recorder,
         "msg": message_recorder,
@@ -686,12 +686,19 @@ def _parameters_read_by_handlers() -> dict[str, set[str]]:
                 isinstance(n, ast.Call)
                 and isinstance(n.func, ast.Attribute)
                 and any(ast.unparse(a) == "params" for a in n.args)
-                and ast.unparse(n.func.value).endswith("_tools")
+                and ast.unparse(n.func.value).endswith(("_tools", "ui"))
             ):
-                source = plugin / "qgis_tools" / f"{ast.unparse(n.func.value)}.py"
-                for f in ast.parse(source.read_text("utf-8")).body:
-                    if isinstance(f, ast.FunctionDef) and f.name == n.func.attr:
-                        names |= names_read(f)
+                module = plugin / "qgis_tools" / ast.unparse(n.func.value)
+                sources = list(module.glob("*.py")) or [module.with_suffix(".py")]
+                called = [
+                    f
+                    for source in sources
+                    for f in ast.parse(source.read_text("utf-8")).body
+                    if isinstance(f, ast.FunctionDef) and f.name == n.func.attr
+                ]
+                assert called, ast.unparse(n.func)
+                for f in called:
+                    names |= names_read(f)
             if isinstance(key, ast.Constant):
                 names.add(str(key.value))
         return names
@@ -777,7 +784,7 @@ def test_build_handlers_returns_empty_on_import_error(
         "qgis_puppeteer.qgis_tools.layer_tools",
         "qgis_puppeteer.qgis_tools.python_executor",
         "qgis_puppeteer.qgis_tools.screenshot_tools",
-        "qgis_puppeteer.qgis_tools.ui_tools",
+        "qgis_puppeteer.qgis_tools.ui",
         "qgis_puppeteer.qgis_tools",
     ]:
         monkeypatch.delitem(sys.modules, mod_name, raising=False)

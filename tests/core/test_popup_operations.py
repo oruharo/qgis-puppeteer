@@ -24,11 +24,7 @@ QtWidgets = pytest.importorskip("qgis.PyQt.QtWidgets")
 QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 
 from qgis_puppeteer.qgis_tools import dialog_handler_tools, exception_recorder  # noqa: E402
-from qgis_puppeteer.qgis_tools.ui_tools import (  # noqa: E402
-    check_actionability,
-    click_widget,
-    snapshot_ui,
-)
+from qgis_puppeteer.qgis_tools.ui import check_actionability, click_widget, snapshot_ui  # noqa: E402
 
 QApplication = QtWidgets.QApplication
 QMessageBox = QtWidgets.QMessageBox

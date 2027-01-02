@@ -134,7 +134,7 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
             python_executor,
             render_tools,
             screenshot_tools,
-            ui_tools,
+            ui,
         )
     except ImportError as e:
         logger.warning(
@@ -245,13 +245,13 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
     # UI Tools（iface 不要：QApplication をグローバル探索）
     # ------------------------------------------------------------
 
-    handlers["qgis_snapshot_ui"] = lambda params: ui_tools.snapshot_ui(
+    handlers["qgis_snapshot_ui"] = lambda params: ui.snapshot_ui(
         max_depth=params.get("max_depth", 8),
         include_invisible=params.get("include_invisible", False),
         include_main_window=params.get("include_main_window", False),
     )
 
-    handlers["qgis_click_widget"] = lambda params: ui_tools.click_widget(
+    handlers["qgis_click_widget"] = lambda params: ui.click_widget(
         params["selector"],
         iface,
         wait=params.get("wait", True),
@@ -260,7 +260,7 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
     )
 
     # 値の操作は Locator のメソッドと 1 対 1（ADR-0007 D1）。Worker は呼ばれた名前で操作を知る
-    handlers["qgis_fill"] = lambda params: ui_tools.fill(
+    handlers["qgis_fill"] = lambda params: ui.fill(
         params["selector"],
         params["value"],
         iface,
@@ -268,29 +268,29 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
         verify=params.get("verify", True),
         commit=params.get("commit", True),
     )
-    handlers["qgis_blur"] = lambda params: ui_tools.blur(params["selector"], iface)
-    handlers["qgis_select"] = lambda params: ui_tools.select(
+    handlers["qgis_blur"] = lambda params: ui.blur(params["selector"], iface)
+    handlers["qgis_select"] = lambda params: ui.select(
         params["selector"],
         params["value"],
         iface,
         wait=params.get("wait", True),
         verify=params.get("verify", True),
     )
-    handlers["qgis_check"] = lambda params: ui_tools.check(
+    handlers["qgis_check"] = lambda params: ui.check(
         params["selector"],
         iface,
         wait=params.get("wait", True),
         verify=params.get("verify", True),
         cell=params.get("cell"),
     )
-    handlers["qgis_uncheck"] = lambda params: ui_tools.uncheck(
+    handlers["qgis_uncheck"] = lambda params: ui.uncheck(
         params["selector"],
         iface,
         wait=params.get("wait", True),
         verify=params.get("verify", True),
         cell=params.get("cell"),
     )
-    handlers["qgis_set_value"] = lambda params: ui_tools.set_value(
+    handlers["qgis_set_value"] = lambda params: ui.set_value(
         params["selector"],
         params["value"],
         iface,
@@ -299,13 +299,13 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
         cell=params.get("cell"),
     )
 
-    handlers["qgis_read_rows"] = lambda params: ui_tools.read_rows(params, iface)
+    handlers["qgis_read_rows"] = lambda params: ui.read_rows(params, iface)
 
-    handlers["qgis_close_widget"] = lambda params: ui_tools.close_widget(
+    handlers["qgis_close_widget"] = lambda params: ui.close_widget(
         params["selector"], iface, wait=params.get("wait", True)
     )
 
-    handlers["qgis_check_actionability"] = lambda params: ui_tools.check_actionability(
+    handlers["qgis_check_actionability"] = lambda params: ui.check_actionability(
         params["selector"], iface, operation=params.get("operation")
     )
 
@@ -427,7 +427,7 @@ def build_test_handlers(iface: Any | None = None) -> dict[str, Handler]:
     try:
         from qgis_puppeteer.qgis_tools import (  # type: ignore[import-not-found]
             signal_spy,
-            ui_tools,
+            ui,
         )
     except ImportError as e:
         logger.warning(
@@ -440,8 +440,8 @@ def build_test_handlers(iface: Any | None = None) -> dict[str, Handler]:
     handlers: dict[str, Handler] = {}
 
     def _resolve_widget(selector: dict[str, Any]) -> tuple[Any, Any]:
-        # ui_tools._find_widget は ``(widget, diag)`` を返すので互換させる
-        return ui_tools._find_widget(selector)  # noqa: SLF001 - 内部 API 利用
+        # ui.find_widget は ``(widget, diag)`` を返すので互換させる
+        return ui.find_widget(selector)  # noqa: SLF001 - 内部 API 利用
 
     def _signal_spy_start(params: dict[str, Any]) -> dict[str, Any]:
         return signal_spy.start_spy(
@@ -449,7 +449,7 @@ def build_test_handlers(iface: Any | None = None) -> dict[str, Handler]:
             selector=params["selector"],
             signal_name=params["signal"],
             max_emissions=params.get("max_emissions"),
-            is_secret=ui_tools._is_secret_widget,  # noqa: SLF001 - 内部 API 利用
+            is_secret=ui.is_secret_widget,  # noqa: SLF001 - 内部 API 利用
         )
 
     def _signal_spy_get_emissions(params: dict[str, Any]) -> dict[str, Any]:
@@ -490,7 +490,7 @@ def build_test_handlers(iface: Any | None = None) -> dict[str, Handler]:
             captured["fired"] = True
             try:
                 try:
-                    secret = ui_tools._is_secret_widget(widget)  # noqa: SLF001 - 内部 API 利用
+                    secret = ui.is_secret_widget(widget)  # noqa: SLF001 - 内部 API 利用
                 except RuntimeError:  # 部品がもう無い（destroyed など）。中身は伏せる
                     secret = True
                 captured.update(signal_spy.emission_record(args, secret=secret))

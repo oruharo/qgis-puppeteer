@@ -73,7 +73,7 @@ not run the UI tools against real widgets. On Windows the venv has neither
 PyQt5 nor `qgis`, so these tests are skipped: the Hub / Worker integration
 tests (`test_worker_integration`, `test_integration_hub_client`,
 `test_hub_spawn_integration`, `test_worker_liveness_integration`) and the
-tests that build real widgets or need `qgis` (the `test_ui_tools_*` and
+tests that build real widgets or need `qgis` (the `test_ui_*` and
 `test_*_integration` files listed in `scripts/qt_tests.py`). Heartbeats,
 reconnection, re-spawning the Hub and updating the instance info all live in
 this layer. After touching `hub.py`, `worker.py`, the UI tools or

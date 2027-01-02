@@ -118,7 +118,7 @@ qgis_puppeteer/                        ← 自動化層のコアパッケージ
     client.py                            ← AutomationClient クラス
     protocol.py                          ← 内部プロトコル定義（dataclass）
     qgis_tools/                          ← Tier 1 Core handler の実装（qgis_*）
-        layer_tools.py / ui_tools.py / screenshot_tools.py /
+        layer_tools.py / ui/ / screenshot_tools.py /
         python_executor.py / permission_manager.py / code_analyzer.py
     gateways/
         __init__.py

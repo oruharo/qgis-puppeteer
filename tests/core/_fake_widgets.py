@@ -1,8 +1,8 @@
-"""``ui_tools`` を Qt 無しで動かすための、小さな部品の木。
+"""``qgis_tools.ui`` を Qt 無しで動かすための、小さな部品の木。
 
 ``fake_qgis`` に渡す代役。位置・重なり・親へ流れるイベントだけを Qt と同じ規則で真似る
 （``QApplication::notify`` と ``QAbstractScrollArea::event``）。本物の Qt の動きは
-``test_ui_tools_*.py`` を ``scripts/qt_tests.py`` で流して確かめる。
+``test_ui_*.py`` を ``scripts/qt_tests.py`` で流して確かめる。
 """
 
 from __future__ import annotations

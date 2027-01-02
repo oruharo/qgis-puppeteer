@@ -177,7 +177,7 @@ def world() -> Iterator[Any]:
             "QCheckBox": _CheckBox,
             "QRadioButton": _RadioButton,
         },
-        "ui_tools": {"activate_menu_action": None, "qt_record": lambda _widget: {}},
+        "ui": {"activate_menu_action": None, "qt_record": lambda _widget: {}},
         "queued": {"run_later": lambda fn, **_: w.queued.append(fn)},
     }
     with fake_qgis(fakes) as load:

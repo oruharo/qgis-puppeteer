@@ -42,8 +42,8 @@ def test_a_signal_of_a_deleted_widget_ends_the_wait(gone: bool) -> None:
         sys.modules["qgis"] = ModuleType("qgis")
         sys.modules["qgis.PyQt"] = ModuleType("qgis.PyQt")
         sys.modules["qgis.PyQt.QtCore"] = core
-        fakes["ui"]._find_widget = lambda _: (widget, None)
-        fakes["ui"]._is_secret_widget = is_secret
+        fakes["ui"].find_widget = lambda _: (widget, None)
+        fakes["ui"].is_secret_widget = is_secret
         from qgis_puppeteer.qgis_plugin.handlers import build_test_handlers
 
         handlers = build_test_handlers(object())

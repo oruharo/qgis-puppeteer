@@ -230,7 +230,7 @@ def start_spy(
 ) -> dict[str, Any]:
     """selector で widget を解決し、``signal_name`` 属性に Spy を connect する。
 
-    ``widget_resolver`` は ``ui_tools._find_widget(selector)`` 相当を期待する
+    ``widget_resolver`` は ``ui.find_widget(selector)`` 相当を期待する
     （戻り値は ``(widget, diagnostics)``）。テスト容易性のため依存注入。
     ``is_secret`` が True を返す widget（パスワード欄）の発火は、引数を伏せて記録する。
 

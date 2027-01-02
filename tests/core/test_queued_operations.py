@@ -27,7 +27,7 @@ from qgis_puppeteer.qgis_tools import (  # noqa: E402
     exception_recorder,
     queued,
 )
-from qgis_puppeteer.qgis_tools.ui_tools import click_widget, set_value  # noqa: E402
+from qgis_puppeteer.qgis_tools.ui import click_widget, set_value  # noqa: E402
 
 QApplication = QtWidgets.QApplication
 QMessageBox = QtWidgets.QMessageBox

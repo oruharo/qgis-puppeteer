@@ -864,7 +864,7 @@ class E2EAutomationClient:
         instance: str | None = None,
         timeout_s: float | None = None,
     ) -> dict[str, Any]:
-        """`qgis_snapshot_ui` を呼ぶ。戻り値は `ui_tools.snapshot_ui` のスキーマ
+        """`qgis_snapshot_ui` を呼ぶ。戻り値は `qgis_tools.ui.snapshot_ui` のスキーマ
         （`active_modal` / `visible_dialogs` / `active_window` / `main_window`）。
         ``timeout_s`` は :meth:`call` と同じ。
         """
@@ -888,7 +888,7 @@ class E2EAutomationClient:
         cell: dict[str, Any] | int | None = None,
         instance: str | None = None,
     ) -> dict[str, Any]:
-        """`qgis_click_widget` を呼ぶ。selector 仕様は `ui_tools._find_widget`。
+        """`qgis_click_widget` を呼ぶ。selector 仕様は `qgis_tools.ui.find_widget`。
 
         ``wait=False`` は click を QGIS 側のイベントループに積んですぐ返す（#21）。
         押すと ``exec()`` の確認（``QMessageBox.question`` など）を出すボタン用で、
@@ -1808,7 +1808,7 @@ class E2EAutomationClient:
         default_timeout_s: float = 5.0,
         stable: bool = False,
     ) -> Any:
-        """`Locator` を生成する。`selector` 仕様は `ui_tools._find_widget` と同じ。
+        """`Locator` を生成する。`selector` 仕様は `qgis_tools.ui.find_widget` と同じ。
 
         ``stable=True`` で auto-wait に geometry stability check を有効化する
         （ADR-0002 §8.3、アニメ中操作の吸収）。既定 False（普通 widget は最初から
@@ -1944,7 +1944,7 @@ class E2EAutomationClient:
         実装は `snapshot_ui(include_main_window=True)` を取って tree を
         再帰的に探索する（Worker 側に「selector で 1 つ describe する」
         専用 handler が無いため）。selector は `class` / `object_name` /
-        `text` / `title` を AND 条件で見る（`ui_tools._find_widget` の subset）。
+        `text` / `title` を AND 条件で見る（`qgis_tools.ui.find_widget` の subset）。
 
         Args:
             visible: True なら可視で見つかるまで待つ。False なら非表示

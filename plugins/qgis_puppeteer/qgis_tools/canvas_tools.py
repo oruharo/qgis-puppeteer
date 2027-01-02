@@ -40,7 +40,7 @@ from qgis.PyQt.QtCore import QEvent, QObject, QPoint, QPointF, Qt, QTimer
 from qgis.PyQt.QtGui import QKeyEvent, QMouseEvent, QWheelEvent
 from qgis.PyQt.QtWidgets import QApplication, QWidget
 
-from qgis_puppeteer.qgis_tools import queued, ui_tools
+from qgis_puppeteer.qgis_tools import queued, ui
 from qgis_puppeteer.qgis_tools.qt_objects import real
 
 logger = logging.getLogger("qgis_puppeteer.qgis_tools.canvas_tools")
@@ -123,7 +123,7 @@ def canvas_mouse(params: dict, iface: Any = None) -> dict:  # noqa: C901 - 引�
         if not isinstance(raw_points, list) or len(raw_points) < 2:
             return _invalid_argument("drag needs points: [[x, y], [x, y], ...] (2 or more)")
         steps = params.get("steps", _DEFAULT_DRAG_STEPS)
-        if not ui_tools._is_index(steps) or not 0 <= steps <= _MAX_DRAG_STEPS:
+        if not ui.is_index(steps) or not 0 <= steps <= _MAX_DRAG_STEPS:
             return _invalid_argument(
                 f"steps must be an integer from 0 to {_MAX_DRAG_STEPS}, not {steps!r}"
             )
@@ -137,7 +137,7 @@ def canvas_mouse(params: dict, iface: Any = None) -> dict:  # noqa: C901 - 引�
             return _invalid_argument(f"a point must be [x, y], not {raw!r}")
         points.append(point)
     delta = params.get("delta", 1)
-    if action == "wheel" and (not ui_tools._is_index(delta) or delta == 0):
+    if action == "wheel" and (not ui.is_index(delta) or delta == 0):
         return _invalid_argument(f"delta must be a non-zero integer, not {delta!r}")
 
     def pixels_now() -> tuple[list[QPointF], dict | None]:
@@ -182,7 +182,7 @@ def canvas_mouse(params: dict, iface: Any = None) -> dict:  # noqa: C901 - 引�
                     "size": [viewport.width(), viewport.height()],
                     "extent": _extent(canvas),
                 }
-            covered = ui_tools.covered_point(viewport, pos)
+            covered = ui.covered_point(viewport, pos)
             if covered is not None:
                 covered["point"] = list(point)
                 return [], covered
@@ -304,8 +304,8 @@ def press_key(params: dict, iface: Any = None) -> dict:
             if blocked is not None:
                 return blocked
         if isinstance(target_spec, dict):
-            ui_tools.reveal(receiver)
-            ui_tools.focus_like_a_click(receiver)
+            ui.reveal(receiver)
+            ui.focus_like_a_click(receiver)
             receiver = _focus_within(receiver)
             # フォーカスを受けない部品なら、最後までその部品に送る
             follows_focus = real(QApplication.focusWidget()) is receiver
@@ -318,7 +318,7 @@ def press_key(params: dict, iface: Any = None) -> dict:
         return refused(blocked)
     result: dict[str, Any] = {
         "success": True,
-        "target": ui_tools._widget_summary(receiver_now),
+        "target": ui.widget_summary(receiver_now),
         "keys": len(strokes),
     }
     if callable(target):
@@ -344,7 +344,7 @@ def press_key(params: dict, iface: Any = None) -> dict:
         active = real(QApplication.activeWindow())
         if active is not None:
             result["active_window"] = {
-                **ui_tools._widget_summary(active),
+                **ui.widget_summary(active),
                 "title": active.windowTitle(),
             }
     return result
@@ -363,8 +363,8 @@ def _activate_for_shortcuts(canvas: Any) -> str | None:
         return "a popup is open, so shortcuts of the window do not fire; close the popup first"
     if window.isVisible():
         try:
-            ui_tools.activate_window(canvas)
-        except ui_tools.WindowActivationUnavailable as exc:
+            ui.activate_window(canvas)
+        except ui.WindowActivationUnavailable as exc:
             return f"shortcuts do not fire, because the window could not be made active: {exc}"
         if real(QApplication.activeWindow()) is window:
             return None
@@ -436,9 +436,9 @@ def _blocked_by_modal(widget: Any) -> dict | None:
     イベントを直接送るので、Qt はモーダルの裏の部品にも届けてしまう。モーダルの中の
     キャンバスは断らない。
     """
-    if ui_tools._is_not_covered_by_modal(widget):
+    if ui.is_not_covered_by_modal(widget):
         return None
-    return ui_tools._blocked(widget, "press")
+    return ui.blocked_result(widget, "press")
 
 
 def _send_keys(
@@ -483,7 +483,7 @@ def _send_keys(
         # キーを受けた部品が消えることがある（Return で閉じる窓など）。C++ 側で作られた
         # 部品は、消えても PyQt の wrapper が気付かず、触ると落ちるので destroyed で見る
         gone[0] = False
-        secret_field[0] = secret_field[0] or ui_tools._is_secret_widget(receiver)
+        secret_field[0] = secret_field[0] or ui.is_secret_widget(receiver)
         connection = receiver.destroyed.connect(on_destroyed)
         stroke = (key, key_modifiers, key_text)
         if action == "tap":
@@ -531,7 +531,7 @@ def _resolve_canvas(selector: Any, iface: Any) -> tuple[Any, dict | None]:
     if selector is not None:
         if not isinstance(selector, dict):
             return None, _invalid_argument("canvas must be a selector dict")
-        widget, diagnostics = ui_tools._find_widget({"scope": "any", **selector})
+        widget, diagnostics = ui.find_widget({"scope": "any", **selector})
         if widget is None:
             failure = {
                 "success": False,
@@ -547,7 +547,7 @@ def _resolve_canvas(selector: Any, iface: Any) -> tuple[Any, dict | None]:
             return None, {
                 "success": False,
                 "error": "not_a_map_canvas",
-                "widget": ui_tools._widget_summary(widget),
+                "widget": ui.widget_summary(widget),
             }
         canvas = widget
     else:
@@ -558,7 +558,7 @@ def _resolve_canvas(selector: Any, iface: Any) -> tuple[Any, dict | None]:
         return None, {
             "success": False,
             "error": "widget_disabled",
-            "widget": ui_tools._widget_summary(canvas),
+            "widget": ui.widget_summary(canvas),
         }
     return canvas, None
 
@@ -625,7 +625,7 @@ def _map_tool_name(canvas: Any) -> str | None:
 
 
 def _canvas_summary(canvas: Any) -> dict:
-    summary = ui_tools._widget_summary(canvas)
+    summary = ui.widget_summary(canvas)
     summary["size"] = [canvas.viewport().width(), canvas.viewport().height()]
     return summary
 
@@ -735,7 +735,7 @@ def _resolve_key_target(spec: Any, canvas_selector: Any, iface: Any) -> tuple[An
             return None, _no_focus_widget()
         return lambda: real(QApplication.focusWidget()), None
     if isinstance(spec, dict):
-        widget, error = ui_tools._resolve_actionable_widget(spec, operation="press")
+        widget, error = ui.resolve_actionable_widget(spec, operation="press")
         if error is not None:
             return None, error
         return widget, None

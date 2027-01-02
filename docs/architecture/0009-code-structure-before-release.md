@@ -189,10 +189,13 @@ qgis_tools/ui/          ← ui_tools.py。上のものは下のものだけを�
   values.py               値を入れる命令の入口（fill / select / check / set_value）
   by_hand.py              人と同じ道で入れる（打つ・一覧から選ぶ）
   set_api.py              API で入れる（set_value）
-  read_rows.py  press.py  window.py
+  reading.py（行を読む）  press.py  window.py
   state.py                操作できる状態か（見える・覆われていない・無効でない）
   snapshot.py   rows.py   find.py
+  failures.py             失敗の結果
+  describe.py             部品の要約（snapshot の 1 つ分）
   widget.py               1 つの部品の、型・文字・値・秘密かどうか
+  convert.py              値の直し方
 
 pytest_qgis_puppeteer/_plugin/   ← plugin.py
   hooks.py（入口） fixtures_hub / fixtures_client / fixtures_qgis

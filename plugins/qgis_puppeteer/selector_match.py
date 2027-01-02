@@ -1,7 +1,7 @@
 """Selector matching の共通ロジック（Qt 非依存・snapshot/live tree 共通）。
 
 ADR-0002 §8.1 / Roadmap "Selector resolver の統合" を実装する。
-qgis_tools.ui_tools._find_widget（live Qt tree 走査）と
+qgis_tools.ui.find_widget（live Qt tree 走査）と
 :func:`find_in_snapshot`（snapshot DFS）が同じ selector 仕様を採用できるよう、
 純粋関数として切り出す。
 
@@ -392,7 +392,7 @@ def find_in_snapshot(snapshot: dict[str, Any], selector: dict[str, Any]) -> dict
     """snapshot tree を DFS で歩き、selector の解決結果を返す。
 
     selector 仕様（match キー / `index` / strict mode）は live tree 側
-    `_find_widget` と揃える。snapshot node はそのまま record として
+    `find_widget` と揃える。snapshot node はそのまま record として
     :func:`record_matches_selector` に渡せる。pytest の ``wait_for_widget`` /
     ``Locator.snapshot()`` と MCP の ``qgis_wait_for`` が使う。
 
@@ -402,7 +402,7 @@ def find_in_snapshot(snapshot: dict[str, Any], selector: dict[str, Any]) -> dict
 
     Locator chain（``_scope_chain`` キー）: ネスト selector を順に解決し、
     最深 node の subtree 内で leaf selector を適用する（live tree 側
-    `_find_widget` と semantics 一致）。
+    `find_widget` と semantics 一致）。
 
     Raises:
         LiveOnlySelectorError: snapshot に無い ``window`` / ``class_inherits`` を

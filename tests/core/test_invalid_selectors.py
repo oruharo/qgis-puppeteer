@@ -13,10 +13,10 @@ MISTAKE = {"reason": "invalid_selector", "message": "unknown key 'titel'"}
 ABSENT = {"reason": "no_match"}
 
 
-def _ui_tools(diagnostics: dict[str, Any]) -> dict[str, Any]:
+def _ui(diagnostics: dict[str, Any]) -> dict[str, Any]:
     return {
-        "_find_widget": lambda _selector: (None, diagnostics),
-        "_is_secret_widget": lambda _widget: False,
+        "find_widget": lambda _selector: (None, diagnostics),
+        "is_secret_widget": lambda _widget: False,
     }
 
 
@@ -24,7 +24,7 @@ def _ui_tools(diagnostics: dict[str, Any]) -> dict[str, Any]:
     ("diagnostics", "expected"), [(MISTAKE, "invalid_selector"), (ABSENT, "canvas_not_found")]
 )
 def test_the_canvas_selector(diagnostics: dict[str, Any], expected: str) -> None:
-    with fake_qgis({"ui_tools": _ui_tools(diagnostics)}) as load:
+    with fake_qgis({"ui": _ui(diagnostics)}) as load:
         tools = load("canvas_tools")
         for result in (
             tools.canvas_mouse({"point": [1, 1], "canvas": {"titel": "a"}}),
@@ -38,14 +38,14 @@ def test_the_canvas_selector(diagnostics: dict[str, Any], expected: str) -> None
 @pytest.mark.parametrize("command", ["test.signal_spy_start", "test.wait_for_signal"])
 def test_the_signal_selector(command: str) -> None:
     params = {"selector": {"titel": "a"}, "signal": "clicked"}
-    with fake_qgis({"ui_tools": _ui_tools(MISTAKE)}):
+    with fake_qgis({"ui": _ui(MISTAKE)}):
         result = handlers.build_test_handlers()[command](params)
     assert result["matched"] is False
     assert (result["success"], result["error"]) == (False, "invalid_selector")
     assert result["message"] == MISTAKE["message"]
 
     # 「今は無い」は、これまでと同じ形
-    with fake_qgis({"ui_tools": _ui_tools(ABSENT)}):
+    with fake_qgis({"ui": _ui(ABSENT)}):
         result = handlers.build_test_handlers()[command](params)
     assert result["matched"] is False
     assert "success" not in result and "error" not in result

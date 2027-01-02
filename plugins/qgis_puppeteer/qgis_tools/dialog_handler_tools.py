@@ -42,7 +42,7 @@ from qgis_puppeteer.dialog_handlers import (
 )
 from qgis_puppeteer.qgis_tools import queued
 from qgis_puppeteer.qgis_tools.qt_objects import children, real
-from qgis_puppeteer.qgis_tools.ui_tools import activate_menu_action, qt_record
+from qgis_puppeteer.qgis_tools.ui import activate_menu_action, qt_record
 from qgis_puppeteer.selector_match import label_forms
 
 logger = logging.getLogger("qgis_puppeteer.qgis_tools.dialog_handler_tools")

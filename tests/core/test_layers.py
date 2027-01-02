@@ -97,6 +97,17 @@ def test_each_area_is_used_only_from_above() -> None:
     assert _users_outside(PYTEST, ()) == set()
 
 
+def test_the_modules_inside_ui_are_used_only_through_their_package() -> None:
+    package = f"{CORE}.qgis_tools.ui"
+    users = {
+        (module, name)
+        for module, names in USES.items()
+        for name in names
+        if name.startswith(f"{package}.") and not f"{module}.".startswith(f"{package}.")
+    }
+    assert users == set()
+
+
 def _reachable(start: str) -> set[str]:
     seen: set[str] = set()
     todo = list(USES[start])

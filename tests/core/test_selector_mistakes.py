@@ -2,7 +2,7 @@
 
 selector / predicate の知らないキー、``scope``・正規表現の書き間違い、チェックの状態を
 持たない部品、探す場所が無いとき、答え終えた窓。どれも純粋ロジックで、Qt は要らない
-（その場の widget を探す側は ``test_ui_tools_strict_targets.py``）。
+（その場の widget を探す側は ``test_ui_strict_targets.py``）。
 """
 
 from __future__ import annotations

@@ -6,7 +6,7 @@ ambiguous 化し、``wait_for_widget`` / ``Locator.snapshot()`` が「見つか�
 判断して timeout する回帰を、resolver の契約レベルで固定する。
 
 Qt 非依存（snapshot は dict）なので常に実行される。Worker 側
-(`qgis_tools.ui_tools.snapshot_ui`) が root を互いに素な森として出すのが契約で、
+(`qgis_tools.ui.snapshot_ui`) が root を互いに素な森として出すのが契約で、
 ここではその契約を前提に resolver が一意解決することと、契約が壊れた
 （重複した）snapshot がなぜ ambiguous になるかの両方を記録する。
 """

@@ -147,21 +147,21 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
         activePopupWidget=lambda: w.popup,
         keyboardModifiers=lambda: w.modifiers,
     )
-    ui_tools = {
-        "_is_not_covered_by_modal": lambda widget: not w.covered(widget),
-        "_blocked": lambda widget, _operation: (
+    ui = {
+        "is_not_covered_by_modal": lambda widget: not w.covered(widget),
+        "blocked_result": lambda widget, _operation: (
             {"success": False, "error": "widget_covered"} if w.covered(widget) else None
         ),
-        "_widget_summary": lambda widget: {"object_name": widget.name},
-        "_resolve_actionable_widget": resolve,
-        "_find_widget": lambda selector: (selector["widget"], None),
-        "_is_index": lambda value: isinstance(value, int),
+        "widget_summary": lambda widget: {"object_name": widget.name},
+        "resolve_actionable_widget": resolve,
+        "find_widget": lambda selector: (selector["widget"], None),
+        "is_index": lambda value: isinstance(value, int),
         "covered_point": lambda *_: None,
         "focus_like_a_click": click,
         "reveal": lambda _widget: None,
         "activate_window": lambda widget: w.activation(widget.window()),
         "WindowActivationUnavailable": _ActivationUnavailable,
-        "_is_secret_widget": lambda widget: widget.name == "password",
+        "is_secret_widget": lambda widget: widget.name == "password",
     }
     event = SimpleNamespace(KeyPress="press", KeyRelease="release")
     fakes = {
@@ -179,7 +179,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
         },
         "qgis.PyQt.QtWidgets": {"QApplication": app, "QWidget": _Hidden},
         "qgis.gui": {"QgsMapCanvas": _Canvas},
-        "ui_tools": ui_tools,
+        "ui": ui,
         "queued": {"run_later": lambda fn, **_: w.queued.append(fn)},
     }
     with fake_qgis(fakes) as load:

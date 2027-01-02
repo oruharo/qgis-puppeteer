@@ -648,7 +648,7 @@ class Locator:
         """Worker 側 `qgis_check_actionability` を 1 回呼んで結果をそのまま返す。
 
         chain がある場合は ``_scope_chain`` 付きの effective selector を送る。
-        Worker 側の `_find_widget` が chain を解決した後の widget に対する
+        Worker 側の `find_widget` が chain を解決した後の widget に対する
         actionability を返す。``operation`` を渡すと、``actionable`` はその操作の
         条件（Worker が操作の直前に確かめるのと同じ）で決まる。``timeout_s`` は QGIS の
         応答を待つ秒数（省くと 30 秒）。

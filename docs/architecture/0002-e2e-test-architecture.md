@@ -357,7 +357,7 @@ def test_multi_instance(qgis_a, qgis_b):
 
 ### 8. Selector 仕様
 
-`qgis_click_widget` / `qgis_fill` などの UI 操作が受け取る selector dict は `qgis_puppeteer/qgis_tools/ui_tools.py::_find_widget` で解決される。現状の仕様と E2E 向けに追加する拡張を以下に定める。
+`qgis_click_widget` / `qgis_fill` などの UI 操作が受け取る selector dict は `qgis_puppeteer/qgis_tools/ui/find.py::find_widget` で解決される。現状の仕様と E2E 向けに追加する拡張を以下に定める。
 
 > **2026-11-05 注（ADR-0007 D2.3）**: 操作の前提（見える・覆われていない・有効など、§8.3）は
 > Locator が待つだけでなく、Worker も操作の直前に同じ関数（`_blocked`）で確かめて、満たさなければ
@@ -448,7 +448,7 @@ Locator の操作メソッド群は **既定で auto-wait を内蔵**する。�
 
 | チェック項目 | 内容 |
 |---|---|
-| exists | `_find_widget` で候補が見つかる |
+| exists | `find_widget` で候補が見つかる |
 | visible | `widget.isVisible()` |
 | enabled | `widget.isEnabled()` |
 | not covered | 上にモーダル等が被ってない（scope が modal の場合は modal 内 widget であること） |
@@ -750,7 +750,7 @@ DB 名ネーミング: `qgis_puppet_e2e_${purpose}_${id}` 形式で本番 DB と
 
 ### 11. Locator 抽象（Playwright 流）
 
-selector dict を毎回 API に渡す代わりに、**Locator オブジェクト**にカプセル化する。Locator は状態を持たず、操作のたびに内部で `_find_widget` を再実行する（widget pointer は保持しない）。
+selector dict を毎回 API に渡す代わりに、**Locator オブジェクト**にカプセル化する。Locator は状態を持たず、操作のたびに内部で `find_widget` を再実行する（widget pointer は保持しない）。
 
 ```python
 login_btn = qgis.locator({"object_name": "login_button", "scope": "modal"})
@@ -1470,7 +1470,7 @@ Diagnostic bundles: outputs/2026-04-24T10-15-33_abc123/
 
 ### ~~Locator chain (`parent.locator(child)`)~~ — dev で実装済み
 
-→ Locator に `locator(child)` メソッドを追加。Worker 側の `_find_widget` /
+→ Locator に `locator(child)` メソッドを追加。Worker 側の `find_widget` /
 `_find_in_snapshot` が `_scope_chain` キーを解釈して「親 widget の subtree 内で
 子 selector を解決」する。Playwright 互換の chain semantics。
 
@@ -1483,7 +1483,7 @@ input を救う用途）。`placeholder` は LineEdit/TextEdit の `placeholderT
 
 ### ~~Strict mode（複数マッチで fail）~~ — 実装済み
 
-→ §8.1「Strict mode」を参照。`_find_widget` で複数マッチ + `index` 未指定 →
+→ §8.1「Strict mode」を参照。`find_widget` で複数マッチ + `index` 未指定 →
 `selector_ambiguous`、Locator 側で early-fail（`SelectorAmbiguousError`）。
 `click_widget` / 値の操作のエラーコードも分離。
 
@@ -1688,7 +1688,7 @@ Playwright の "browser context" 相当を Qt / QGIS で実現する:
 ### ~~Selector resolver の統合~~ — 実装済み
 
 → `qgis_puppeteer.selector_match` モジュールに `record_matches_selector` /
-`resolve_with_index` を切り出し、`_find_widget`（live tree）と
+`resolve_with_index` を切り出し、`find_widget`（live tree）と
 `_find_in_snapshot`（snapshot DFS）の両方から呼ぶ単一実装に統合。strict mode /
 `index` 解釈 / `label` / `placeholder` 等の selector 仕様が両経路で揃う。
 

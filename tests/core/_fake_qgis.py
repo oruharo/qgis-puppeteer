@@ -53,7 +53,7 @@ def fake_qgis(
 
     Args:
         fakes: モジュール名 → 差し替える中身（``{"qgis.core": {"QgsProject": ...}}``）。
-            ``qgis_tools`` のモジュールの名前（``"ui_tools"``）も渡せる。その場合は、
+            ``qgis_tools`` のモジュールの名前（``"ui"``）も渡せる。その場合は、
             まるごと代役にする。
     """
     package = importlib.import_module("qgis_puppeteer")
