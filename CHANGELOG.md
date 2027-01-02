@@ -8,6 +8,63 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `qgis_render_map` and `qgis_screenshot` return `skipped_layers`: the layers
+  that were not drawn, and why (broken, out of the scale, time or z range,
+  outside the extent, no features).
+
+- `qgis_set_canvas_extent` returns `requested_extent` and `crs`;
+  `qgis_get_canvas_extent` returns `crs`.
+
+- A dialog handler with `action="button"` also finds buttons outside a
+  `QDialogButtonBox` (wizards, progress dialogs, plain buttons). If several have
+  the same text, none is pressed (`dialog_button_ambiguous`).
+
+- `get_value()` and `to_have_value()` work on date and time fields.
+
+- `check`, `uncheck` and `set_value` work on checkable group boxes.
+
+- Click results include `pressed_widget`, `accepted: false` with a `hint`, and
+  `menu_opened` when they apply. New error codes: `menu_not_opened` and
+  `no_item_at_point`.
+
+- `check_actionability` reports `elsewhere` and `hint` in `diagnostics` when
+  only another visible window has a match.
+
+- Cancelling a call (for example with `asyncio.wait_for`) drops the request if
+  QGIS has not started it yet. A request that is already running is not stopped.
+  Cancelled MCP calls are kept in the recording, with the code `cancelled`.
+
+- `signal_spy_get_emissions()` returns `dropped`, the number of emissions
+  discarded because of `max_emissions`.
+
+- Exceptions in Python threads and in `__del__` are recorded with the other
+  uncaught exceptions, so they also fail a test while
+  `qgis_fail_on_uncaught_exception` is on.
+
+- The diagnostic bundle includes every connected QGIS (`qgis-<name>/`), and
+  `meta.json` lists the ones that could not be read (`not_collected`).
+
+- `QgisCheckSkippedWarning` tells you when the check for uncaught exceptions or
+  logged messages could not run.
+
+- **New error codes: `instance_lost`, `result_too_large` and
+  `evicted_by_takeover`.** `instance_lost` means that QGIS disconnected after
+  the Hub had sent it the command, so the command may have run;
+  `instance_not_found` now always means that nothing was sent.
+  `result_too_large` means that the command ran but its result was over 64 MiB.
+  `evicted_by_takeover` means that another QGIS took over the label.
+
+- **`timeout_s` for long work.** `qgis_execute_python`,
+  `qgis_execute_with_permission` and `qgis_render_map` (MCP, up to 300 s) and
+  pytest's `call()`, `execute_python()`, `execute_python_detailed()`,
+  `render_map()`, `snapshot_ui()`, `check_actionability()` and `read_cell()` can
+  wait longer, or shorter, than 30 s for QGIS.
+
+- **`QgisCommandError`** in `pytest_qgis_puppeteer`, the parent of
+  `WidgetOperationError`, with `command`, `error` and `result`.
+
+- **`overwrite`** for the MCP tools `qgis_screenshot` and `qgis_render_map`.
+
 - **The QGIS plugin is all you need to use QGIS from Claude (ADR-0008).** The
   MCP gateway in the plugin now runs on the Python that comes with QGIS, so
   Python, pip or uv are no longer needed for it. *Plugins → QGIS Puppeteer*
@@ -680,6 +737,154 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed (breaking)
 
+- `qgis_set_canvas_extent` returns in `extent` what the canvas really shows, and
+  no `extent` with `wait=false`. Empty, NaN and infinite extents are refused.
+
+- Keys sent to the map canvas first make its window active in Qt, so shortcuts
+  work while QGIS is in the background. If that fails, the result has a
+  `warning`.
+
+- `QgsDateEdit` takes and returns `yyyy-MM-dd`, and `QgsTimeEdit` `HH:mm:ss`,
+  instead of the date-time form. NULL is returned as `null`.
+
+- `set_value` refuses disabled combo box items, tabs and rows.
+
+- With the default scope, `hidden` and a count of 0 are no longer met while
+  another visible window still has a match.
+
+- `signal_spy_count()` and `signal_spy_get_emissions()` raise `QgisCommandError`
+  (`spy_not_found`) for a spy that was stopped or never started, instead of
+  reporting 0 emissions. `signal_spy_start()` and `wait_for_signal()` raise it
+  for a mistaken selector. `count` and `next_index` of a signal spy keep
+  counting past `max_emissions`.
+
+- A project given as a path matches only that exact path, not another project
+  with the same file name. Projects stored in a database can be selected by
+  name.
+
+- When several QGIS use the same label with takeover, the one started last keeps
+  it, even if an older one reconnects later.
+
+- A QGIS without a label gets a number when its automatic name is already taken,
+  instead of being refused.
+
+- Only a QGIS started by pytest closes itself when the Hub refuses it. One
+  started with `qgis_puppeteer.launcher` stays open.
+
+- `risk_level` is `safe` only for code that is known to only read and to end.
+  Loops with `while`, loops over features or layers inside one another,
+  calculations that can grow very large, item assignment and functions of
+  imported modules are no longer `safe`. Ordinary reading such as
+  `layer.name()` now is.
+
+- Recorded actions hide more values that may be a password: text typed with
+  `wait=False` outside the map, an unknown `key`, `expected` of a failed
+  `qgis_wait_for` when the value could not be seen, and arguments named like a
+  secret.
+
+- Misspelled ini values, environment variables and marker arguments stop the run
+  instead of being ignored. `spawn_qgis()` refuses wrong argument types.
+
+- The target set with `use_instance()` ends with the test. A module-scoped QGIS
+  is used only by tests that name its fixture.
+
+- If a dialog handler cannot be removed because QGIS does not answer, it is
+  removed before the next test, or the session QGIS is restarted.
+
+- Checks after a test cover every connected QGIS, and wait up to 30 seconds per
+  test for one that does not answer. A leftover check that could
+  not read QGIS warns for every affected test.
+
+- **A command that QGIS answers with `success: false` is a failure.** MCP
+  returns a tool error, and the pytest methods for layers, the canvas extent and
+  images raise `QgisCommandError`. `call()` still returns the plain dict.
+
+- **MCP tools refuse unknown arguments** and list the ones they take, instead of
+  ignoring them.
+
+- **pytest's `screenshot()` and `render_map()` replace an existing file**, and
+  take a relative `output_path` from pytest's working folder.
+
+- **An image over 675 KB is not attached to the result of the MCP tool
+  `qgis_render_map`.** The result has its path and the reason.
+
+- **Mistakes in a selector are refused.** An unknown key, a value of the wrong
+  type (including `None`), an unknown `scope` or a broken regular expression is
+  now an `invalid_selector` error instead of being ignored. In pytest, creating
+  the locator raises `InvalidSelectorError` (a `ValueError`). A dialog
+  handler's `predicate` is checked in the same way and takes only keys that a
+  window has; before, a misspelled key made the handler answer every dialog.
+
+- **`to_be_checked()` and `checked` / `unchecked` look only at the check
+  state.** A widget without one, such as a label or a plain button, meets
+  neither form. Checkable group boxes and custom buttons now report `checked`
+  in snapshots.
+
+- **A combo box item or tab whose text appears more than once is refused** with
+  `item_ambiguous` and the numbered candidates. Choose it by number.
+
+- **Unknown keys in `cell` are refused** with `invalid_value`.
+
+- **Layer sources no longer contain passwords or API keys.** `qgis_list_layers`
+  and `qgis_get_layer_info` remove passwords, tokens, API keys and HTTP headers
+  from `source`. A key that is part of a URL's path cannot be recognised.
+
+- **The list of always-allowed Python code moved to your user folder.** It is
+  now `%LOCALAPPDATA%\qgis_puppeteer\whitelist.json` on Windows,
+  `~/Library/Application Support/qgis_puppeteer/whitelist.json` on macOS and
+  `~/.local/share/qgis_puppeteer/whitelist.json` (or under `$XDG_DATA_HOME`) on
+  Linux, the same for every QGIS and profile. `.claude/qgis_whitelist.json` is
+  no longer read, so a folder you received cannot allow code; copy the entries
+  you still want.
+
+- **`layer_name` also takes a layer ID, and a shared name is refused.** When
+  several layers have the name, the call fails with `layer_ambiguous` and lists
+  the candidates, instead of using the first one. Results now include
+  `layer_id`.
+
+- **`qgis_screenshot` and `qgis_render_map` do not replace an existing file
+  unless `overwrite` is true.** Without it they fail with `file_exists`.
+  `output_path` must be an absolute path that ends with `.png`. The old file is
+  kept when the new image cannot be made. The pytest client replaces files as
+  before.
+
+- **Mouse and key input to a canvas behind a modal dialog is refused** with
+  `widget_covered`, like a click on any other widget.
+
+- **The risk level of Python code is `safe` only when everything in it is known
+  to be read-only.** Aliases, subscripts and renamed imports could hide a
+  dangerous call before.
+
+- **A busy QGIS keeps its label.** A second QGIS with the same label used to
+  take it when the first one was too busy to answer a ping for 2 seconds. Now
+  it gets the label only when the first one has disconnected. A QGIS that was
+  killed still gives its label to the next one without any setting. A QGIS that
+  hangs keeps its label until you end it, or until a QGIS with
+  `QPUPPETEER_WORKER_TAKEOVER=1` takes it.
+
+- **A QGIS that loses its label to a takeover says so.** It shows a message,
+  stops reconnecting, and no longer stays connected without being listed.
+
+- **On Linux without `XDG_RUNTIME_DIR`, the Hub file is looked up in
+  `/run/user/<uid>` first** when that folder is yours, then in
+  `~/.local/state`. QGIS and Claude now find the same Hub when only one of them
+  has the variable.
+
+- **`NotConnectedError` says why the connection closed.** Its message has the
+  WebSocket close code and reason, also available as `close_code` and
+  `close_reason`.
+
+- **Misspelled environments stop pytest.** With an `environments.toml`, a
+  `qgis_env` marker that names an unknown environment or passes something other
+  than strings is a usage error, and so is an unknown key in the file. Such
+  tests and settings were silently ignored.
+
+- **A test during which QGIS crashes fails.** Restarting QGIS, leaving
+  `spawn_qgis()` or closing QGIS normally does not fail it. An
+  uncaught-exception check that could not run is now reported instead of being
+  skipped silently, and when several QGIS are running and no target is set,
+  each of them is checked.
+
 - **All code now lives in the plugin folder, under GPL-3.0-or-later.** The
   `packages/` folder, from which the plugin carried generated copies, is gone,
   so the repository can no longer be installed with pip. Connect your Python
@@ -906,7 +1111,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **The MCP tool can no longer grant a permanent permission.**
   `qgis_execute_with_permission` used to accept `permission="always"`, which writes
-  the code into `<project root>/.claude/qgis_whitelist.json` and then runs it without
+  the code into the list of always-allowed code and then runs it without
   asking in every later session. That argument is filled in by the caller, and nothing
   verifies that a human was consulted, so an MCP client could widen the permanent
   policy on its own in a single call. The MCP tool now accepts `once`, `session` and
@@ -978,6 +1183,214 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Hub's `pid`.
 
 ### Fixed
+
+- Searching for widgets no longer crashes QGIS when PyQt returns the Python
+  object of a widget that is already gone.
+
+- `qgis_select_features` no longer refuses correct expressions that use
+  `aggregate()`.
+
+- A request that was already waiting when another one opened a dialog now runs, so
+  it can close the dialog. Before, both could time out.
+
+- QGIS is shown as active again as soon as it answers a long operation.
+
+- `press_sequentially` no longer types the text again after it stopped half way.
+
+- Ctrl, Shift and other modifiers no longer stay pressed in Qt after a key was
+  sent.
+
+- A dialog that is closed and opened again at once is answered again.
+
+- Clicks on text fields, graphics views and containers reach the widget under
+  the point, and clicking a menu bar item opens its menu instead of only
+  reporting success.
+
+- Widgets outside the visible part of a scroll area are scrolled into view
+  before they are used.
+
+- Selecting a table row by text presses the matching column.
+
+- Typing today's date into an empty QGIS date field is kept.
+
+- Typing a time into a field that shows no seconds no longer fails because of the
+  seconds it hides.
+
+- Passwords, tokens and API keys are hidden in many more forms of layer sources,
+  and also in plain widgets, logged messages, exceptions, `render_errors`, layer
+  tool errors and the project location shown for a project stored in a database.
+
+- Passwords after an e-mail user name, in XML options, in header lists and after
+  a full-width colon are masked, also in the message bar, handler errors and
+  logs.
+
+- Passwords typed into a field no longer appear in tracebacks, JUnit XML or the
+  bundle, also with `--showlocals`, after Ctrl+C, and when a QGIS exception or
+  message repeats them.
+
+- Code that could not be analyzed (NUL characters, very deep nesting) no longer
+  raises; it is reported as `dangerous`.
+
+- MCP: calls made at the same time share one Hub connection, and a timeout or an
+  error in one call no longer loses the results of the others.
+
+- MCP: text with half of a surrogate pair is refused as an invalid argument.
+
+- MCP: `qgis_render_map` no longer attaches an unrelated local file when QGIS
+  runs on another machine, nor a file that is old or not a PNG.
+
+- `E2EAutomationClient.connect()` connects again after a failed attempt or a
+  lost Hub, and leaves no event loop behind.
+
+- The Hub no longer runs a `python.bat` or `python.exe` found in the folder of
+  the opened project, and the launcher on Windows no longer looks for a command
+  in the current folder.
+
+- A project opened while QGIS was connecting to the Hub is shown correctly, and
+  long or unusual project names no longer stop QGIS from registering.
+
+- The Hub limits the size and number of connections that have not registered
+  yet.
+
+- `xfail` no longer hides a lost QGIS, an uncaught exception or a logged
+  message. The exit code, JUnit XML, `summary.json` and `-x` agree.
+
+- On Windows, QGIS and the Hub no longer stay behind when pytest is killed or
+  when Ctrl+C is pressed again during cleanup.
+
+- A hung QGIS is no longer asked again and again after a timeout.
+
+- Relative paths work for `qgis_bin`, `qgis_python` and `qgis_command`, and a
+  launch error names the program.
+
+- Warnings pushed out by many light messages are no longer missed.
+
+- The Hub started by pytest no longer keeps the current folder in use.
+
+- **The MCP launcher no longer starts Python with `-I` on macOS and Linux**,
+  which would keep the `python3` of QGIS for macOS from finding its standard
+  library. Not yet checked on macOS.
+
+- **Without QtWebSockets (a separate package on Debian and Ubuntu), the plugin
+  names the package to install.**
+
+- **Passwords are hidden in more places.** Text typed with `qgis_press_key` is
+  hidden in `actions.jsonl` and the MCP recordings when it went, or may have
+  gone, into a password field. The arguments of a signal of a password field
+  are hidden in `signal_spy_get_emissions()` and `wait_for_signal()`.
+
+- **`expect()` no longer waits far beyond its `timeout_s` for a hung QGIS.** A
+  5 s wait could take a minute and then fail with "no widget matched". It now
+  says that QGIS did not answer, and a QGIS that is gone is reported at once.
+
+- **`wait_for_signal()` no longer gives up after 30 s** when told to wait longer.
+
+- **pytest no longer asks a QGIS that timed out or disconnected for a
+  screenshot**, which doubled the wait.
+
+- **`wait_for_ready()` no longer takes a QGIS that disconnects while it is being
+  checked as ready.**
+
+- **QGIS no longer runs a request from a peer that has not proved that it is
+  the Hub.**
+
+- **A malformed message from an unauthenticated peer no longer escapes the
+  Hub's error handling.** Deeply nested JSON, very long integers and invalid
+  Unicode now only close that connection, and an unexpected exception in the
+  Hub is logged.
+
+- **A client connected over the network can no longer register again as a
+  QGIS** and receive commands meant for the real one.
+
+- **A QGIS that disconnects while the Hub is checking its label is no longer
+  listed,** and two QGIS waiting for the same label no longer both get it.
+
+- **A QGIS keeps its `instance_id` when it reconnects,** also when it has no
+  label and has opened a project since, or when its label was changed to `A
+  (2)`. It also reports the project it opened while disconnected, and is no
+  longer closed again right after it returns from more than 5 minutes of
+  silence.
+
+- **One result over 64 MiB no longer breaks the client's connection** and every
+  other call waiting on it.
+
+- **Deleting the Hub file no longer splits QGIS and its clients between two
+  Hubs.** The Hub writes the file again within seconds. If another live Hub
+  already owns the file, the Hub closes its connections so that everyone
+  reconnects to that one, and exits with code `3`. A Hub started with
+  `--listen` takes its file back once instead.
+
+- **Counting by `title`, `label` or `placeholder` no longer counts unrelated
+  menu actions.**
+
+- **`to_be_hidden()` and `to_have_count(0)` no longer pass just because QGIS
+  has no active window** while the widget is still visible.
+
+- **`label` finds the right field in dialogs that QGIS builds in C++.**
+
+- **A dialog that stays open after a handler answered it is not answered
+  again** each time another window closes over it.
+
+- **A dialog handler reports a disabled or hidden button as a failure** instead
+  of a click, and a `once` handler is kept.
+
+- **`qgis_select_features` refuses a wrong expression.** A syntax error or an
+  unknown field fails with `invalid_expression` instead of selecting nothing
+  and reporting success.
+
+- **`sys.exit()` in executed Python code is returned as a failure** instead of
+  escaping into QGIS. `KeyboardInterrupt` is handled the same way.
+
+- **`qgis_screenshot` waits up to 10 seconds for the map to finish drawing.**
+  If it is still drawing, the result has `complete: false` and a `warning`.
+
+- **The list of always-allowed code keeps changes made by hand or by another
+  QGIS.** A file that cannot be read is left alone, and `whitelist_error` says
+  when a permission could not be saved.
+
+- **Typed text follows the keyboard focus.** After a Tab, `qgis_press_key`
+  sends the rest of `text` to the field that has the focus. When it cannot go
+  on, it fails and `keys_sent` says how many keys were sent.
+
+- **Ctrl+C while QGIS starts no longer leaves QGIS or the Hub running.** Any
+  exception before QGIS registers now gets the same cleanup as a timeout. A
+  second Ctrl+C during the cleanup kills QGIS at once.
+
+- **A failed `fresh_qgis` setup no longer breaks the tests after it.** When
+  `pytest_qgis_ready` raised, later tests were still sent to the QGIS that had
+  been stopped.
+
+- **Runs with several envs no longer end green after stopping early.** Every
+  exit code of an env other than 0, 1 and 5 is now returned as it is. When
+  pytest stops before the envs run, no env runs and its exit code is kept.
+  `summary.json` says `not_run_due_to_parent_exit`.
+
+- **Closing QGIS on Linux and macOS no longer waits about 17 seconds.** A QGIS
+  started directly by pytest was taken for running after it had exited, with a
+  wrong warning. Not yet checked on those systems.
+
+- **`qgis_auto_fresh_after_failure` counts setup failures.** A fixture that
+  fails after the `qgis` fixture is ready now counts as a failure. A QGIS that
+  failed to start does not.
+
+- **pytest no longer kills another program that took over the Hub's port.** It
+  stops the process on that port only when it is the Hub it started.
+
+- **pytest-xdist workers no longer repeat the work of the main process.** They
+  do not run the envs or write `_env_stats.json`, and they pass startup message
+  problems to the main process. Not yet checked with pytest-xdist itself.
+
+- **The advice for plugins whose protocol versions do not match now works, and
+  stays on screen.** It said to close every QGIS, but an open Claude session or
+  script also keeps the old Hub running, so QGIS was refused again. The message
+  now names them too. A refused registration stays in the message bar until you
+  close it, instead of 5 seconds.
+
+- **A QGIS that the Hub refuses no longer takes over the MCP launcher.** A newer
+  plugin pointed the launcher at itself when QGIS started, even when the running
+  Hub then refused it, so the next Claude session could not reach the QGIS that
+  was already running. It now does so only after it has registered. A missing or
+  broken launcher is still written at startup.
 
 - **The Hub stops 30 seconds after the last QGIS closes again.** Since the Hub
   asks for its token, it dropped the goodbye of a QGIS that closed normally and
@@ -1552,7 +1965,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   risk analysis in the same round trip. The guide now says what actually happens and
   who involves a human — the MCP client's own approval UI, or the pytest wrapper
   raising `ConfirmationRequiredError` — spells out which permission values each caller
-  may choose, and points at `<project root>/.claude/qgis_whitelist.json` as the
+  may choose, and points at the list of always-allowed code as the
   remaining way to grant a permanent allowance. The same false premise is corrected
   in ADR-0002 §9 (with a dated note — the trusted-mode decision itself still holds)
   and in the `ConfirmationRequiredError` / pytest-plugin docstrings.

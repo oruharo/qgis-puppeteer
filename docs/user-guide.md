@@ -76,6 +76,11 @@ qgis-puppeteer は QGIS を **WebSocket 経由で外部から操作する** 基�
 必要なもの:
 
 - QGIS 3.34 以上（QGIS 4 を含む）
+- Debian / Ubuntu では、QGIS のほかに Qt の WebSocket のパッケージ。PyQt の本体とは別に
+  配られていて、無いとプラグインを読み込めない（`QGIS Puppeteer needs PyQt5.QtWebSockets`）:
+  ```bash
+  sudo apt install python3-pyqt5.qtwebsockets   # QGIS が Qt 6 なら python3-pyqt6.qtwebsockets
+  ```
 - pytest・スクリプトから使うなら、QGIS の外の Python 3.10 以上（Claude から使うだけなら
   要らない）
 
@@ -94,7 +99,8 @@ QGIS Puppeteer プラグインを QGIS に組み込む（必須）:
 2. QGIS を起動し、Plugin Manager で `QGIS Puppeteer` を有効化
 
 プラグインのフォルダが `qgis_puppeteer` パッケージ一式を含み、標準ライブラリと QGIS に
-付いてくる Qt だけで動くので、QGIS の Python に追加で入れるものは無い。
+付いてくる Qt だけで動くので、QGIS の Python に追加で入れるものは無い（Debian / Ubuntu の
+パッケージを除く）。
 
 **QGIS の Python に別の `qgis_puppeteer` を入れないこと。** QGIS は
 プラグインフォルダを sys.path の先頭に足してから `import qgis_puppeteer` するので、
@@ -180,8 +186,8 @@ Claude Desktop なら、コピーされるのは次のような内容になる:
 | macOS | `~/Library/Application Support/qgis_puppeteer/mcp` |
 | Linux | `$XDG_DATA_HOME/qgis_puppeteer/mcp`（無ければ `~/.local/share/qgis_puppeteer/mcp`） |
 
-- プラグインがいくつもあるときは、いちばん新しい版を指す。同じ版なら、先に指したものの
-  まま変えない。
+- プラグインがいくつもあるときは、Hub につながったことのある、いちばん新しい版を指す。
+  同じ版なら、先に指したもののまま変えない。
 - 指している QGIS やプロファイルを消すと、次にほかの QGIS（プラグインが有効なもの）を
   起こしたときに、そちらへ向け直す。
 - `QPUPPETEER_HUB_FILE` を立てて起こした QGIS（pytest が起こすものなど）は、起動ファイルに
@@ -259,7 +265,7 @@ async def main():
         # 代わりにようこそ画面を出しているので、失敗が返る
         await client.call(
             "qgis_screenshot",
-            {"output_path": "C:/tmp/screenshot.png"},
+            {"output_path": "C:/tmp/screenshot.png", "overwrite": True},
         )
 
 asyncio.run(main())
@@ -376,6 +382,11 @@ pytest は起こす QGIS の env に `QPUPPETEER_HUB_FILE`（pytest の Hub の 
 入れるので、launcher 側でそれを QGIS に渡せばよい。pytest を起こしたシェルにある
 ほかの `QPUPPETEER_HUB_*` は、QGIS の env から外す。
 
+`qgis_bin` / `qgis_python` と `qgis_command` の先頭には、相対パスも書ける。ini と
+`environments.toml` に書いたものは pytest の rootdir から、CLI 引数と環境変数は pytest を
+起動したフォルダから数える（そこに無ければ、もう一方も探す）。どこにも無ければ、QGIS を
+起こす前に探した場所を出して止まる。フォルダの付かない名前（`python` など）は PATH から探す。
+
 ### 2. 失敗時の診断バンドル
 
 `qgis`（または `automation_client`）を使うテストが本体で落ちると、
@@ -396,7 +407,7 @@ pytest は起こす QGIS の env に `QPUPPETEER_HUB_FILE`（pytest の Hub の 
 | `screenshot.png` | マップキャンバスの画像（`qgis_screenshot`）。メインウィンドウやダイアログは写らない |
 | `snapshot_ui.json` | UI ツリー（`include_main_window=True`、深さ 12） |
 | `list_instances.json` | Hub に登録されている Worker 一覧 |
-| `meta.json` | `nodeid` / 解決済 `qgis_bin` / `qgis_args` / `qgis_command` / 例外 type+message / env name / instances サマリ |
+| `meta.json` | `nodeid` / 解決済 `qgis_bin` / `qgis_args` / `qgis_command` / 例外 type+message / env name / instances サマリ / `not_collected`（応答しないなどで何も取れなかった QGIS と、その理由） |
 | `traceback.txt` | pytest の `longrepr` テキスト |
 | `uncaught_exceptions.json` | テスト中に QGIS 内で誰にも捕まらなかった Python 例外（[誰にも捕まらなかった Python 例外](#uncaught-exceptions) 参照） |
 | `hub_stdout.log` / `hub_stderr.log` | Hub プロセスの直近最大 500 行 |
@@ -404,6 +415,7 @@ pytest は起こす QGIS の env に `QPUPPETEER_HUB_FILE`（pytest の Hub の 
 | `actions.jsonl` | テスト中に QGIS へ送った呼び出しを 1 行に 1 つ（`command` / `params` / `result` / `error` / `duration_ms` / `step_path` / `instance` / `screenshot_path`） |
 | `screenshots/` | 呼び出しのたびに撮ったキャンバスの画像。`actions.jsonl` の `screenshot_path` がここを指す。ini `qgis_diag_capture_screenshots = false` で撮らない |
 | `fresh_qgis.json` / `spawn_stdout.log` / `spawn_stderr.log` | `fresh_qgis` のテストだけ。そのテストの QGIS（`instance_id` / `label` / `pid`）と、その標準出力・標準エラー |
+| `qgis-<名前>/` | QGIS が 2 つ以上あるときだけ。テストの宛先でない QGIS の `screenshot.png` / `snapshot_ui.json` / `uncaught_exceptions.json` / `qgis_messages.jsonl`（宛先の QGIS のものは直下） |
 
 `--env=all` / `--env=A,B` で meta-parent モードで動かした場合、parent 側で
 `outputs/summary.json` も追加で書かれる（per-env stats + totals + 集約 exit code）。
@@ -444,6 +456,7 @@ default_name = "smoke"
 ある `pyproject.toml` のフォルダ）の直下か、その下の `test_e2e/` に置く（直下を先に見る）。
 ほかの場所のものは読まない。`[default_environment]` を省くと `strategy = "named"` に
 なるので、`default_name` を書かないと pytest が起動時に `UsageError` で止まる。
+知らないキー（`qgis-bin` のような書き間違い）も、場所と使えるキーを示して起動時に止まる。
 
 #### env の継承（`extends`）
 
@@ -504,8 +517,10 @@ pytest --env=all --env-strict     # ある env だけ exit 5 (no tests collected
 - `qgis_env` の印の無いテストは、`strategy = "named"` なら選んだ env で動く（`--env` を
   省けば `default_name` の env、`--env=all` / `--env=A,B` ならどの env でも動く）。
   `strategy = "fail"` なら、印の無いテストがあるとテストを回す前に止まる。
+- `qgis_env` に `environments.toml` に無い名前や文字列でないものを渡すと、テストを回す前に
+  `UsageError` で止まる（`environments.toml` の無いプロジェクトでは印を見ない）。
 - `--list-envs` は `--env` 指定有無に関わらず使える（一覧を出してテストは走らせずに終わる）。
-- `--env-strict` は meta-parent モード専用。1 env でも「テストが拾えなかった」を fail 扱いにしたい CI 用途。**全 env が 5** のときは引き続き 5 のまま（CI が green と誤検知しないためのガード）。hard error (2/3/4) は strict 関係なく即時伝播。
+- `--env-strict` は meta-parent モード専用。1 env でも「テストが拾えなかった」を fail 扱いにしたい CI 用途。**全 env が 5** のときは引き続き 5 のまま（CI が green と誤検知しないためのガード）。hard error（0 / 1 / 5 以外）は strict 関係なく即時伝播。
 
 `--env=all` / `--env=A,B` は meta-parent モード。親 invocation が env ごとに
 子 `pytest.main()` を順次起動し、各 env の exit code を集約する:
@@ -514,9 +529,10 @@ pytest --env=all --env-strict     # ある env だけ exit 5 (no tests collected
 |---|---|
 | 全 env が 0 | 0 |
 | いずれかが 1（fail） | 1 |
-| いずれかが 2 / 3 / 4（hard error） | 即時伝播、後続 env は走らない |
+| いずれかが 0 / 1 / 5 以外（hard error。中断の 2 や、`pytest.exit(returncode=10)` など） | 即時伝播、後続 env は走らない |
 | ある env だけ 5（no tests collected） | 吸収して 0 |
 | **全 env** が 5 | 5（CI green 誤検知防止） |
+| env を回す前に親が止まった（Ctrl+C、テストの収集の失敗など） | 親の exit code のまま。env は 1 つも走らない（`summary.json` の `skipped_reason` は `not_run_due_to_parent_exit`）。`--continue-on-collection-errors` なら収集の失敗があっても回す |
 
 artifacts は `outputs/<env_name>/diagnostics/` に env 別に分離される。
 同じ設定が何か所にもあるときは `CLI > 環境変数 > environments.toml > ini` の順に効く。
@@ -576,6 +592,10 @@ def test_auth_skip_bad_layers(qgis):
 | `qgis_bin` / `qgis_python` | env / 既存設定から解決（marker 上書き不可） |
 | `qgis_command` 指定 env | marker `args` は command 末尾に append（host launcher が QGIS へ転送する責務） |
 
+受ける引数は `args`（文字列のリスト）、`env`（文字列から文字列への dict。値はパスでもよい）、
+`register_timeout_s`（使える状態になるまで待つ秒数。省くと `qgis_startup_timeout`）だけ。
+ほかの引数や型の違う値は、テストを回す前に止める。
+
 宛先の切り替えは `qgis` fixture が自動で行う: spawn 後の Worker `instance_id` を
 `automation_client.use_instance(...)` でセットし、test 終了時に元の default に戻す。
 
@@ -607,7 +627,12 @@ qgis_auto_fresh_after_failure = "session"   # または "true"
 `true` では、汚れた session の QGIS はそのまま残る。そのため「落ちる → 次の 1 本は
 通る → また落ちる」と交互になることがある。ふつうは `session` を勧める。
 起こし直しのコストは、失敗 1 件につき QGIS の起動 1 回分（数秒〜十数秒）。
+受ける値は `session` と、`true` / `false`（`yes` / `no`、`on` / `off`、`1` / `0` も同じ）。
+ほかの値はエラーで止まる。
 
+- テストの準備や後片付けの失敗も「失敗」に数える。準備は、`qgis` fixture が済んだあとの
+  もの（ほかの fixture が QGIS を触る途中で落ちた、など）だけ。QGIS の起動そのものの
+  失敗は数えない
 - `session` でも、失敗したテストが `fresh_qgis` だった場合は起こし直さない
   （session の QGIS を使っていないため）
 - 起こし直した QGIS は instance_id が変わる。`qgis` / `automation_client` は
@@ -661,7 +686,16 @@ def test_two_workers_compare(automation_client):
 
 `qgis_bin` には実行ファイルのパスを渡す（ini の `qgis_bin` は自動では入らない）。
 
-`spawn_qgis()` は context exit で graceful → force kill する。
+相対パスは今のフォルダから数える。`args` / `command` は文字列のリスト、`env` は文字列から
+文字列への dict で渡す（値は `tmp_path` などのパスでもよい。違えば起こす前に `ValueError`）。
+
+`spawn_qgis()` は context exit で graceful → force kill する。その QGIS を
+`use_instance()` で宛先にしたまま抜けたら、起こす前の宛先に戻す。
+
+pytest が強制終了されて片付けができなかったときも、起こした QGIS と Hub は残らない
+（Windows。Job Object に入れて、pytest と一緒に止まるようにしている。入れられない環境では、
+Python がふつうに終わるときに止めるだけになる。posix で pytest が `SIGKILL` されたときは
+残る）。入れるのは pytest が起こしたプロセスと、そこから起きたものだけ。
 
 **ラベルと、登録されなかったとき**:
 
@@ -678,6 +712,8 @@ def test_two_workers_compare(automation_client):
   入る。属性 `returncode` / `stderr_tail` でも読める。これも `WorkerRegisterTimeout`
   の下位型。0 で終わったときは待ち続ける（`start` で QGIS を起こしてすぐ 0 で終わる
   ランチャーがあるため）。QGIS が使える状態になっていれば、終了コードは問わない
+- 待つ間に Ctrl+C を押したときや Hub が切れたときも、起こした QGIS を止めてから抜ける。
+  片付けの間にもう一度 Ctrl+C を押すと、待たずに強制終了する
 - `register_timeout_s` までに使える状態にならなかったら `WorkerRegisterTimeout` に
   なる。起動したコマンドが stderr に何か出していれば、その最後の 10 行がメッセージに
   入る。そのとき Hub に自分の QGIS が見えていれば（登録はされたがプロジェクトの
@@ -687,10 +723,11 @@ def test_two_workers_compare(automation_client):
   後から遅れて登録してきた QGIS は Hub に断られ、QGIS Puppeteer プラグインが
   QGIS を自分で閉じる（閉じきれなければ約 12 秒後に強制終了する。どちらも理由を
   QgsMessageLog と stderr に残す）
-- 自分で閉じるのは、`launch_token` 付きで起こされ、まだ一度も登録できていない QGIS
-  だけ。登録を断られた理由は問わない。一度でも登録できた QGIS は、つなぎ直しを
-  断られても閉じない（Hub が起動し直した後など）。人が普通に起こした QGIS は
-  token を持たないので対象外
+- 自分で閉じるのは、pytest が起こし（環境変数 `QPUPPETEER_CLOSE_IF_UNREGISTERED=1` を
+  付けている）、まだ一度も登録できていない QGIS だけ。登録を断られた理由は問わない。
+  一度でも登録できた QGIS は、つなぎ直しを断られても閉じない（Hub が起動し直した後
+  など）。人が起こした QGIS は、`qgis_puppeteer.launcher` で起こしたものも閉じない。
+  pytest の QGIS も閉じさせたくなければ `env={"QPUPPETEER_CLOSE_IF_UNREGISTERED": "0"}` を渡す
 - 待ちが切れた時点で Hub に自分の QGIS が何も見えなければ（登録の要求を送って
   こない。プラグインが読み込まれない、など）、環境変数の `launch_token` で探して
   止める。Windows では、名前が `qgis` で始まる実行ファイル（`qgis-ltr-bin.exe`
@@ -720,7 +757,8 @@ pytest test_e2e/
 ```
 
 Windows の cmd では `set QPUPPETEER_E2E_USE_RUNNING_QGIS=1`、PowerShell では
-`$env:QPUPPETEER_E2E_USE_RUNNING_QGIS = "1"`。
+`$env:QPUPPETEER_E2E_USE_RUNNING_QGIS = "1"`。受ける値は `1` / `0`（`true` / `false`、
+`yes` / `no`、`on` / `off` も同じ）で、ほかの値はエラーで止まる。
 
 繋ぐ先は、`QPUPPETEER_HUB_FILE` の Hub ファイルに書かれた Hub。立っていなければ
 既定の Hub ファイルの Hub（QGIS のプラグインが自分で起こす Hub）。その Hub が
@@ -847,6 +885,11 @@ QGIS を起こす launcher はすぐ終わるので、`taskkill /T` でも QGIS 
 `qgis_click_widget` / 値の操作（`qgis_fill` など）/ Locator が受け取る
 selector dict の全キー。複数キー指定は AND セマンティクス。
 
+書き間違い（表に無いキー、型の違う値（`None` も）、`scope` の値、正規表現の文法）は、探す前に
+断る。待っても直らないので、待つ API でも待たない。MCP と Worker のコマンドは
+`invalid_selector`、pytest の Locator は作るときに `InvalidSelectorError`（`ValueError` の子。
+`qgis_puppeteer.selector_match`）。
+
 ### マッチキー
 
 | キー | 型 | 用途 |
@@ -916,6 +959,10 @@ qgis.locator({"scope": "any", "class_inherits": "QgsAttributeDialog"}).close()
 
 dialog handler の predicate でも `window` / `class_inherits` を使える。
 
+QAction（メニューやツールバーの項目）に当たるのは、`object_name` / `text` とその部分一致・
+正規表現で指すか、`class` / `class_inherits` で QAction と分かるときだけ。`title` / `label` /
+`placeholder` や `attr` だけの selector では、数えるときも候補にしない。
+
 ### スコープ・絞り込みキー
 
 | キー | 型 | 用途 |
@@ -977,6 +1024,12 @@ Locator の操作は、これを **`WidgetOperationError`** にする（`error` 
 `qgis_close_widget` は tool error にする。戻り値を見なくても、押せていない・入っていない・
 閉じていないことに気付ける。
 
+ほかのコマンドの `{"success": false, "error": ...}`（レイヤが無い、画像を保存できない、など）も
+同じ扱いで、pytest の同名のメソッドは **`QgisCommandError`**（`WidgetOperationError` の親。
+`command` / `error` / `result` を持つ）、MCP は tool error にする。例外にせず戻り値の dict を
+見たいときは `qgis.call("qgis_get_layer_info", {"layer_name": "roads"})` を使う。MCP で
+`qgis_execute_python` が許可を待っている（`requires_confirmation`）ときは、失敗にしない。
+
 「発生 RPC」の set は値の操作（`fill` / `select` / `check` / `uncheck` / `set_value`）。
 「Locator での扱い」の「待つ」は、操作の前に待つうえ、Worker が操作の直前に断っても
 timeout まで試し直す（待てば直る理由、`qgis_puppeteer.waiting.RETRYABLE_ERRORS`）。
@@ -986,11 +1039,12 @@ timeout まで試し直す（待てば直る理由、`qgis_puppeteer.waiting.RET
 |---|---|---|---|
 | `widget_not_found` | すべて | scope 内に該当 widget が無い | 現れるのを待って poll を継続、timeout で `WidgetNotActionableError` |
 | `selector_ambiguous` | すべて | 複数マッチ + `index` 未指定（strict mode） | poll を続けず即 `SelectorAmbiguousError` |
+| `invalid_selector` | すべて | selector の書き間違い（`message` にどこか） | Locator を作るときに `InvalidSelectorError` |
 | `widget_not_visible` | `set_value` 以外 | 見えていない（別のタブ・隠れたパネルや窓）。人には触れない | 待つ |
 | `widget_covered` | `set_value` 以外 | モーダルの窓が開いていて、その裏にある（`covered_by` に窓） | 待つ |
 | `widget_disabled` | すべて | `widget.isEnabled() == False` | 待つ |
 | `widget_readonly` | set のみ | `isReadOnly() == True` の欄。Qt の setter は読み取り専用の欄にも値を入れるが、人は打てないので断る | 待つ |
-| `item_disabled` / `item_hidden` | set のみ | 選ぶ項目・タブが無効 / 隠れている（`set_value` は隠れた項目を選べる） | 待つ |
+| `item_disabled` / `item_hidden` | set のみ | 選ぶ項目・タブが無効（`set_value` も断る） / 隠れている（`set_value` は隠れた項目・タブを選べる） | 待つ |
 | `wrong_method` | `fill` / `select` / `check` / `uncheck` | 操作と部品が合わない（`fill` をチェックボックスに、など。`hint` に合うメソッド） | `WidgetOperationError` |
 | `no_user_path` | `fill` / `select` / `check` / `uncheck` | 人の道が無い部品・値（`QgsCheckableComboBox`、リンク表示の `QgsFileWidget`、表示の書式で表せない日付）。前提を作るなら `set_value` | `WidgetOperationError` |
 | `user_path_failed` | `fill` / `select` / `check` / `uncheck` | 人の道のあとの状態が合わない（一覧が開かない、Return で項目が変わらない など、下位クラスが Qt の元のクラスと違う動きをする）。setter に黙って切り替えない | `WidgetOperationError` |
@@ -1000,45 +1054,63 @@ timeout まで試し直す（待てば直る理由、`qgis_puppeteer.waiting.RET
 | `widget_not_closable` | close のみ | 窓の中の widget でない、または QGIS のメインウィンドウ（閉じると QGIS が終わる） | `WidgetOperationError` |
 | `combo_item_not_found` | set のみ | `QComboBox` に該当テキストが無い（`available` に候補） | `WidgetOperationError` |
 | `tab_not_found` | set のみ | `QTabWidget` に該当タブが無い | `WidgetOperationError` |
+| `item_ambiguous` | set のみ | `QComboBox` / `QTabWidget` に同じ文字の項目が 2 つ以上ある（`candidates` に番号と文字）。番号で指す | `WidgetOperationError` |
 | `list_item_not_found` | set のみ | `QListWidget` に該当アイテムが無い（完全一致） | `WidgetOperationError` |
 | `index_out_of_range` | set / click | 番号が範囲外（`count` に数）。ComboBox / Tab / List / View と、`cell` の `{"row": N}` | `WidgetOperationError` |
-| `invalid_value` | set / click | 値か `cell` の形が違う（`expected_form` に形）。下の「値の形」 | `WidgetOperationError` |
+| `invalid_value` | set / click | 値か `cell` の形が違う、`cell` に知らないキーがある（`expected_form` に形）。下の「値の形」 | `WidgetOperationError` |
 | `value_not_applied` | set のみ | 入れたあとに読み直した値（`value_after`）が頼んだ値と違う。Qt が黙って丸めた・切り詰めた・無視した | `WidgetOperationError` |
 | `unsupported_widget_type` | set のみ | 値設定に未対応の widget クラス | `WidgetOperationError` |
 | `set_value_failed` | set のみ | setter 内部で例外（`message` フィールドに詳細） | `WidgetOperationError` |
 | `row_not_found` / `row_ambiguous` | set / click | 表・ツリーのセルの文字に当たる行が無い / 複数ある（`rows` に番号）。`column` で絞るか `row` で指す | `WidgetOperationError` |
-| `row_hidden` | set / click | `setRowHidden` で隠した行を `row` で指した（`set_value` は選べる） | 待つ |
+| `row_hidden` | set / click | `setRowHidden` で隠した行を `row` で指した（`set_value` も断る） | 待つ |
 | `row_collapsed` | set / click | 子の行の上の段が畳まれていて、ツリーが段を開けない（`itemsExpandable` が False） | `WidgetOperationError` |
 | `column_not_found` | set / click | `column` の見出しの名前か番号が無い（`available` に見出し） | `WidgetOperationError` |
 | `column_ambiguous` | set / click | `column` の見出しの名前に当たる列が複数ある。列の番号で指す | `WidgetOperationError` |
 | `no_model` | set / click | View に model が未設定 | `WidgetOperationError` |
 | `cell_needs_a_view` | set / click | 表・ツリー・リストでない widget に `cell` を付けた | `WidgetOperationError` |
 | `no_visible_column` | click のみ | `cell` の行に、見えている列が 1 つも無い | `WidgetOperationError` |
-| `cell_disabled` | set / click | `cell` で指した項目が無効（押しても Qt が黙って無視する） | 待つ |
+| `cell_disabled` | set / click | `cell` で指した項目か、選ぶ行のセルが無効（押しても Qt が黙って無視する） | 待つ |
 | `cell_not_checkable` | set のみ | `cell` のセルに、人が押せるチェックの欄が無い（`ItemIsUserCheckable` が無いか、チェックの値が無い。`check_state` に今の値）。チェックのある列を `column` で指す | `WidgetOperationError` |
 | `column_hidden` | set のみ | `cell` でチェックを付け外す列が隠れている | `WidgetOperationError` |
-| `click_missed` | click のみ | 送る位置が指したセルに当たらない（セルが画面に出ない、別の行に当たる） | `WidgetOperationError` |
+| `click_missed` | click / set | 送る位置が指したセルやチェックの印に当たらない（セルが画面に出ない、別の行に当たる） | `WidgetOperationError` |
+| `menu_not_opened` | click のみ | メニューを持つ `QAction` のメニューが開かなかった（親のメニューが閉じている、メニューバーに入りきらない、項目が無い。`hint` に次にすること） | `WidgetOperationError` |
+| `no_item_at_point` | click のみ | メニューバー・メニュー・タブの並びの部品を押したが、中心に項目が無い。項目（`QAction`）を指すか、タブは `select` で選ぶ | `WidgetOperationError` |
 | `point_covered` | click / set | マウスのイベントで押す（`kind` が `"left"` 以外か `cell` 付き、`click()` を持たない部品、タブ・行・行のチェックの `select` / `check`）位置が、別の widget に覆われている（`covered_by` に覆っている widget） | 待つ |
 
 `wait=False` で積んだ click の、送る時点の失敗（`click_missed` / `point_covered` /
-`row_gone`）は、戻り値ではなく `qgis_get_recent_exceptions` に残る。
+`row_gone` / `menu_not_opened` / `no_item_at_point`）は、戻り値ではなく
+`qgis_get_recent_exceptions` に残る。
+
+マウスのイベントで押すとき、送る先は人が押したときと同じく、その点にある一番内側の部品になる
+（入れ物の中心にボタンがあれば、そのボタン）。中の部品に送ったら `pressed_widget` に要約が入る。
+チェックの付く `QGroupBox` は、中心でなくチェックの印を押す。どの部品もイベントを受け取らな
+ければ `accepted: false` と `hint` が付く。受け取ったうえで `ignore()` する自作の部品でも
+こうなるので、失敗にはしない。
+
+メニューを持つ `QAction` の click は、メニューバーならその項目を押してメニューを開く
+（`menu_opened: true`）。続けて `scope="popup"` で項目を選ぶ。下位メニューは、親のメニューを
+開いてから指す。ツールバーのボタンは人が押したときと同じ動きをし、押すだけでメニューが出る
+ボタン（`InstantPopup`）では、メニューが閉じるまで返らないので `wait=False` にする。
+
+`QScrollArea` の中で画面の外にある部品は、操作の前に見える所まで出す（`set_value` は出さない）。
 
 ### 値の形と、入ったあとの確かめ（`qgis_fill` / `qgis_select` / `qgis_check` / `qgis_uncheck` / `qgis_set_value`）
 
 | widget | 渡す値 |
 |---|---|
 | `QLineEdit` / `QTextEdit` / `QPlainTextEdit` | 文字 |
-| `QComboBox` / `QTabWidget` / `QListWidget` | 項目の文字（完全一致）か番号 |
+| `QComboBox` / `QTabWidget` / `QListWidget` | 項目の文字（完全一致）か番号。同じ文字の項目が 2 つ以上あれば断るので、番号で指す |
 | `QTableWidget` / `QTableView` / `QTreeWidget` / `QTreeView` / `QListView` | 行の番号、または `{"row": N}` / `{"text": セルの文字, "column": 見出しの名前か番号}` / `{"path": [段, ...]}`（下の「表の行」） |
-| `QCheckBox` / `QRadioButton` | `true` / `false`、または文字の `"true"` / `"false"` |
+| `QCheckBox` / `QRadioButton` / チェックの付く `QGroupBox` | `true` / `false`、または文字の `"true"` / `"false"` |
 | `QSpinBox` | 整数（`3.7` は断る。黙って切り捨てるため） |
 | `QDoubleSpinBox` | 数 |
-| `QDateEdit` | `"yyyy-MM-dd"` |
-| `QTimeEdit` | `"HH:mm:ss"` |
-| `QDateTimeEdit` | `"yyyy-MM-ddTHH:mm:ss"` |
+| `QDateEdit` / `QgsDateEdit` | `"yyyy-MM-dd"` |
+| `QTimeEdit` / `QgsTimeEdit` | `"HH:mm:ss"` |
+| `QDateTimeEdit` / `QgsDateTimeEdit` | `"yyyy-MM-ddTHH:mm:ss"`。QGIS の部品の空の値（NULL）は `null` で返る |
 | `QgsFileWidget`（QGIS のファイル・フォルダ選択） | パスの文字（1 つ）。`setFilePath()` で入れ、`filePath()` で読み直す。まだ無い場所も入れる。区切り（`\` と `/`）や末尾の区切りの違いは失敗にしない |
 
-- 入れたあとの値を `value_after` に返す（`prior_value` と同じ形）
+- 入れたあとの値を `value_after` に返す（`prior_value` と同じ形）。番号で選んだコンボは、
+  文字ではなく今の番号で比べる（違えば `index_after` に今の番号）
 - 頼んだ値と違えば `value_not_applied`（範囲外の数・日付が丸められた、`maxLength`
   で切り詰められた、グループの中で排他のラジオボタンが外れなかった、など）。
   `verify=False`（Locator の `fill` / `select` / `check` / `uncheck` も受ける）で
@@ -1320,6 +1392,9 @@ name.press("Enter")                       # Enter で確定する
   `["ctrl", "shift"]` など。`press_sequentially(text)` は 1 文字ずつ押す
 - 人と同じく、まずこの部品を押して窓をアクティブにし、フォーカスを移してから、
   フォーカスのある部品（この部品の中）にキーを送る。押したあともフォーカスは残る
+- `press_sequentially` の途中で打てなくなったら（打った文字がモーダルを開いた など）、時間が
+  残っていても打ち直さず、すぐ失敗にする（打ち直すと文字が重なる）。打ち終えた数は
+  `WidgetOperationError` の `result["keys_sent"]`
 - 地図のキャンバスへのキーは `qgis.canvas()` の `press_key` / `type_text`
   （[キャンバスの操作](#map-canvas-input)）
 
@@ -1453,7 +1528,8 @@ qgis.locator({"object_name": "slidePanel"}, stable=True).click()
 | `is_enabled()` | bool |
 | `count()` | int — selector に当たる見えている widget の数 |
 
-`count()` は待たずに 1 回だけ数え、当たらなければ 0 を返す。2 件以上に当たっても
+`count()` は待たずに 1 回だけ数え、当たらなければ 0 を返す（既定の `scope` で、前に出て
+いる窓に 1 つも無ければ、ほかの見えている窓から数える）。2 件以上に当たっても
 `SelectorAmbiguousError` にしない。数え方は `expect(...).to_have_count(n)` と同じ
 （見えていない widget は数えない。`index` は無視する）。`to_have_count` は数が合うまで
 待ち、`count()` は今の数を読む:
@@ -1475,9 +1551,11 @@ expect(forms).to_have_count(0)
 
 `get_value()` の優先順:
 
-1. `value`（QSpinBox / QDoubleSpinBox）
+1. `value`（QSpinBox / QDoubleSpinBox、日付・時刻の欄。日付は `yyyy-MM-dd`、時刻は
+   `HH:mm:ss`、日時は `yyyy-MM-ddTHH:mm:ss` の文字で、QGIS の欄の NULL は `None`。
+   秒を表示しない欄でも、欄が持つ秒が入る）
 2. `current_text`（QComboBox）
-3. `checked`（QCheckBox / QRadioButton / 押下式）
+3. `checked`（QCheckBox / QRadioButton / チェックできるボタンと QGroupBox）
 4. `current_index`（QTabWidget）
 5. `text`（その他）
 
@@ -1507,7 +1585,8 @@ expect(forms).to_have_count(0)
 - 見出しを隠している表・ツリー（QGIS のレイヤパネルなど）には `columns` が付かない
 - 値は、文字列・数値・真偽値はそのまま、NULL は `null`、日付は ISO 形式（`"2026-10-20"`）、
   それ以外は文字列
-- 中身は伏せない。パスワード欄（下）と違い、モデルの値には伏せる手がかりが無い
+- 中身は伏せない。パスワード欄（下）と違い、モデルの値には伏せる手がかりが無い。QGIS の
+  認証の画面などで秘密を並べる表だけは、中身を出さずに `masked: true` と `row_count` を返す
 
 #### 表の行を全部読む（`read_rows()`）
 
@@ -1543,15 +1622,35 @@ expect(table).to_have_row_count(2500)            # 行の数を待つ
 
 `echoMode` が `Normal` 以外の `QLineEdit`（`Password` / `PasswordEchoOnEdit` /
 `NoEcho`）と、QGIS の `QgsPasswordLineEdit` は、入っている文字を外に出さない。
-テストや人が入れたパスワードが、MCP の応答（エージェントの文脈）や診断バンドルに
+伏せ字にならない QGIS の部品でも、秘密を入れる欄は同じ扱いにする：ESRI と MapTiler の
+トークン、API ヘッダと HTTP ヘッダの表、OAuth2 の API キーと追加のパラメータの表、GDAL の
+認証のオプションの表、IDE 設定の GitHub のトークン、認証の設定を埋め込む接続の文字列、
+3.34 の「表示」を押したパスワード。プラグインの画面で、ふつうの欄に出している秘密は
+見分けられない。テストや人が入れたパスワードが、MCP の応答（エージェントの文脈）や診断バンドルに
 残らないようにするため。
 
 - `qgis_snapshot_ui` / `snapshot()`：`text` を返さず `"masked": true` を付ける。長さも出さない
 - `get_text()` / `get_value()`：`None`
 - click / 値の操作 / actionability の結果に入る widget の要約にも `text` は入らない
 - selector の `text` は、パスワード欄の中身とは一致しない
+- `read_rows()` / `read_cell()`：秘密を並べる表のセルは `null`、`masked` は `true`
 - 値の操作（`qgis_fill` / `qgis_set_value` など）は入れられる。戻り値の `prior_value` / `value_after` は `null`、`masked` は `true`（`value_not_applied` で失敗しても、頼んだ値と入った値は返さない）
-- 入れた値（`value`）は、pytest の `actions.jsonl` と MCP の操作記録では `"***"` に置き換える。時間切れや切断、widget が見つからないなど、相手がパスワード欄だったか分からない失敗でも置き換える（ふつうの欄に入れた値も、そのときは記録に残らない）
+- 入れた値（`value`）と、打った文字（`qgis_press_key` / `press_sequentially()` の `text` と 1 文字の `key`）は、pytest の `actions.jsonl` と MCP の操作記録では `"***"` に置き換える。時間切れや切断、widget が見つからないなど、相手がパスワード欄だったか分からない失敗でも置き換える（ふつうの欄に入れた値も、そのときは記録に残らない）。Tab や改行を含む `text`、途中で止まった `text`、`wait=False` で積んだだけの文字も、パスワード欄へ入ったかもしれないので置き換える。地図に打った文字（`target="canvas"`）は残す
+- 通らなかった、キーの名前でない `key`（`text` との書き間違い）、満たさなかった `qgis_wait_for` の `expected` で、欄の値が見えなかったもの、名前が秘密の引数（`password` / `api_key` など）も `"***"` にする。`code`・`path`・`selector` などは、手順を読み返せるように残す
+
+pytest の失敗の報告（端末、JUnit XML、診断バンドルの文字のファイル）でも、同じ値を `"***"` に
+置き換える。`--showlocals` や `--tb=long` で変数を表示しても、Ctrl+C で止めても、QGIS の
+例外やメッセージにその値が書かれていても同じ。
+
+相手がパスワード欄だったか分からないままの失敗（部品が見つからない、時間切れなど）では、
+引数と変数の表示と、QGIS に送った引数の形（`'value': '...'`）の所だけで置き換える。ふつうの
+言葉を入れたときに、ファイルのパスや部品の名前まで読めなくならないように。
+
+次のものは隠せない:
+
+- テストのコードに直接書いた文字列（失敗した行のソースがそのまま表示される）。本物の
+  パスワードは書かず、環境変数などから読む（`fill(os.environ["DB_PW"])`）
+- テストやプラグインが自分で `print` した値、別の形に変えた値（連結、エンコードなど）
 
 中身を確かめる必要があるテストは、`execute_python` で明示的に読む
 （`_result = dlg.findChild(QLineEdit, "password").text()` など）。そのコードと
@@ -1640,7 +1739,7 @@ expect(qgis.locator({"object_name": "status"})).to_have_text("Done", timeout_s=1
 | `to_have_text(s)` | `get_text()` 完全一致 |
 | `to_contain_text(s)` | `get_text()` 部分一致 |
 | `to_have_value(v)` | `get_value()` 一致 |
-| `to_be_checked()` | `get_value()` が True。`cell=` で表・ツリーの行のチェック（上の「行のチェックを付け外す」） |
+| `to_be_checked()` | チェックが付いている（snapshot の `checked`）。`cell=` で表・ツリーの行のチェック（上の「行のチェックを付け外す」） |
 | `to_have_count(n)` | selector に当たる見えている widget の数 |
 | `to_have_row_count(n)` | 表・ツリー・リストの行の数（snapshot の `row_count` で、100 行の上限は効かない。ツリーは一番上の段の数） |
 
@@ -1649,10 +1748,21 @@ expect(qgis.locator({"object_name": "status"})).to_have_text("Done", timeout_s=1
 `check_actionability` の結果（`exists: False`）を載せて失敗する（Playwright の
 `toBeDisabled` と同じ）。`to_be_hidden()` / `not_.to_be_visible()` は widget が無くても満たす。
 
+既定の `scope` は、前に出ている窓（モーダル、無ければアクティブな窓）だけを探す。別の窓が前に
+出ただけで、まだ見えている部品を「消えた」としないように、そこに無ければほかの見えている窓も
+見て、どこにも当たらないときだけ `to_be_hidden()` と `to_have_count(0)` を満たす
+（`qgis_wait_for` の `hidden` と `count` も同じ）。ほかの窓に残っていれば、
+`check_actionability` の `diagnostics` に数（`matches_elsewhere`）・窓（`elsewhere`）・理由
+（`hint`）が入る。1 つの窓の中だけを確かめるなら、`scope` か `root_object_name` を書く。
+`"modal"` / `"active_window"` と書いても、モーダルもアクティブな窓も無いとき（QGIS が後ろに
+あるなど）は探す場所が無いので、見えている窓の全部で決める。
+
 値を見るマッチャ（`to_have_text` / `to_contain_text` / `to_have_value` / `to_be_checked` /
 `to_have_row_count`）も、否定形を含めて widget があることを要る。たとえば
 `not_.to_have_text("x")` や `not_.to_be_checked()` は、snapshot に widget が無ければ
 満たさず、現れるのを待つ。時間切れのメッセージには `found: False` が載る。
+`to_be_checked()` はチェックの状態があることも要る。ラベルや、チェックできないボタン・枠は、
+`not_` を付けても満たさない。
 
 `not_` プロパティで否定形（「~でなくなるまで待つ」）。selector 多重マッチ時は
 `SelectorAmbiguousError` で即 abort（`Locator` の auto-wait と同じ挙動）。
@@ -1707,8 +1817,8 @@ action は Qt のイベントループに積んで行う（action の中でホ�
 - `predicate`: 窓に当てる条件の dict。使えるキーは `class` / `class_inherits` /
   `object_name` / `object_name_re` / `title` / `title_contains` / `window` と、
   ポップアップ用の `popup`（[ポップアップに答える](#ポップアップに答える)）。
-  `text` / `text_contains` / `text_re` / `label` / `placeholder` / `role` は窓の側に
-  値が無いので、書くとどの窓にも当たらない（エラーにはならない）。
+  ほかのキー（窓の側に値が無い `text` / `label` / `role` などと、探す範囲の `scope` など）と
+  書き間違いは、登録のときに `invalid_selector` で断る（pytest では `ValueError`）。
   空 `{}` は全モーダルにマッチ（catch-all）
 - `action`: `"accept"` / `"reject"` / `"close"` / `"button"` のいずれか
 - `button` (`action="button"` のとき必須): 押すボタン。標準ボタン名（`"Ok"` /
@@ -1728,14 +1838,23 @@ action は Qt のイベントループに積んで行う（action の中でホ�
 qgis.register_dialog_handler({"title": "削除の確認"}, button="Yes")
 ```
 
-- `QMessageBox` のほか、`QDialogButtonBox` を持つダイアログでも押せる
+- `QMessageBox` のほか、`QDialogButtonBox` を持つダイアログでも押せる。そこに無ければ、窓の中の
+  見えているボタンを文言で探す（`QWizard` / `QProgressDialog` / ボタンを並べただけの窓）。同じ
+  文言のボタンが 2 つ以上あれば押さない（`dialog_button_ambiguous`）。標準ボタン名で指せるのは
+  `QDialogButtonBox` のボタンだけ
 - 標準ボタンの文言は QGIS の言語で変わる（日本語では「はい(&Y)」）ので、標準
   ボタンは名前（`"Yes"`）で指すのがよい。文言で指すときは `&` と末尾の `(&N)` を
   除いて比べる（`"いいえ"` で「いいえ(&N)」に当たる）
-- ボタンが見つからなければ何もしない（確認は開いたまま）。その失敗は
+- ボタンが見つからない、無効（`widget_disabled`）、見えない（`widget_not_visible`）なら
+  何もしない（確認は開いたまま）。押せるようになるまで待つことはしないので、後から有効に
+  なるボタンは、Locator の `click()`（有効になるまで待つ）で押すか、有効になってから
+  handler を登録する。その失敗は
   `qgis_get_recent_exceptions` に `QueuedOperationFailed` として残り、
   `qgis_fail_on_uncaught_exception`（既定 ON）でテストが落ちる。`once` の handler は
   使い切らずに残る
+- 1 つの窓には、開いている間に 1 度だけ答える。答えても閉じなかった窓の上に別の確認が
+  開いて閉じても、下の窓には答え直さない。handler を登録すると、開いている窓を見直す。
+  閉じてから同じ窓が開き直されたら（すぐにでも）、また答える
 
 ### 確認を出す操作は `wait=False` と組み合わせる
 
@@ -1760,7 +1879,7 @@ with qgis.dialog_handler({"title": "削除の確認"}, button="Yes"):
   積んだ処理の中での失敗（候補に無い値など）は戻り値ではなく
   `qgis_get_recent_exceptions` に残る
 - 値の操作の `prior_value` は積む前の値。`select_features` は
-  `selected_count` を返さない
+  `selected_count` を返さない（式の誤りは、積む前に断る）
 - 積んでから動くまでの間に対象の widget が消えたら、触らずに失敗として残す
   （QGIS が作った widget は、消えても Python 側が気付かず、触ると QGIS が落ちる）
 - 積んだ処理は、呼び出しが返ったあとで動く。結果は `get_value()` や
@@ -1794,6 +1913,11 @@ def test_delete(qgis):
 （pytest の警告の一覧に出る。`-W error::pytest_qgis_puppeteer.QgisUnusedDialogHandlerWarning`
 で失敗にできる）。`with dialog_handler(...)` も、抜けるときまで使われなかった `once` の
 handler は同じ警告にする。落ちたテストでは知らせない。
+
+QGIS が応答せず外せなかった handler は、次のテストの始めにもう一度外す。それにも応答が
+無ければ、あとのテストの確認に勝手に答えないように、session の QGIS を起こし直す
+（`qgis_auto_fresh_after_failure` の設定に関わらず。dev モードなど起こし直せないときは、
+ログで知らせる）。
 
 テストをまたいで残す handler（session の fixture で登録するもの）は `persist=True` にする。
 後片付けで外さないので、要らなくなったら自分で外す。QGIS を起こし直すと消える:
@@ -1844,12 +1968,15 @@ qgis.register_dialog_handler({"popup": True, "title": "レイヤ"}, button="削�
 ### ネイティブのファイルダイアログ
 
 Windows で `QFileDialog.getOpenFileName` などを既定のまま呼ぶと、OS のダイアログが
-出る。Qt の widget ではないので、UI の一覧にも dialog handler にも見えず、
-答えられない。pytest を `QPUPPETEER_QT_DIALOGS=1` を付けて回すと、pytest が
+出る。中身は Qt の widget ではないので、ファイルを選ぶことも、ボタンを押すことも
+できない。UI の一覧には、中身の無い `QFileDialog` として出る。できるのは閉じること
+だけで、`qgis_close_widget`（`{"class": "QFileDialog"}`）か、dialog handler の
+`action="reject"` を使う（キャンセルと同じ。Windows の QGIS 3.34.6 と 4.4.1 で確認）。
+pytest を `QPUPPETEER_QT_DIALOGS=1` を付けて回すと、pytest が
 起こした QGIS（launch token が付く）で、QGIS Puppeteer プラグインが
 `Qt.AA_DontUseNativeDialogs` を立て、Qt のダイアログ（`QFileDialog`）になる。
 人が普通に起こした QGIS は変わらない（見た目と挙動が変わるので、オプトイン）。
-MCP で人が起こした QGIS を操作するときも OS のダイアログのままで、答えられない。
+MCP で人が起こした QGIS を操作するときも OS のダイアログのままで、閉じることしかできない。
 MCP で操作する QGIS でも、`QPUPPETEER_QT_DIALOGS=1` を立てて `python -m qgis_puppeteer.launcher` で
 起こせば（launch token が付く）、Qt のダイアログになる。
 パスの欄が `QgsFileWidget` なら、下のとおりダイアログを開かずに入れる。
@@ -1893,8 +2020,8 @@ MCP からは呼べない。pytest では下の例のように `qgis` のメソ�
 | コマンド | 用途 |
 |---|---|
 | `test.signal_spy_start` | spy を開始（`{spy_id, matched, diagnostics}` を返す） |
-| `test.signal_spy_get_emissions` | 発火履歴を取り出す（`since_index` で差分取得可） |
-| `test.signal_spy_count` | 発火回数のみ |
+| `test.signal_spy_get_emissions` | 発火履歴を取り出す（`{found, count, emissions, next_index, dropped}`。`since_index` に前回の `next_index` を渡すと差分） |
+| `test.signal_spy_count` | 発火回数のみ（`{found, count}`） |
 | `test.signal_spy_stop` | spy 停止（`{ok}`） |
 | `test.wait_for_signal` | local `QEventLoop` で blocking wait（`{fired, args, timed_out}`） |
 
@@ -1916,6 +2043,14 @@ def test_combo_emits_currentIndexChanged(qgis):
 
     qgis.signal_spy_stop(spy_id)
 ```
+
+`count` と `next_index` は spy を始めてからの通し番号で、`max_emissions` を超えても進む。古い
+ものから捨てるので、`emissions` に残るのは新しい `max_emissions` 件だけ。捨てた数は `dropped`。
+
+止めた spy や、widget が見つからず始まっていない spy（`spy_id` が -1）を読むと、0 回とは
+言わずに `QgisCommandError`（`error` は `spy_not_found`）になる。コマンド名で送ったときは
+`found: false` が返る。selector の書き間違いは `signal_spy_start` が `QgisCommandError`
+（`invalid_selector`）にする。
 
 ### `wait_for_signal` で「特定の発火を待つ」
 
@@ -2053,12 +2188,25 @@ canvas.wheel((-40500.0, 11500.0), 1)         # その位置で拡大
   上に浮かぶ入力欄、重なった窓など）は、人には押せないので `point_covered`
   （`covered_by` に覆っている widget）。`wait=False` で積んだ操作は送る時点で確かめ
   直す
+- モーダルの窓が開いている間は、その裏のキャンバスへのマウスもキーも `widget_covered`
+  で断る（モーダルの中のキャンバスは使える）。`wait=False` で積んだ操作は送る時点で
+  確かめ直す
 - `crs` と `pixel=True` は一緒に使えない。CRS の変換は送る時点の地図の CRS で行う
 - 文字を打つ `type_text` は、改行を Return、タブを Tab のキーで送り、大文字には
-  Shift を付ける
-- **制約**：送るのはイベントだけで、Qt のグローバルな状態
+  Shift を付ける。送り先が `"focus"` か selector なら、1 文字ごとに、そのときフォーカスの
+  ある部品へ送る（Tab で移ったら、続きは移った先の欄に入る）。途中で送り先が無くなったら
+  失敗になり、`keys_sent` に送り終えたキーの数が入る
+- **制約**：マウスの操作で送るのはイベントだけで、Qt のグローバルな状態
   （`QGuiApplication.keyboardModifiers()` / `mouseButtons()`）は変わらない。修飾キーや
   ボタンを、受けたイベントではなくグローバルな状態から読むマップツールには届かない
+- キーの `modifiers` は、受けた側の処理が終わるまでグローバルな状態にも出て、送り終えると
+  元に戻る。`press_key(..., action="press")` だけは、同じキーの `action="release"` まで
+  残す（グローバルな状態から読むマップツールには、
+  `press_key("Control", action="press", modifiers=["ctrl"])` のあとでマウスを送る）
+- キャンバスへのキーは、キャンバスの窓を Qt の中でアクティブにしてから送る（戻さない）。
+  QGIS が後ろにあっても、その窓のショートカット（Ctrl+Z など）が効く。フォーカスは
+  移さないので、フォーカスが要るショートカットは selector で送る。アクティブにできなければ、
+  キーは送り、結果の `warning` で知らせる
 - ダイアログの中の小さなキャンバスなどは `qgis.canvas({"object_name": ...})` で指す
 - キーの送り先は `target` で変えられる（`"canvas"` 既定 / `"focus"` / selector）。
   表の行を選んで Enter、なども `press_key("Return", target={"object_name": ...})` で送れる
@@ -2083,6 +2231,14 @@ qgis.locator({"title": form["title"], "scope": "any"}).locator(
 `qgis_canvas_mouse` / `qgis_press_key` で同じことができる。エージェントは
 `qgis_get_canvas_extent` で範囲を見てから座標を決める。
 
+### 範囲を決める
+
+`set_canvas_extent(xmin, ymin, xmax, ymax)`（MCP は `qgis_set_canvas_extent`）は、**地図の CRS**の
+座標で受ける。キャンバスは縦横比に合わせて範囲を広げるので、結果の `extent` は頼んだ範囲ではなく、
+変えたあとに読み直した**今映っている範囲**。頼んだ範囲は `requested_extent`、座標系は `crs`
+（`get_canvas_extent` の結果にもある）。`wait=False` では、まだ変わっていないので `extent` は無い。
+幅か高さが 0 の範囲と、NaN・無限大は `invalid_argument` で断る。
+
 ---
 
 <a id="map-image-snapshot"></a>
@@ -2100,6 +2256,14 @@ qgis.locator({"title": form["title"], "scope": "any"}).locator(
 | サイズ | キャンバスの大きさ（表示スケール込み）。指定できない | `width` / `height` / `dpi` で固定 |
 | 範囲・CRS | キャンバスのまま | `extent` / `crs` で指定（省略時はキャンバス） |
 | 用途 | 失敗時の様子見、診断バンドル | 画像スナップショットの比較 |
+
+どちらも、`output_path` は `.png` で終わる絶対パス（QGIS から見たパス。それ以外は
+`invalid_argument`）。既にファイルがあると `file_exists` で断り、`overwrite=true` を付けると
+置き換える。新しい画像ができるまで、元のファイルは消さない。`qgis_screenshot` は地図の
+位置のファイル（`.pgw`）も隣に書くので、それが既にあるときも断る。
+
+`qgis_screenshot` は、地図が描き終わるまで最大 10 秒待ってから撮る。それでも終わらなければ、
+その時点の画像を保存して、結果の `complete` を `false` にし、`warning` を付ける。
 
 ```python
 from pathlib import Path
@@ -2119,6 +2283,7 @@ def test_parcels_style(automation_client, tmp_path):
         background_color="#ffffff",
     )
     assert res["render_errors"] == []   # 画像には出ない描画失敗
+    assert res["skipped_layers"] == []  # 描かれなかったレイヤ
     # 同じ環境ならバイト単位で一致する。許容誤差つきで比べたいなら
     # pytest-image-snapshot などの比較ツールに out を渡す
     assert out.read_bytes() == Path("snapshots/parcels.png").read_bytes()
@@ -2128,7 +2293,8 @@ def test_parcels_style(automation_client, tmp_path):
 
 | 名前 | 既定 | 説明 |
 |---|---|---|
-| `output_path` | QGIS の一時フォルダの新しいファイル | 保存する PNG のパス。QGIS が書くので、QGIS から見たパス。フォルダが無ければ作る |
+| `output_path` | QGIS の一時フォルダの新しいファイル | 保存する PNG の絶対パス。QGIS が書くので、QGIS から見たパス。フォルダが無ければ作る |
+| `overwrite` | false | 既にあるファイルを置き換える |
 | `extent` | キャンバスの範囲 | `[xmin, ymin, xmax, ymax]`（`crs` の座標）。出力の縦横比に合わせて**広げられる**（地図は歪めない）。実際に描いた範囲は戻り値の `extent`。キャンバスが無いときは `layers` の範囲（無ければ表示中のレイヤの範囲）。範囲が空なら `success: false` |
 | `crs` | キャンバスの CRS | `"EPSG:3857"` など。`extent` を省いて `crs` だけ変えると、元の範囲をその CRS に変換して使う |
 | `width` / `height` | 800 / 600 | ピクセル。両方指定するか両方省く。1 辺 10000 まで |
@@ -2138,11 +2304,35 @@ def test_parcels_style(automation_client, tmp_path):
 | `antialiasing` / `draw_labels` / `draw_selection` | すべて true | 描画フラグ。編集中レイヤの頂点マーカーは常に描かない |
 
 戻り値: `path` / `width` / `height` / `dpi` / `crs` / `extent` / `layers` /
-`render_ms` / `render_errors`（レイヤごとの描画エラー）。引数が不正なときは
+`render_ms` / `render_errors`（レイヤごとの描画エラー）/ `skipped_layers`。引数が不正なときは
 `success: false` と `error`（MCP では tool error）。
+
+QGIS は、壊れたレイヤや縮尺の範囲外のレイヤを、描画エラーを残さずに飛ばす。`layers` は描くように
+頼んだレイヤで、そのうち描かれなかったと分かるものは `skipped_layers` に
+`{"layer_id", "reason", "message"}` で入る。`reason` は次のどれか：
+
+| `reason` | 意味 |
+|---|---|
+| `invalid_layer` | 壊れている（データ元を開けない） |
+| `out_of_scale_range` | レイヤの縮尺の範囲の外 |
+| `out_of_temporal_range` / `out_of_elevation_range` | 地図の時間・高さの範囲の外 |
+| `outside_extent` | レイヤの範囲が、描いた範囲の外 |
+| `no_features` / `no_geometry` | 地物が無い / 図形の無い表 |
+
+最後の 3 つのうち、ベクタレイヤの範囲と地物の数は、ファイルとメモリのレイヤだけで見る（データベースや
+サーバーは、調べるだけで時間がかかることがある）。`qgis_screenshot` の結果にも `skipped_layers` が入る。
 
 MCP の `qgis_render_map` は、描画した PNG を結果に**画像として添える**
 （`include_image=false` でパスだけ）。エージェントがその場で描画結果を見られる。
+675 KB を超える画像は添えず、`inline_image` に理由を返す（結果が約 1 MB を超えると、結果ごと
+捨てるクライアントがあるため）。画像は `path` に保存されている。小さい `width` / `height` で
+描き直せば添えられる。QGIS が[別の機械](#remote)で動いているときも、`path` は QGIS の機械のパスなので
+添えない。手元の同じパスに前からあるファイルや、PNG でないファイルも添えない。
+
+pytest の `render_map()` / `screenshot()` は、いつも `overwrite` を付けて送る（既にあるファイルを置き換える）。
+相対パスは pytest の作業フォルダから数える。
+
+描画に 30 秒を超えそうなら、`timeout_s` を延ばす（MCP は 300 まで）。
 
 ### 同じ画像にするための注意
 
@@ -2176,11 +2366,32 @@ stderr 出力されるだけになる。これだと「QGIS 内部が壊れて�
 ### 仕組み
 
 - Worker 側が `sys.excepthook` を chain して、発生した例外を直近 200 件まで
-  `{type, message, traceback, ts, thread}` で記録する。
+  `{type, message, traceback, ts, thread}` で記録する。Python のスレッドの中の例外
+  （`threading.excepthook`）と、`__del__` などの中の例外（`sys.unraisablehook`）も記録する。
+- `message` と `traceback` の中のパスワードと API キーは `***` にする
+  （ソースから引いた行は、引用符の中だけ）。
 - pytest plugin がテスト本体の前に記録を消し、テストのあとに読んで例外があれば:
   - **pass → fail** に promote（失敗の報告に整形済 traceback を書く）
   - 既に fail なら、その報告に例外の節を足す
   - diagnostic bundle に `uncaught_exceptions.json` を追加
+- pytest の Hub につながっている QGIS が 2 つ以上あるとき（`spawn_qgis_fixture` の QGIS
+  など）は、1 つずつ全部を見る。`fresh_qgis` のテストでは session の QGIS を見ない。
+- `xfail` の印は、QGIS が落ちたことと未捕捉例外を隠さない。印があっても、表示・終了
+  コード・JUnit XML・`summary.json`・`-x` / `--maxfail` の全部で失敗になる。例外は 1 つ：
+  `raises=` の無い `xfail`（または `pytest.xfail()`）のテストで本体そのものが例外で
+  落ちたときは、XFAIL のままにする（「どう落ちてもよい」という印なので）。
+- テストの間に QGIS が落ちていたら、ほかに失敗が無くてもテストを落とす（`QGIS was lost
+  during the test`）。起こし直し、`spawn_qgis()` の終わり、QGIS がふつうに閉じたときは
+  落とさない。わざと QGIS を強制終了するテストは、その QGIS をテストの中の
+  `with spawn_qgis(...)` で起こす。
+- 記録を読めなかったとき（Hub が切れた、QGIS が応答しない、テストの間に閉じた、など）は、
+  それだけではテストを落とさず、警告 `QgisCheckSkippedWarning`（pytest の最後の
+  warnings summary に出る）と、報告の `Worker uncaught exceptions` の節で知らせる。落とし
+  たいときは `-W error::pytest_qgis_puppeteer.plugin.QgisCheckSkippedWarning` を付ける。
+- 呼び出しが時間切れになった QGIS には、そのテストの残りの検査では聞かない。検査と
+  診断バンドルの問い合わせで応答を待つのは、1 つのテストで合わせて 30 秒まで。それを
+  使い切ったあとと、前のテストから応答していない QGIS は、1 つ 10 秒で諦める（診断
+  バンドルの画像だけは、描き終わりを待つので 30 秒まで）。
 
 ### opt-out
 
@@ -2225,7 +2436,8 @@ QGIS プラグインは、例外を捕まえて `QgsMessageLog.logMessage(..., Q
 に流す書き方をよくする。これは `sys.excepthook` を通らないので、上の
 [誰にも捕まらなかった Python 例外](#uncaught-exceptions) の記録では拾えない。画面は正常に見えるのに
 裏ではエラーがログに出ている、を見逃さないために、Worker は QgsMessageLog
-（QGIS の「ログメッセージ」パネルに出るもの）も記録している。
+（QGIS の「ログメッセージ」パネルに出るもの）も記録している。記録では、文の中の
+パスワードと API キーを `***` にする（パネルの文は変わらない）。
 
 ### 記録されるもの
 
@@ -2261,7 +2473,8 @@ qgis_message_allowlist = [
 `pytest.ini` / `tox.ini` なら `qgis_message_allowlist` は 1 行 1 ルールで並べる。
 有効にすると、call の直前に記録を消去し、call の後に指定レベル以上のメッセージが
 あれば **pass → fail** にする（既に fail ならセクションに追記）。流れは
-誰にも捕まらなかった例外の判定と同じで、dev モードでは自動で skip される。
+誰にも捕まらなかった例外の判定と同じで（QGIS が 2 つ以上あれば全部を見る、`xfail` の
+印では隠れない、も同じ）、dev モードでは自動で skip される。
 
 最初の `::` がタグの区切りなので、本文の `::`（`QgsVectorLayer::` など）は
 `\:\:` と書く（`pyproject.toml` では `'QgsVectorLayer\:\:load'` のように単引用符の
@@ -2273,7 +2486,7 @@ qgis_message_allowlist = [
 
 判定を有効にしているのに Worker に照会できなかったとき（Worker が古くて
 コマンドを持たない等）は、テストは落とさず、結果に「could not run」の
-セクションを付けて警告を出す。
+セクションを付けて警告（`QgisCheckSkippedWarning`）を出す。
 
 テスト単位の除外はマーカーで:
 
@@ -2284,8 +2497,8 @@ def test_x(qgis): ...
 ```
 
 `pattern` / `tag` / `source` を組み合わせ、全部に合うメッセージを除外する。
-レベル名の綴り違いはセッション開始時、マーカーの正規表現の誤りはそのテストの
-setup でエラーになる（黙って判定が無効になることはない）。
+`pattern` は 1 つの印に 1 つ。レベル名の綴り違い、マーカーの正規表現の誤り、知らない引数
+（`tags=` など）は、テストを回す前にエラーになる（黙って判定が無効になることはない）。
 
 失敗時の diagnostic bundle には、判定の有無に関わらず `qgis_messages.jsonl`
 （記録されているメッセージ全部）が入る。
@@ -2344,11 +2557,13 @@ def pytest_qgis_ready(config, client, instance_id, kind):
 ```python
 from pytest_qgis_puppeteer import unexpected_messages
 
+messages = qgis.get_recent_messages(min_level="warning")  # 判定と同じ重さを渡す
 bad = unexpected_messages(messages, request.config)                  # ini のレベルと許可リスト
 bad = unexpected_messages(messages, request.config, item=request.node, min_level="warning")
 ```
 
-`item` を渡すとそのテストのマーカーも効く。`min_level` を省くと ini の
+`get_recent_messages` にも `min_level` を渡す。渡さないと、直後に大量の軽いメッセージが
+出たとき、押し出された警告が返らない。`item` を渡すとそのテストのマーカーも効く。`min_level` を省くと ini の
 `qgis_fail_on_message_level` を使い、それも無ければ `ValueError`。
 
 ### 手動 API / MCP
@@ -2443,8 +2658,9 @@ qgis_leftover_warn = editing map_tool layer_tree
 - call で落ちたテストは、残った状態をエラーにせず警告にする（落ちれば窓などが残るのは
   ふつうで、同じテストにエラーを重ねないため）
 - 状態を読めなかったとき（古い plugin でコマンドが無い、QGIS が落ちた、など）は、
-  `QgisLeftoverWarning` で知らせる（session で 1 回。あとはログ）。黙って緑には
-  しない
+  そのテストごとに `QgisLeftoverWarning` で知らせる（同じ理由のものは pytest が 1 つに
+  まとめ、テストの一覧を付ける）。黙って緑にはしない
+- QGIS が 2 つ以上あれば、始めと終わりの両方に居たものを 1 つずつ見る
 - `selection` は数だけでなく、選んだ地物が入れ替わったことも見る
 - **片付けはしない**（編集の破棄、ダイアログを閉じる、など）。利用者のデータを壊しうる
   ので、要るなら conftest の fixture で片付ける
@@ -2485,6 +2701,8 @@ qgis_record_stop()                          → {"recording": false, "path": "..
 - `result` は本文の JSON。2000 文字を超えるもの（UI スナップショット等）は
   `{"truncated": true, "chars": N, "head": "..."}`。画像は中身を書かず大きさだけ
 - 失敗（tool error）は `error.message` に本文全体
+- 取り消した呼び出し（Claude Code の Esc など）も、`error.message` の `code` が `cancelled` の
+  行で残る。QGIS で実行されたかもしれない
 - `instance` は明示の `instance` 引数、無ければ `qgis_use_instance` で選んだもの
 - 1 行ずつ追記するので、gateway が落ちてもそこまでの記録は残る
 
@@ -2509,7 +2727,7 @@ pytest の次の書き方と同じなので、書き起こすときはこう置�
 | `count` | `expect(loc).to_have_count(expected)` |
 | `text` / `text_contains` | `expect(loc).to_have_text(expected)` / `to_contain_text(expected)` |
 | `value` | `expect(loc).to_have_value(expected)` |
-| `checked` / `unchecked` | `expect(loc).to_be_checked()` / `expect(loc).not_.to_be_checked()`（どちらも widget があることを要る。`observed.found` が見つかったか） |
+| `checked` / `unchecked` | `expect(loc).to_be_checked()` / `expect(loc).not_.to_be_checked()`（どちらも widget とチェックの状態があることを要る。`observed.found` が見つかったか、`observed.value` がチェックの状態で、無ければ `null`） |
 | `row_count` | `expect(loc).to_have_row_count(expected)` |
 | `modal` / `modal_closed` | `qgis.wait_for_modal(title_contains)` / `qgis.wait_for_modal_closed()` |
 | `popup` / `popup_closed` | `qgis.wait_for_popup(title_contains)` / `qgis.wait_for_popup_closed()` |
@@ -2582,8 +2800,14 @@ def test_cross_instance(automation_client):
 
 `automation_client.use_instance(...)` でも以後の宛先を固定できる。ただし固定は
 クライアント 1 つにつき 1 つで、`automation_client` は session で 1 つしかない。
-「A 用」「B 用」の fixture をそれぞれ `use_instance` で作っても、後から呼んだ方の
+「A 用」「B 用」の fixture を 1 つのテストで両方使うと、後から準備した方の
 宛先に揃ってしまう。2 台を交互に操作するときは `instance=` を使う。
+
+固定はテストごとに戻る。テストの中で `use_instance()` した宛先は次のテストに残らず、
+module や session の fixture（`spawn_qgis_fixture(yield_client=True)` など）が固定した宛先は、
+その fixture を引数か `usefixtures` に書いたテストにだけ効く。ほかのテストの `qgis` は
+session の QGIS に届く。`request.getfixturevalue()` で取るだけでは、2 本目のテストからは
+宛先が変わらないので、引数に書く。
 
 `spawn_qgis()` で test 内から QGIS を立てる場合は
 [pytest の応用 5.](#5-任意のタイミングで-qgis-を立てる-spawn_qgis) を参照。宛先は、呼び出しごとの `instance=` >
@@ -2608,7 +2832,10 @@ def test_cross_instance(automation_client):
   来なければ `instance_not_found`
 - `instance_id` は再起動で必ず変わる（中身に意味のない ID）。コードに書き込まないこと。
 - selector 解決順: `launch_token` > `@label` > `label` > `instance_id` >
-  project basename（`pid` では選べない）。
+  project（`pid` では選べない）。
+- project は、名前（`roads` / `roads.qgz`）かフルパスで選ぶ。フルパスはフォルダまで同じものだけに
+  当たる（Windows では大文字小文字と区切りの違いは問わない）。同じ名前のプロジェクトを 2 台で
+  開いているときは、フルパスか label を使う。データベースの中のプロジェクトは、その名前で選ぶ。
 
 ### 公式 launch helper と `launch_token`（決定的な相関）
 
@@ -2621,6 +2848,7 @@ python -m qgis_puppeteer.launcher --label A -- qgis-bin.exe --profile qgis-a
 :: stdout の最初の 1 行: launch_token=lt-3f9a0c4e7b2d18a65c01
 ```
 
+コマンドを名前だけで書くと PATH から探す（Windows でも、今のフォルダは探さない）。
 helper は token を出してから QGIS を起こし、**QGIS が終わるまで戻らない**（終了コードは
 QGIS のもの）。スクリプトから使うなら `--print-token` で token だけを受け取り、QGIS は
 自分で起こす（`--print-token` は QGIS を起こさない）:
@@ -2656,20 +2884,22 @@ QGIS が重なると取り違えることがある（helper を使うこと）�
 | env | モード | 挙動 |
 |---|---|---|
 | （無指定） | `reject`（既定） | `label_conflict` で 2 台目を弾く（事故を気づかせる） |
-| `QPUPPETEER_WORKER_TAKEOVER=1` | `takeover` | 既に active な QGIS を Hub から外し、新しい QGIS がその label を引き継ぐ（kill -9 の直後でも確実に引き継ぐ。開発中の再起動向け） |
+| `QPUPPETEER_WORKER_TAKEOVER=1` | `takeover` | 既に active な QGIS を Hub から外し、新しい QGIS がその label を引き継ぐ（前の QGIS が固まっていても待たずに引き継ぐ。開発中の再起動向け）。外された QGIS はメッセージバーで知らせ、つなぎ直さない |
 | `QPUPPETEER_WORKER_LABEL_SUFFIX=1` | `suffix` | `A (2)` 等へ自動 rename して登録（未登録放置を避ける CI 探索向け） |
 
 連続再起動する開発では **label 明示 + `QPUPPETEER_WORKER_TAKEOVER=1`** を推奨。
 takeover を既定にしないのは、同時に動いている別の QGIS から label を奪わないため。
+引き継がれた QGIS は、あとで動き出しても label を取り返せない。同じ label なら、後から起動した
+QGIS が持つ。label を付けない QGIS は、自動の名前が重なっても断られず、`(2)` が付く。
 
 なお Hub は WebSocket の ping/pong で、active な QGIS が応答するかを見ている。
 20 秒 pong が無い QGIS は `unresponsive` になる。すぐには切断扱いにしない（QGIS の GUI
 スレッドが塞がっているだけのことが多いため）。`unresponsive` が 5 分続くと、
 Hub は接続を閉じて切断（grace 60 秒）として扱う。生きていた QGIS は GUI が
 空いた時点で再接続する（Troubleshooting「instance が `unresponsive`」参照）。
-kill -9 などで接続だけが残った古い QGIS と同じ label で登録し直すと、Hub は古い方へ
-ping を送り、2 秒以内に pong が無ければ新しい方が label を引き継ぐ（既定の `reject`
-でも待たずに済む）。
+落ちた（強制終了した）QGIS の接続は OS がすぐ閉じるので、同じ label で起動し直せば、
+既定の `reject` でも新しい方が label を引き継ぐ。つながっている QGIS は、忙しくて
+`unresponsive` でも label を奪われない。
 
 ---
 
@@ -2691,7 +2921,8 @@ Windows の QGIS を操作するときの手順。
 - 別の機械の QGIS を操作する側から起こすことは、まだできない。QGIS の機械で QGIS を
   起こしておき、pytest は [dev モード](#6-dev-モード既存-qgis-に相乗り) で走らせる。
 - スクリーンショットの保存先などのパスは、QGIS の機械のパスになる（QGIS が自分の
-  機械に書く）。
+  機械に書く）。MCP の `qgis_render_map` も画像を結果に添えず、`inline_image` に理由を返す
+  （`remote\hub.json` でつないだとき）。画像は共有フォルダなどで QGIS の機械から写して見る。
 
 ### 1. QGIS の機械で Hub を起こす
 
@@ -2720,8 +2951,8 @@ QGIS を起こす前に（動いていれば全部閉じてから）、QGIS 付�
   起こさずに、この Hub につなぐ。idle になっても止まらない。止めるときはウィンドウで
   Ctrl+C。
 - 先に QGIS が自分の Hub を起こしていると、「A live Hub already uses ...」と出して
-  終わる（終了コード 3）。QGIS を全部閉じ、その Hub が止まってから（最後の QGIS が
-  切れて 30 秒）起こし直す。
+  終わる（終了コード 3）。QGIS と、Hub につないでいる Claude・スクリプトを全部閉じ、
+  その Hub が止まってから（最後の接続が切れて 30 秒）起こし直す。
 - ファイアウォール：初めて待ち受けるとき、Windows が QGIS の `python.exe` の通信を
   許すかを聞くので、使うネットワークで許可する。聞かれなかったときは、管理者の
   PowerShell で受信の規則を足す:
@@ -2740,7 +2971,7 @@ QGIS を起こす前に（動いていれば全部閉じてから）、QGIS 付�
 
 - **Claude Desktop**: `claude_desktop_config.json` の gateway の `env` に
   `"QPUPPETEER_HUB_FILE": "C:\\Users\\<名前>\\qgis-vm-hub.json"`。操作する側の機械に QGIS が
-  無ければ、プラグインのフォルダ `qgis_puppeteer` を写し、そこの Python（3.10 以上、ほかに
+  無ければ、プラグインのフォルダ `qgis_puppeteer` を写し、そこの Python（3.9 以上、ほかに
   入れるものは無い）で起こす:
   ```json
   "command": "python",
@@ -2826,7 +3057,13 @@ python -I "/mnt/c/Users/<名前>/AppData/Roaming/QGIS/QGIS3/profiles/default/pyt
 | **confirm** | 上記以外 → **実行せず** `requires_confirmation` と危険度分析を返す |
 
 コードの意味を見て安全なものを通す仕組みではない。一致を見るのはコードの文字列だけで、
-1 文字でも違えば別のコードとして扱う。
+1 文字でも違えば別のコードとして扱う。返す危険度（`risk_level`）は人が判断するための
+目安で、`safe` は「知っている読み取りの書き方だけでできていて、終わると分かる」ことを表す
+（`while`、大きくなりうる計算、地物やレイヤの一覧を重ねて回すループ、添字への代入、
+import したモジュールの関数などがあれば `safe` にしない）。
+
+この確認は `qgis_execute_python` だけのもの。画面の操作（`qgis_press_key` など）でも、QGIS の
+Python コンソールに打てばコードは動くので、つないだ相手に何もさせない仕切りにはならない。
 
 confirm は「QGIS 側で止めて人に聞く」仕組みではない。**QGIS に確認 UI は無く**、
 `qgis_execute_python` は実行せずに `requires_confirmation: true` と危険度分析を
@@ -2855,15 +3092,27 @@ confirm は「QGIS 側で止めて人に聞く」仕組みではない。**QGIS 
 なら呼び出しごとの確認）であり、qgis-puppeteer 自身は「何を実行しようとしているか」を
 判断材料として返すところまでを担う。
 
-`always` を選んだコードは whitelist のファイル `.claude/qgis_whitelist.json` に書き足され、
-次からは確認なしで実行される。ファイルの置き場所は、QGIS Puppeteer プラグインのフォルダから
-上へたどって最初に `.git` か `pyproject.toml` があるフォルダ、どちらも無ければ QGIS の
-作業フォルダ（カレントディレクトリ）。中身は次の形で、手で編集してもよい（QGIS を
-起動し直すと読み直す）:
+`always` を選んだコードは whitelist のファイルに書き足され、次からは確認なしで実行される。
+ファイルは利用者ごとに 1 つで、どの版の QGIS・どのプロファイルからも同じものを使う:
+
+| OS | 場所 |
+|---|---|
+| Windows | `%LOCALAPPDATA%\qgis_puppeteer\whitelist.json` |
+| macOS | `~/Library/Application Support/qgis_puppeteer/whitelist.json` |
+| Linux | `$XDG_DATA_HOME/qgis_puppeteer/whitelist.json`（無ければ `~/.local/share/` の下） |
+
+中身は次の形で、手で編集してもよい（次の実行から効く）:
 
 ```json
 {"always_allowed": ["print(QgsProject.instance().fileName())"]}
 ```
+
+読めないファイル（JSON の書き間違いなど）は使わず、上書きもしない。理由は QGIS の Python の
+ログに出る。`always` を選んだのにファイルに残せなかったときは、コードは実行し、結果の
+`whitelist_error` に理由を入れる（許可はその QGIS が動いている間だけ続く）。
+
+以前の版の `.claude/qgis_whitelist.json` は読まない。続けて使うなら、中身を確かめてから
+上の場所へ写す。
 
 今の whitelist の中身は `qgis_get_whitelist` で確かめられる（下）。
 
@@ -2928,7 +3177,10 @@ pytest-qgis-puppeteer の設定は `pyproject.toml` の `[tool.pytest.ini_option
 
 | ini | 既定 | 用途 |
 |---|---|---|
-| `qgis_startup_timeout` | `60` | QGIS が Hub に登録して呼び出しに答えるまで待つ秒数。重いプロジェクトを開くなら伸ばす（[届かないとき](#did-not-register-to-hub-and-answer-a-command-within-nspytest)） |
+| `qgis_startup_timeout` | `60` | QGIS が Hub に登録して呼び出しに答えるまで待つ秒数（0 より大きい数）。重いプロジェクトを開くなら伸ばす（[届かないとき](#did-not-register-to-hub-and-answer-a-command-within-nspytest)） |
+
+入・切の ini（`true` / `false` のもの）は `yes` / `no`、`on` / `off`、`1` / `0` でもよい。
+ini・CLI 引数・環境変数・marker の値の書き間違いは、テストを回す前にエラーで止める。
 
 ### 失敗時の診断
 
@@ -2961,7 +3213,7 @@ pytest-qgis-puppeteer の設定は `pyproject.toml` の `[tool.pytest.ini_option
 | marker | 用途 |
 |---|---|
 | `@pytest.mark.qgis_env(*names)` | テストを `environments.toml` の env に割り当てる。印を付けたテストは `--env` で選んだ env でだけ動く。印の無いテストは、`strategy = "named"` ならどの env でも動く（[Test Environments](#3-test-environments複数-qgis-構成の宣言的切替)） |
-| `@pytest.mark.fresh_qgis(args=[...], env={...})` | そのテストだけ新しい QGIS を起こして動かす（[`fresh_qgis`](#4-テスト中だけ-qgis-を再起動する-pytestmarkfresh_qgis)） |
+| `@pytest.mark.fresh_qgis(args=[...], env={...}, register_timeout_s=...)` | そのテストだけ新しい QGIS を起こして動かす（[`fresh_qgis`](#4-テスト中だけ-qgis-を再起動する-pytestmarkfresh_qgis)） |
 | `@pytest.mark.qgis_restart_before` | そのテストの前に session の QGIS を起こし直す。`fresh_qgis` のテスト、dev モード、`qgis_process` を上書きしたときは効かない |
 | `@pytest.mark.qgis_allow_message(pattern=None, *, tag=None, source=None)` | そのテストでは、当てはまるメッセージを `qgis_fail_on_message_level` で見ない（[pytest で落とす](#pytest-で落とすopt-in)） |
 | `@pytest.mark.qgis_leftover_expected(*items, reason=None)` | そのテストが残すと分かっている状態の項目を、`qgis_leftover_fail` / `qgis_leftover_warn` で知らせない。どれも残らなければ `QgisLeftoverWarning` で知らせる |
@@ -2984,8 +3236,9 @@ QGIS が複数あると `instance_ambiguous`）。
 | | `qgis_wait_ready` | QGIS が呼び出しを処理できるようになるまで待つ |
 | レイヤ・選択 | `qgis_list_layers` | プロジェクトのレイヤ一覧 |
 | | `qgis_get_layer_info` | レイヤのメタデータ |
-| | `qgis_select_features` | 式（QGIS の式構文）に当てはまるフィーチャを選択する |
+| | `qgis_select_features` | 式（QGIS の式構文）に当てはまるフィーチャを選択する。式の書き間違いや無い項目名は `invalid_expression` |
 | | `qgis_get_selected_features` | 選択中のフィーチャの属性（最大 `limit` 件） |
+| | （共通） | `layer_name` は名前でもレイヤ ID でもよい。同じ名前のレイヤが複数あれば `layer_ambiguous`（`candidates` に ID）。`source` と `error` のパスワードと API キーは除いて返す（URL のパスに埋め込まれたキーは見分けられない） |
 | キャンバス（[操作](#map-canvas-input)） | `qgis_get_canvas_extent` / `qgis_set_canvas_extent` | キャンバスの範囲を読む / 決める |
 | | `qgis_canvas_mouse` | キャンバスにマウスの操作を送る（マップツールが受ける） |
 | | `qgis_press_key` | キーを押す（キャンバスや部品へ） |
@@ -3027,7 +3280,7 @@ QGIS を操作するメソッドは `instance=` で宛先の QGIS を選べる�
 
 | 分類 | メソッド | 内容 |
 |---|---|---|
-| 呼び出し | `call(command, params=None)` | QGIS 側のコマンドを名前で呼ぶ。下のメソッドが無いコマンドもこれで呼べる |
+| 呼び出し | `call(command, params=None, *, timeout_s=None)` | QGIS 側のコマンドを名前で呼ぶ。下のメソッドが無いコマンドもこれで呼べる。`success: false` の結果もそのまま返す（下のメソッドは例外にする）。`timeout_s` は応答を待つ秒数（既定 30） |
 | | `step(name)` | `with` の中の呼び出しを、操作記録（`actions.jsonl`）の 1 つのステップにまとめる |
 | | `unrecorded()` | `with` の中の呼び出しを操作記録に残さない（テストの操作ではない呼び出し用） |
 | 宛先と待ち合わせ（[複数の QGIS](#multi-instance)） | `list_instances()` | Hub に登録している QGIS の一覧 |
@@ -3054,11 +3307,11 @@ QGIS を操作するメソッドは `instance=` で宛先の QGIS を選べる�
 | | `canvas_mouse(action, point)` / `press_key(key, *, target)` | マウスの操作 / キーを送る（`target` は `"canvas"`（既定）/ `"focus"` / selector） |
 | | `get_canvas_extent()` / `set_canvas_extent(xmin, ymin, xmax, ymax)` | キャンバスの範囲を読む / 決める |
 | 画像 | `screenshot()` | キャンバスに今映っている画像を保存する |
-| | `render_map(...)` | 条件を決めて地図を PNG に描く（[画像スナップショット](#map-image-snapshot)） |
+| | `render_map(..., timeout_s=None)` | 条件を決めて地図を PNG に描く（[画像スナップショット](#map-image-snapshot)） |
 | レイヤ・選択 | `list_layers()` / `get_layer_info(layer_name)` | レイヤ一覧 / レイヤのメタデータ |
 | | `select_features(layer_name, expression)` / `get_selected_features(layer_name)` | 式でフィーチャを選択する / 選択中のフィーチャを読む |
-| Python | `execute_python(code)` | QGIS 内でコードを実行し、コードが `_result` に入れた値を返す。コードの例外は `WorkerCodeError` になる |
-| | `execute_python_detailed(code)` | 同じく実行し、成否・標準出力・traceback を持つ `ExecResult` を返す（失敗しても例外にしない） |
+| Python | `execute_python(code, *, timeout_s=None)` | QGIS 内でコードを実行し、コードが `_result` に入れた値を返す。コードの例外は `WorkerCodeError` になる |
+| | `execute_python_detailed(code, *, timeout_s=None)` | 同じく実行し、成否・標準出力・traceback を持つ `ExecResult` を返す（失敗しても例外にしない） |
 | signal（[Signal spy](#signal-spy--wait_for_signal)） | `signal_spy_start(selector, signal_name)` / `signal_spy_get_emissions(spy_id)` / `signal_spy_count(spy_id)` / `signal_spy_stop(spy_id)` | widget の signal の発火を記録する / 読む / 数える / やめる |
 | | `wait_for_signal(selector, signal_name)` | signal が発火するまで待つ |
 | 画面の裏で起きたこと | `get_recent_exceptions()` / `clear_recent_exceptions()` | 誰にも捕まらなかった Python 例外を読む / 記録を消す（[手動 API](#手動-api)） |
@@ -3092,7 +3345,10 @@ Hub につなぐ側は、つなぐたびにこのファイルを読む。ファ�
 
 - Windows: `%LOCALAPPDATA%\qgis_puppeteer\hub.json`
 - それ以外: `$XDG_RUNTIME_DIR/qgis_puppeteer/hub.json`。`XDG_RUNTIME_DIR` が無ければ
-  `~/.local/state/qgis_puppeteer/hub.json`
+  `/run/user/<uid>/qgis_puppeteer/hub.json`（そのフォルダがあって自分のものなら）、
+  それも無ければ `~/.local/state/qgis_puppeteer/hub.json`
+
+動いている Hub の Hub ファイルを消しても、Hub が数秒で書き直す。
 
 同じフォルダに、Hub のログ `hub.log`、プラグインが Hub を起こすときのロック
 `hub.json.lock`、起こした Hub の標準出力・標準エラー `hub.spawn.log` ができる。
@@ -3120,6 +3376,7 @@ QGIS の機械で `--listen` を付けて起こした Hub は、ネットワー�
 |---|---|---|
 | `QPUPPETEER_WORKER_LABEL` | — | self-reported label（安定ロール名）。空なら Hub が自動採番 |
 | `QPUPPETEER_LAUNCH_TOKEN` | — | 公式 launch helper が注入する相関トークン。通常は手で設定せず `python -m qgis_puppeteer.launcher` 経由 |
+| `QPUPPETEER_CLOSE_IF_UNREGISTERED` | unset | `1` で、Hub に一度も登録できずに断られた QGIS が自分で閉じる。pytest が自分の起こす QGIS に付ける。手では設定しない |
 | `QPUPPETEER_WORKER_TAKEOVER` | unset | `1` で同時同 label 衝突時に既存 active を奪取（連続再起動の開発ループ向け） |
 | `QPUPPETEER_WORKER_LABEL_SUFFIX` | unset | `1` で同時同 label 衝突時に `A (2)` 等へ自動 rename |
 | `QPUPPETEER_HUB_PYTHON` | — | Hub spawn 用 Python launcher を明示指定（自動検出失敗時） |
@@ -3145,7 +3402,7 @@ QGIS（session の QGIS・`fresh_qgis`・`spawn_qgis()`）には、立ってい�
 | `QPUPPETEER_QGIS_COMMAND` | QGIS 起動コマンド全体（host 独自 launcher 用） |
 | `QPUPPETEER_QGIS_PYTHON` | QGIS 同梱 Python launcher（未指定なら `qgis_bin` の隣、次に `OSGEO4W_ROOT/bin` から探す） |
 | `QPUPPETEER_QGIS_ARGS` | 追加引数（shell-style） |
-| `QPUPPETEER_E2E_USE_RUNNING_QGIS` | `1` で既存 QGIS に相乗り（dev モード） |
+| `QPUPPETEER_E2E_USE_RUNNING_QGIS` | `1` で既存 QGIS に相乗り（dev モード）。`0` で切る。ほかの書き方は [6.](#6-dev-モード既存-qgis-に相乗り) |
 | `QPUPPETEER_META_CHILD` | `--env=all` / `--env=A,B` の meta-parent から起動された子 invocation で `1` がセットされる（読み取り専用 signal） |
 
 ### MCP gateway
@@ -3252,8 +3509,9 @@ accept the proof. ...)`。MCP ツールなら `hub_unreachable` で、`details.r
 Hub speaks protocol 2..2 (qgis-puppeteer 0.1.0), but the client asked for protocol 3
 ...)`。QGIS ならメッセージバーに「QGIS Puppeteer: register failed
 (protocol_version_mismatch: the Hub runs qgis-puppeteer … and this plugin is …; install
-the same version, close every QGIS, wait 1 minute, then start again)」。MCP ツールなら
-`hub_unreachable` で、`details.reason` が同じ文。
+the same version, close every QGIS, Claude session and script that uses the Hub, wait 1
+minute, then start again)」（閉じるまで残る）。MCP ツールなら `hub_unreachable` で、
+`details.reason` が Python と同じ文。
 
 **原因**: Hub とつなぐ側で qgis-puppeteer の版が違い、話すプロトコルの版が重ならない。
 エラーの `details` に、双方の版の範囲と `package_version` が入る。
@@ -3263,9 +3521,12 @@ QGIS のプラグインの版で動く。後から起動した QGIS は、プロ
 （先の QGIS はそのまま使える）。`package_version` が違っても、プロトコルが合えば
 一緒に使える。
 
-**対処**: 全部を同じ版にそろえ、QGIS をすべて閉じて、1 分待ってから起動し直す。すぐに
-起動すると、古い版の Hub がまだ残っていて、また断られる（落ちた QGIS や強制終了した QGIS が
-あるときは、Hub が残る時間が延びるので 2 分待つ）。
+**対処**: 全部を同じ版にそろえ、QGIS・Claude（MCP のセッション）・Hub につないでいる
+スクリプトをすべて閉じて、1 分待ってから起動し直す。どれかがつながったままだったり、すぐに
+起動したりすると、古い版の Hub がまだ残っていて、また断られる（落ちた QGIS や強制終了した
+QGIS があるときは、Hub が残る時間が延びるので 2 分待つ）。Claude Desktop は、ウィンドウを
+閉じるだけでなく、タスクトレイからも終了する。それでも断られるなら、QGIS を閉じたまま
+[Hub を止める](#stop-the-hub)。
 
 - QGIS が読むプラグインのフォルダ、pytest の環境が[つないだ](#connect-python)プラグインの
   フォルダ、MCP gateway（[起動ファイル](#mcp-launcher)の指すフォルダ）。1 つのフォルダに
@@ -3273,8 +3534,8 @@ QGIS のプラグインの版で動く。後から起動した QGIS は、プロ
 - Hub は、それを起こしたものの版で動く。QGIS のプラグインが起こした Hub はプラグインの
   フォルダの版、pytest が起こした Hub は pytest の環境の版、`--listen` の Hub は
   `_hub_bootstrap.py` を走らせたフォルダの版。古い版の Hub が残っていれば止める
-  （プラグインが起こした Hub は、QGIS を全部閉じれば 30 秒、落ちた QGIS があれば 90 秒で
-  止まる。`--listen` の Hub はそのウィンドウで Ctrl+C）
+  （プラグインが起こした Hub は、つないでいる QGIS・Claude・スクリプトがすべて無くなって
+  から 30 秒、落ちた QGIS があれば 90 秒で止まる。`--listen` の Hub はそのウィンドウで Ctrl+C）
 - 版が同じでも中身が違うことがある（dev を追いかけているとき）。
   [版の食い違い](#qgis-のプラグインと-pytest-側の版の食い違い) を参照
 
@@ -3332,11 +3593,42 @@ modal ダイアログが開いたまま、または重い処理の途中で、QG
   捨てる**（期限切れ。QGIS のログに "Dropped expired request" と出る）。時間切れの
   あとで、誰も結果を知らない操作が QGIS で走ることはない
 - 読んだあとで時間がかかっていたなら、その操作は **終わるかもしれない**
+- Python の呼び出しを途中で取り消したとき（`asyncio.wait_for` の時間切れなど）も同じ。まだ始めて
+  いない操作は捨て、始めた操作は止めない。`wait=False` で QGIS に積んだ処理も止まらない
 
 **対処**: QGIS の画面で、開いている modal が無いか、処理が終わったかを見る。
 同じ操作をもう一度頼む前に、`qgis_snapshot_ui` などでその操作が済んでいるかを
-確かめる。時間のかかる操作なら待つ時間を伸ばす（`qgis_puppeteer.client.AutomationClient`
-の `request_timeout=` か `call(..., timeout_ms=...)`）。
+確かめる。時間のかかる操作なら待つ時間を伸ばす:
+
+| 使い方 | 伸ばし方 |
+|---|---|
+| MCP | `qgis_execute_python` / `qgis_execute_with_permission` / `qgis_render_map` の `timeout_s`（300 まで） |
+| pytest | `qgis.execute_python(code, timeout_s=120)`。`execute_python_detailed()` / `render_map()` / `call()` にもある |
+| Python スクリプト | `AutomationClient` の `call(..., timeout_ms=120_000)`。全部の呼び出しを伸ばすなら `AutomationClient(request_timeout=120)` |
+
+5 分を超える処理には使えない。GUI が塞がって約 5 分応答しない QGIS を、Hub が切るため。短い処理に
+分けるか、QGIS のタスク（`QgsTask`）で裏に回し、終わったかを別の呼び出しで確かめる。MCP の
+クライアントにも待つ上限があることがある。
+
+### `instance_lost`
+
+**症状**: 呼び出しが `instance_lost` で返る。
+
+**原因**: 要求を QGIS に送ったあと、応答の前に QGIS との接続が切れた。QGIS が落ちた・
+閉じた、5 分以上応答しなかったので Hub が接続を閉じた、別の QGIS が takeover で label を
+引き継いだ、のどれか。**コマンドは実行されたかもしれない**。
+
+**対処**: `qgis_list_instances` で QGIS が戻っているかを見て、`qgis_snapshot_ui` などで
+その操作が済んでいるかを確かめてから、もう一度頼む。
+
+### `result_too_large`
+
+**症状**: 呼び出しが `result_too_large` で返る。
+
+**原因**: 結果が 64 MiB を超えたので、QGIS が送らなかった。コマンドは実行されている。
+
+**対処**: 取る範囲や件数を減らす。大きいデータは、QGIS の側でファイルに書いて、その
+パスだけを返す。
 
 ### `request_timeout` / `connection_lost`
 
@@ -3353,7 +3645,8 @@ QGIS で 2 回走ることがある。送り直すのは、要求が Hub に届�
 いるとき（QGIS や Hub を起こし直したあと、gateway が古い接続を抱えていたとき）
 だけで、それは呼び出し側には見えない。
 
-**対処**: 接続は gateway が張り直すので、次の呼び出しはそのまま通る。同じ操作を
+**対処**: 接続が切れていれば gateway が張り直すので、次の呼び出しはそのまま通る（時間切れ
+だけなら、ほかの呼び出しも使っている接続は切らない）。同じ操作を
 もう一度頼む前に、`qgis_snapshot_ui` などで、その操作が済んでいるかを確かめる。
 
 ### `did not register to Hub and answer a command within Ns`（pytest）
@@ -3410,19 +3703,31 @@ QGIS で 2 回走ることがある。送り直すのは、要求が Hub に届�
 
 **原因**: 既に **active** な同 label の Worker が居る状態で、別プロセスが
 同じ `QPUPPETEER_WORKER_LABEL` で登録しようとした（既定は
-`reject`）。再起動を繰り返していて起きる場合は、古いプロセスが kill -9 などで
-落ち、接続だけが残って active に見えている可能性がある。
+`reject`）。再起動を繰り返していて起きる場合は、前の QGIS がまだ終わっていない
+（閉じる途中、または固まったまま残っている。`qgis_list_instances` に
+`state: "unresponsive"` で出る）。
 
 **対処**:
 
-1. そのまま再起動してよい → Hub は古い方へ ping を送り、2 秒以内に pong が
-   無ければ落ちたとみなして、新しい方の登録を通す（古い方は
-   `qgis_list_instances` に `state: "unresponsive"` で出ている）
-2. 待てない開発ループは `QPUPPETEER_WORKER_TAKEOVER=1` で起動（旧 active を
+1. 前の QGIS を終わらせてから（固まっていればタスクマネージャーや `kill` で）、
+   新しい方を起動し直す
+2. 前の QGIS を待てない開発ループは `QPUPPETEER_WORKER_TAKEOVER=1` で起動（旧 active を
    強制的に明け渡す）
 3. 複数台を同時に動かしたい場合は label を別にする、または
    `QPUPPETEER_WORKER_LABEL_SUFFIX=1`（`A (2)` 等へ自動 rename）
 4. 真に同時 2 台が同 label なのは設定ミス → どちらかの label を直す
+
+### `evicted_by_takeover`
+
+**症状**: 動いていた QGIS のメッセージバーに `register failed
+(evicted_by_takeover: another QGIS took over the label ...)` と出て、
+`list_instances` から消える。
+
+**原因**: 同じ label の別の QGIS が `QPUPPETEER_WORKER_TAKEOVER=1` で起動したか、この QGIS が
+切れている間に起動し、label を引き継いだ。外された QGIS は、奪い合いにならないよう自分ではつなぎ直さない。
+
+**対処**: 両方を使うなら、外された方を別の `QPUPPETEER_WORKER_LABEL` で起動し直す。
+使わないなら閉じてよい。
 
 ### 自分が起動した QGIS が特定できない（attribution）
 
@@ -3462,7 +3767,8 @@ client は起動時点で identity を取得できず当て推量に頼ってい
 Locator の操作は見つかるまで待つので、時間切れの `WidgetNotActionableError`
 （`last_check` の `exists=False`）になる
 
-**原因**: scope 内に該当 widget が無い、または selector 仕様の typo。
+**原因**: scope 内に該当 widget が無い、または selector の値の typo（キーの typo は
+`invalid_selector` になる）。
 
 **対処**:
 
@@ -3614,7 +3920,7 @@ gateway の stderr にだけ記録する。呼び出し側からは何が起き�
 
 **対処**: gateway は全ツールを最後の砦で包んでいて、どこで例外が出ても
 `code: "gateway_internal_error"` に例外の型・traceback の末尾・ログファイルの
-場所を載せて返す。この場合は接続を張り直すが、同じ呼び出しを送り直しはしない
+場所を載せて返す。同じ呼び出しを送り直しはしない
 （要求が QGIS に届いたかどうか分からないため。[`request_timeout` / `connection_lost`](#request_timeout--connection_lost) と同じ）。
 
 それでも本文なしの形が出る、または原因を追いたいときは **gateway のログ
@@ -3688,7 +3994,7 @@ active が居る」までしか見ない（往復は確認しない）ので、�
 `qgis_execute_python` など GUI スレッドを塞ぐ処理の間は Hub のハートビートに
 pong を返せないので、20 秒で `unresponsive` になる。プロセスも接続も生きて
 いて、**その間に送った呼び出しはソケットに溜まり、GUI が空いた時点で順に
-処理される**。pong が戻れば `active` に復帰する。
+処理される**。pong か操作の返事が届けば `active` に復帰する。
 
 **普通の起動でもこうなる。** 何も異常が無い起動でも `last_seen_ago` は閾値（20 秒）の
 近くまで伸びる。そこに呼び出しが 1 つ乗れば超える。起動中の `unresponsive` は想定内で、Hub のログも INFO。
@@ -3704,7 +4010,7 @@ pong を返せないので、20 秒で `unresponsive` になる。プロセス�
    Worker は GUI が空いた時点で切断に気づいて自動再接続する。60 秒の grace
    内なら instance_id も引き継ぐ
 4. 20 秒を超える `qgis_execute_python` は自分自身を `unresponsive` にする。
-   害はない（次の pong で戻る）が、返るまで他の呼び出しも待たされるので、
+   害はない（返事が届けば戻る）が、返るまで他の呼び出しも待たされるので、
    長い処理は Worker 側で QThread に逃がすか分割する
 
 ### `WidgetNotActionableError`（Locator の待ちの時間切れ）
@@ -3811,7 +4117,8 @@ def build_handlers(iface):
 将来検討中の項目:
 
 - **Auto-wait `receives_events`** — hit-test ベースの occlusion 検出
-- **pytest-xdist 並列実行 / env 並列実行** — 複数 Worker での並列テスト
+- **pytest-xdist 並列実行 / env 並列実行** — 複数 Worker での並列テスト。pytest-xdist との
+  組み合わせは未検証（worker が env の実行や集計を重ねてしないようにはしてある）
 - **Hub/Worker プロトコル拡張** — push event / deferred 実行モード
 - **Test isolation 強化** — 専用 QGIS profile 自動構築 / プラグイン state reset
 - **HTML サマリレポート** — `summary.json` → スタンドアロン HTML
@@ -3843,7 +4150,7 @@ Issue / PR: <https://github.com/oruharo/qgis-puppeteer/issues>
 
 1. プラグインのフォルダを更新する。コピーで入れたなら新しいものをコピーし直す
    （ジャンクションなら `git pull` で済む）
-2. Hub プロセスを止める。プラグインが起こした Hub の pid は、Hub ファイル
+2. <a id="stop-the-hub"></a>Hub プロセスを止める。プラグインが起こした Hub の pid は、Hub ファイル
    （既定 `%LOCALAPPDATA%\qgis_puppeteer\hub.json`）の `pid` にある:
    ```powershell
    Stop-Process -Id (Get-Content "$env:LOCALAPPDATA\qgis_puppeteer\hub.json" | ConvertFrom-Json).pid
