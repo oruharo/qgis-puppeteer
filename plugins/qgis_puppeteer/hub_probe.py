@@ -77,7 +77,7 @@ from qgis_puppeteer.protocol import (
 )
 
 DEFAULT_PROBE_TIMEOUT_SECONDS: float = 2.0
-# Hub は Origin を確かめる（ADR-0001 §9.2）。ほかのクライアントと同じものを送る
+# Hub は Origin を確かめる。ほかのクライアントと同じものを送る
 _ORIGIN = "http://localhost"
 _MAX_MESSAGE_BYTES = 1024 * 1024
 

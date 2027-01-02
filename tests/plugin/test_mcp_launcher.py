@@ -1,4 +1,4 @@
-"""`qgis_plugin/mcp_launcher.py`：Claude の設定に書く固定の起動ファイル（ADR-0008 D4・D5）。"""
+"""`qgis_plugin/mcp_launcher.py`：Claude の設定に書く固定の起動ファイル。"""
 
 from __future__ import annotations
 

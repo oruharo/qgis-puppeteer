@@ -39,10 +39,10 @@ def check_state(data: Any) -> str | None:
 
 
 def resolve_row(view: QAbstractItemView, spec: Any) -> tuple[Any, dict | None]:
-    """表・ツリー・リストの行の指定を ``QModelIndex`` にする（#24）。
+    """表・ツリー・リストの行の指定を ``QModelIndex`` にする。
 
     ``spec`` は行の番号か、``{"row": N}`` / ``{"text": セルの文字, "column": 見出しの
-    名前か番号}`` / ``{"path": [段, ...], "column": ...}``（#30）。``column`` を省くと
+    名前か番号}`` / ``{"path": [段, ...], "column": ...}``。``column`` を省くと
     全列から探す。文字は画面に出ている文字との完全一致（``_cell_matches``）。
     ``path`` はツリーの子の行を、上の段から順に文字か番号で指す（``_resolve_path``）。
 
@@ -142,7 +142,7 @@ _MAX_FETCHES = 100
 
 
 def _resolve_path(view: QAbstractItemView, model: Any, spec: dict) -> tuple[Any, dict | None]:
-    """``{"path": [段, ...], "column": ...}`` を ``QModelIndex`` にする（#30）。
+    """``{"path": [段, ...], "column": ...}`` を ``QModelIndex`` にする。
 
     各段は、その段の行の文字（``text`` と同じ一致の規則）か番号。上の段から順に
     たどり、子は 0 列目の項目の下を見る（Qt のツリーの決まり）。``column`` は

@@ -1,4 +1,4 @@
-"""Claude から MCP gateway を起こすための、固定の起動ファイル（ADR-0008 D4・D5）。
+"""Claude から MCP gateway を起こすための、固定の起動ファイル。
 
 プラグインは QGIS のプロファイルの中に入るので、QGIS の版やプロファイルを複数使うと
 gateway も Python も複数できる。Claude の設定にはユーザーごとに 1 つの決まったパスを
@@ -243,7 +243,7 @@ def desktop_config(path: Path, platform: str = sys.platform) -> str:
 
 
 def python_setup_command(plugin_folder: Path, platform: str = sys.platform) -> str:
-    """テストやスクリプトの Python 環境を、このプラグインにつなぐコマンド（ADR-0008 D7）。"""
+    """テストやスクリプトの Python 環境を、このプラグインにつなぐコマンド。"""
     return (
         f"python -I {_quoted(plugin_folder / 'for_python' / 'qgis_puppeteer_setup.py', platform)}"
     )

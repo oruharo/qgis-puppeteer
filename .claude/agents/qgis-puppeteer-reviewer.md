@@ -60,7 +60,8 @@ ruff・pyright・`scripts/scan_plugin.py` が見つけるもの（書式、型�
 
 ### 2. 版の違う相手
 
-Hub は先に起動した QGIS の版で動き、プロファイルごとにプラグインの版が違いうる（ADR-0006 D3）。
+Hub は先に起動した QGIS の版で動き、プロファイルごとにプラグインの版が違いうる。
+決まりは `docs/architecture.md` の「版の違い」にある。
 
 - 新しい引数は、**指定されたときだけ送る**。いつも送ると、古いプラグインではそのコマンドが
   全部断られる。引数は `commands.py` の表に足す
@@ -115,13 +116,14 @@ Worker は QGIS の GUI スレッドで動く。
 
 - 1 つに足した引数・エラー・確かめが、ほかに要らないか。片側で落ちて、断られるべき呼び出しが
   通らないか
-- MCP のツールの説明、`docs/user-guide.md`、`CHANGELOG.md` は、変わった動きと合っているか。
-  エラーの文に書いた手順は、本当にそれで直るか
+- MCP のツールの説明、`docs/` のページ（どれに何があるかは `docs/README.md`）、`CHANGELOG.md` は、
+  変わった動きと合っているか。仕組みや決まりを変えたなら、`docs/architecture.md` も
+  見る。エラーの文に書いた手順は、本当にそれで直るか
 
 ### 9. 置き場所と依存
 
 - `for_python/` と `gateways/` の外のコードは、標準ライブラリと QGIS 付属の Qt だけで動くか
-- MCP gateway は QGIS 付属の Python だけで動くか（ADR-0008）
+- MCP gateway は QGIS 付属の Python だけで動くか（`docs/architecture.md` の「MCP gateway」）
 
 ### 10. テスト
 

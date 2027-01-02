@@ -1,4 +1,4 @@
-"""ツリーの子の行を、上の段からの文字か番号の並び（``{"path": [...]}``）で指す（#30）。
+"""ツリーの子の行を、上の段からの文字か番号の並び（``{"path": [...]}``）で指す。
 
 実 Qt widget を作るので、``qgis.PyQt`` が import できる環境（QGIS の Python、
 ``scripts/qt_tests.py``）でだけ走る。無ければ全件 skip。
@@ -98,7 +98,7 @@ def test_a_child_row_is_selected_by_path_after_opening_its_parents(host: Any) ->
     assert result["value_after"] == [1, 1, 0]  # 子の行は上の段からの番号
     assert result["expanded"] == [[1], [1, 1]]
     assert _expanded(tree) == ["建物", "滅失済"]
-    # 一番上の段の行は今まで通り番号
+    # 一番上の段の行は、番号 1 つ
     assert set_value(_sel(), {"path": ["道路"]})["value_after"] == 0
 
 

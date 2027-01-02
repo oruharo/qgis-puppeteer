@@ -1,7 +1,6 @@
 """Hub プロセス本体（Qt 配線 + エントリポイント）。
 
-ADR-0001 §4, §6, §9 に基づき、`QCoreApplication` 上で
-`QWebSocketServer` を listen させ、Worker / Client 接続を
+`QCoreApplication` 上で `QWebSocketServer` を listen させ、Worker / Client 接続を
 `HubState` に委譲しながらルーティングする。
 
 ## 責務
@@ -243,7 +242,7 @@ class Hub(QObject):
     """QGIS Puppeteer Hub。Qt イベントループ上で 1 スレッドで動作する。
 
     全ての状態更新は同一スレッドの逐次イベント処理で行うため、
-    `HubState` にロックは不要（ADR-0001 §4 スレッドモデル参照）。
+    `HubState` にロックは不要。
     """
 
     def __init__(
@@ -584,7 +583,7 @@ class Hub(QObject):
     # ------------------------------------------------------------
 
     def _on_origin_auth(self, authenticator: QWebSocketCorsAuthenticator) -> None:
-        """Origin ヘッダの hostname 完全一致検証（ADR-0001 §9.2）。"""
+        """Origin ヘッダの hostname 完全一致検証。"""
         origin = authenticator.origin()
         allowed = validate_origin(origin)
         authenticator.setAllowed(allowed)
@@ -596,9 +595,8 @@ class Hub(QObject):
     # ------------------------------------------------------------
 
     def _on_new_connection(self, server: QWebSocketServer, remote: bool) -> None:
-        # TCP accept された時点で idle shutdown タイマーを即キャンセルする
-        # （ADR-0001 §4 "タイマーキャンセル条件"）。register 受信を待つと、
-        # 受信前にタイマー満了して Hub が自殺する窓が残るため。
+        # TCP accept された時点で idle shutdown タイマーを即キャンセルする。
+        # register 受信を待つと、受信前にタイマー満了して Hub が自殺する窓が残るため。
         if self._idle_shutdown_timer.isActive():
             logger.info("Connection accepted; idle shutdown timer canceled before register")
             self._idle_shutdown_timer.stop()
@@ -619,7 +617,7 @@ class Hub(QObject):
             ws.textMessageReceived.connect(
                 lambda text, cid=conn_id: self._on_text_message(cid, text)
             )
-            # ADR-0005 D5: pong 受信を liveness 更新に使う（メッセージの受信も同じ）。
+            # pong 受信を liveness 更新に使う（メッセージの受信も同じ）。
             ws.pong.connect(lambda _e=0, _p=b"", cid=conn_id: self._mark_seen(cid))
             ws.disconnected.connect(lambda cid=conn_id: self._on_disconnected(cid))
             logger.info(
@@ -864,7 +862,7 @@ class Hub(QObject):
         if req.role is Role.WORKER:
             outcome = self._state.register_worker(conn.id, req)
             if outcome.pending:
-                # ADR-0005 C1=(b): incumbent の接続が切れるかを見る間 ack を保留し、
+                # incumbent の接続が切れるかを見る間 ack を保留し、
                 # LIVENESS_PROBE_SECONDS 後に finalize で勝敗を判定する。ping は、
                 # 相手のいない接続に何か書いて、切断に気づかせるため。
                 for inc_conn in outcome.liveness_probe_conn_ids:
@@ -923,7 +921,7 @@ class Hub(QObject):
         self._send(conn.id, ack)
 
     def _evict(self, conn_id: str, instance_id: str, label: str) -> None:
-        """takeover で外した Worker に理由を送り、接続を閉じる（ADR-0005 D4）。
+        """takeover で外した Worker に理由を送り、接続を閉じる。
 
         閉じないと、その QGIS はつながっているつもりのまま、誰からも見えなくなる。
         """
@@ -932,7 +930,7 @@ class Hub(QObject):
         self._close(conn_id)
 
     def _finalize_pending(self, conn_id: str, req_id: str) -> None:
-        """C1=(b): probe 窓経過後に保留登録を確定して ack を送る。"""
+        """probe 窓経過後に保留登録を確定して ack を送る。"""
         outcome = self._state.finalize_pending_registration(conn_id)
         conn = self._connections.get(conn_id)
         if outcome is None or conn is None:
@@ -985,7 +983,7 @@ class Hub(QObject):
         # 待つ時間を決め、Worker が実行してよい期限（deadline）を付けて転送する。
         # 期限を過ぎて Worker に読まれた request は実行されない（WorkerState.on_request）。
         timeout_ms = effective_timeout_ms(req.timeout_ms)
-        # ADR-0001 §12.7：Hub が register 時の role で caller_role を上書きして
+        # Hub が register 時の role で caller_role を上書きして
         # Worker に転送する。Client 側からの申告（req.caller_role が既に
         # セットされていても）は信用しない。
         forwarded = Request(
@@ -1094,7 +1092,7 @@ class Hub(QObject):
     # ------------------------------------------------------------
 
     def _handle_abandon_launch(self, conn: _Connection, msg: AbandonLaunch) -> None:
-        """起こした側がもう待っていない launch_token を覚える（#16）。応答は無い。"""
+        """起こした側がもう待っていない launch_token を覚える。応答は無い。"""
         if not conn.is_client:
             logger.warning("abandon_launch from non-client connection %s ignored", conn.id)
             return
@@ -1114,7 +1112,7 @@ class Hub(QObject):
     # ------------------------------------------------------------
 
     def _handle_bye(self, conn_id: str, msg: Bye) -> None:
-        """Worker からの明示的終了通知：grace を経ずに即削除（§4）。"""
+        """Worker からの明示的終了通知：grace を経ずに即削除。"""
         self._state.bye_worker(conn_id)
         self._close(conn_id)
         self._reassess_idle_shutdown()
@@ -1181,7 +1179,7 @@ class Hub(QObject):
             logger.info("Worker %s is responding again", conn_id)
 
     def _on_sweep(self) -> None:
-        # ADR-0005 D5: まず生存確認 ping を撒く。pong が途絶えた active は
+        # まず生存確認 ping を撒く。pong が途絶えた active は
         # unresponsive の印を付けるだけで、entry もルーティングも残す — QGIS の
         # GUI スレッドが塞がっているだけなら、何か届き次第 active に復帰する。
         for conn in self._connections.values():

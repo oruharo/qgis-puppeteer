@@ -36,10 +36,10 @@ class GatewayContext:
     - `client` を直接注入して構築するとそれをそのまま使う（テスト用。
       close は呼び出し側が lifespan 内で管理する前提）。
     - `current_instance` は `qgis_use_instance` で設定された sticky な
-      **selector**（ADR-0005 D3: instance_id を凍結せず、label 等の安定キーを
+      **selector**（instance_id を凍結せず、label 等の安定キーを
       保持して dispatch ごとに Hub が再解決する。worker 再起動を跨いで
       「現在 live なそのロール」へ追従する）。`instance` 引数省略時の既定値。
-    - `recorder` はツール呼び出しの操作記録（#8、`gateways.recording`）。
+    - `recorder` はツール呼び出しの操作記録（`gateways.recording`）。
       `qgis_record_start` か `QPUPPETEER_MCP_RECORD=1` で始まる。
     """
 
@@ -85,8 +85,8 @@ class GatewayContext:
         try:
             # McpGateway は Role.MCP_GATEWAY として Hub に自己申告する。
             # これにより Hub が Worker 転送時に `caller_role=MCP_GATEWAY` を
-            # 付与し、Worker 側で Tier 3（`test.*`）ハンドラへのアクセスが
-            # 自動的に遮断される（ADR-0001 §12.7）。
+            # 付与し、Worker 側でテスト用（`test.*`）ハンドラへのアクセスが
+            # 自動的に遮断される。
             c = AutomationClient(hub_file=hub_file, origin=self.origin, role=Role.MCP_GATEWAY)
             await c.connect()
             logger.info(

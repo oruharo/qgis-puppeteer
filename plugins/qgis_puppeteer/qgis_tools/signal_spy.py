@@ -1,4 +1,4 @@
-"""Qt 信号 spy（ADR-0002 Roadmap "Worker test handler 追加"）。
+"""Qt 信号 spy。
 
 Worker 内で Qt の ``pyqtBoundSignal`` を購読し、emission 履歴を test 側から
 照会できるようにする。Playwright の ``page.waitForEvent`` 風の API を
@@ -15,13 +15,14 @@ Qt 依存（``QApplication`` / ``QObject`` / ``QEventLoop``）は本モジュー
 
 ## test 側 API（``handlers.py`` 経由）
 
-- ``test.signal_spy_start(selector, signal, scope?)`` → ``{spy_id, count}``
+- ``test.signal_spy_start(selector, signal, max_emissions?)``
+  → ``{spy_id, matched, diagnostics}``
 - ``test.signal_spy_get_emissions(spy_id, since_index?)``
-  → ``{found, count, emissions, next_index, dropped}``
+  → ``{count, emissions, next_index, dropped}``
 - ``test.signal_spy_count(spy_id)`` → ``{count}``
 - ``test.signal_spy_stop(spy_id)`` → ``{ok}``
-- ``test.wait_for_signal(selector, signal, timeout_ms?, scope?)``
-  → ``{fired, args}``（blocking）
+- ``test.wait_for_signal(selector, signal, timeout_s?)``
+  → ``{fired, args, timed_out, matched}``（blocking）
 
 冪等性 / 多重 connect 防止: ``signal_spy_start`` で同じ widget+signal の組に対し
 2 回呼ぶと別 spy_id を返し、それぞれ独立に履歴を持つ。

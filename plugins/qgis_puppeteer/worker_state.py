@@ -1,15 +1,13 @@
 """Worker の純ロジック（Qt 非依存）。
 
-ADR-0001 §4 "Worker 側" に基づき、register メッセージ構築・
-Request → Response 変換・Disconnect 時の instance_id 引き継ぎ判断を
-Qt 配線から分離し、ユニットテスト可能な形で提供する。
+register メッセージ構築・Request → Response 変換・Disconnect 時の instance_id 引き継ぎ
+判断を Qt 配線から分離し、ユニットテスト可能な形で提供する。
 
-ADR-0001 §12 "ハンドラ拡張機構" に従い、ハンドラ登録は Tier（Core / Plugin /
-Test）ごとに名前空間プレフィックスで分離し、外部からの登録は検証を通す:
+ハンドラの登録は名前空間プレフィックスで分け、外部からの登録は検証を通す:
 
 - `qgis_*`     → Core（本パッケージ内の `qgis_tools.*` のみ登録可、外部禁止）
-- `<plugin>.*` → Tier 2（外部 QGIS プラグイン固有機能、例: `extensions.*`）
-- `test.*`     → Tier 3（`QPUPPETEER_ALLOW_TEST_HANDLERS=1` が必要）
+- `<plugin>.*` → ほかの QGIS プラグインの機能（例: `extensions.*`）
+- `test.*`     → テスト用（`QPUPPETEER_ALLOW_TEST_HANDLERS=1` が必要）
 
 ## スレッドモデル
 
@@ -58,8 +56,8 @@ logger = logging.getLogger("qgis_puppeteer.worker_state")
 # 例外を投げた場合は自動的にエラー Response に変換される。
 Handler = Callable[[dict[str, Any]], Any]
 
-# ADR-0001 §12.4 env 分離（§9 の TRUSTED_MODE とは別系統）。
-# このフラグは `test.*` ハンドラ登録の許可のみを制御する。
+# `test.*` ハンドラ登録の許可のみを制御する。Python の確認を省く QPUPPETEER_TRUSTED_MODE とは
+# 別にして、片方だけを許せるようにしてある。
 ENV_ALLOW_TEST_HANDLERS = "QPUPPETEER_ALLOW_TEST_HANDLERS"
 
 # Core 予約 namespace：外部から register_handler で登録できない。
@@ -111,7 +109,7 @@ class WorkerRegisterError(Exception):
 
 
 class HandlerRegistrationError(Exception):
-    """ハンドラ登録失敗の基底。`code` に対応 ErrorCode を持つ（ADR-0001 §12.6）。"""
+    """ハンドラ登録失敗の基底。`code` に対応 ErrorCode を持つ。"""
 
     code: ErrorCode = ErrorCode.REGISTRATION_DENIED
 
@@ -149,10 +147,10 @@ class WorkerConfig:
     pid: int
     label: str | None = None
     project: str | None = None
-    # ADR-0005 D6: 公式 launch helper が QPUPPETEER_LAUNCH_TOKEN 経由で
+    # 公式 launch helper が QPUPPETEER_LAUNCH_TOKEN 経由で
     # 注入する相関トークン。helper 非経由起動なら None。
     launch_token: str | None = None
-    # ADR-0005 D4: active 同 label 衝突ポリシー（"takeover"/"suffix"/None=reject）。
+    # active 同 label 衝突ポリシー（"takeover"/"suffix"/None=reject）。
     conflict_policy: str | None = None
 
 
@@ -192,7 +190,7 @@ class WorkerState:
     clock: Callable[[], float] = field(default=time.time, repr=False)
 
     # ------------------------------------------------------------
-    # ハンドラ管理（ADR-0001 §12）
+    # ハンドラ管理
     # ------------------------------------------------------------
 
     def register_core_handler(
@@ -202,7 +200,7 @@ class WorkerState:
         *,
         allow_overwrite: bool = False,
     ) -> None:
-        """Core（Tier 1）ハンドラを登録する。`qgis_*` のみ許可。
+        """Core ハンドラを登録する。`qgis_*` のみ許可。
 
         本パッケージ内部（`qgis_tools.*`）からの登録専用で、namespace 予約
         チェックをバイパスする。外部 Plugin / Test からは呼ばない。
@@ -225,9 +223,9 @@ class WorkerState:
         *,
         allow_overwrite: bool = False,
     ) -> None:
-        """外部（Tier 2 Plugin / Tier 3 Test）からのハンドラ登録。
+        """外部（ほかのプラグイン / テスト用の `test.*`）からのハンドラ登録。
 
-        ADR-0001 §12.4 に従い、以下を検証する:
+        以下を検証する:
 
         - `qgis_*` は予約 namespace → `ReservedNamespaceError`
         - `test.*` は `QPUPPETEER_ALLOW_TEST_HANDLERS=1` 必須 → なければ
@@ -314,7 +312,7 @@ class WorkerState:
         - 未知コマンド → INVALID_COMMAND
         - ハンドラ例外 → WORKER_EXECUTION_ERROR（例外型・メッセージを保持）
         - `test.*` を `AUTOMATION_CLIENT` 以外から呼んだ場合 → HANDLER_NOT_VISIBLE
-          （ADR-0001 §12.7 caller_role による Tier 3 隔離）
+          （データを消すようなテスト用のコマンドを、Claude から呼べないようにする）
         """
         # 期限切れの request は実行しない。Worker は Qt メインスレッドで request を
         # 読むので、GUI が塞がっている（modal・重い処理）間に届いた request は
@@ -343,11 +341,11 @@ class WorkerState:
                     ),
                 )
 
-        # caller_role による Tier 3 可視性チェック（ADR-0001 §12.9）。
-        # プロトコル version 1 では Hub が必ず caller_role を注入するので、
-        # `caller_role=None` は正常系では発生しない（Hub が介さない直接接続等の
-        # 異常系のみ）。fail-closed で `test.*` は明示的に AUTOMATION_CLIENT
-        # の場合のみ許可し、None も MCP_GATEWAY も実行不可。
+        # caller_role による `test.*` の可視性チェック。
+        # Hub は転送のときに必ず caller_role を付けるので、`caller_role=None` は
+        # 正常系では発生しない（Hub を介さない直接接続等の異常系のみ）。fail-closed で
+        # `test.*` は明示的に AUTOMATION_CLIENT の場合のみ許可し、None も MCP_GATEWAY も
+        # 実行不可。
         if _is_test_namespace(req.command) and req.caller_role is not Role.AUTOMATION_CLIENT:
             return Response(
                 id=req.id,
@@ -445,7 +443,7 @@ class WorkerState:
 def register_failure_reason(error: Error | None) -> str:
     """``register_failed`` に載せる理由。``details["reason"]`` があれば添える。
 
-    例: ``label_conflict`` / ``label_conflict: too_long`` / ``launch_abandoned``（#16）。
+    例: ``label_conflict`` / ``label_conflict: too_long`` / ``launch_abandoned``。
     版が合わなければ、Hub の版を添えて「版を合わせて」と言う。古い Hub は、つないで
     いる QGIS・Claude（MCP gateway）・スクリプトが全部いなくなってから 30 秒残る（落ちた
     QGIS があれば 90 秒）ので、QGIS だけ閉じても、すぐに起動し直しても、また断られる。
@@ -467,7 +465,7 @@ def register_failure_reason(error: Error | None) -> str:
 
 
 def _own_fingerprint() -> str | None:
-    """この Worker が動いている ``qgis_puppeteer``（QGIS のプラグイン）の指紋（#17）。"""
+    """この Worker が動いている ``qgis_puppeteer``（QGIS のプラグイン）の指紋。"""
     try:
         from qgis_puppeteer._fingerprint import source_fingerprint
 

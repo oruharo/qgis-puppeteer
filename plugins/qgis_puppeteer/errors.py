@@ -1,4 +1,4 @@
-"""コマンドが失敗したときの形と、コードの一覧（ADR-0009 D3）。Qt 非依存。
+"""コマンドが失敗したときの形と、コードの一覧。Qt 非依存。
 
 ```json
 {"success": false, "error": "layer_not_found", "message": "...", "details": {}}
@@ -108,7 +108,7 @@ ERRORS: dict[str, _Meaning] = {
 }
 
 RETRYABLE_ERRORS: frozenset[str] = frozenset(c for c, meaning in ERRORS.items() if meaning.passes)
-"""操作が断られた理由のうち、待てば直るもの（ADR-0007 D2.5）。
+"""操作が断られた理由のうち、待てば直るもの。
 
 見えない・モーダルに覆われている・押す点に別の部品が重なっている・無効・読み取り専用、
 と、行が隠れている・セルが無効。ほとんどは操作の前に断るので、何も変わっていない。

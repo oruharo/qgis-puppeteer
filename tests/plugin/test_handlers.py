@@ -394,7 +394,6 @@ class TestUiHandlers:
         }
 
     def test_leftover_state_takes_params_and_iface(self, fake_tools: dict[str, Any]) -> None:
-        """#28"""
         build_handlers = _import_build_handlers()
         iface = object()
         handlers = build_handlers(iface)
@@ -403,7 +402,7 @@ class TestUiHandlers:
         assert fake_tools["leftover"].get_leftover_state.calls[0] == ((params, iface), {})
 
     def test_canvas_mouse_and_key_take_params_and_iface(self, fake_tools: dict[str, Any]) -> None:
-        """#26: 引数の検査は canvas_tools がするので、params をそのまま渡す。"""
+        """引数の検査は canvas_tools がするので、params をそのまま渡す。"""
         build_handlers = _import_build_handlers()
         iface = object()
         handlers = build_handlers(iface)
@@ -436,7 +435,6 @@ class TestUiHandlers:
     def test_close_widget_forwards_selector_iface_and_wait(
         self, fake_tools: dict[str, Any]
     ) -> None:
-        """#34"""
         build_handlers = _import_build_handlers()
         iface = object()
         handlers = build_handlers(iface)
@@ -446,7 +444,6 @@ class TestUiHandlers:
         assert kwargs == {"wait": False}
 
     def test_read_rows_takes_params_and_iface(self, fake_tools: dict[str, Any]) -> None:
-        """#36"""
         build_handlers = _import_build_handlers()
         iface = object()
         handlers = build_handlers(iface)
@@ -458,7 +455,7 @@ class TestUiHandlers:
     def test_a_value_operation_forwards_selector_and_value(
         self, fake_tools: dict[str, Any], name: str
     ) -> None:
-        """ADR-0007 D1: 値の操作は Locator のメソッドと同じ名前のハンドラ。"""
+        """値の操作は Locator のメソッドと同じ名前のハンドラ。"""
         build_handlers = _import_build_handlers()
         handlers = build_handlers(None)
         selector = {"name": "input_x"}
@@ -483,7 +480,7 @@ class TestUiHandlers:
     def test_fill_passes_commit_and_blur_takes_only_the_selector(
         self, fake_tools: dict[str, Any]
     ) -> None:
-        """ADR-0007 D4: fill(commit=False) は欄に残り、blur で離れる。"""
+        """fill(commit=False) は欄に残り、blur で離れる。"""
         build_handlers = _import_build_handlers()
         handlers = build_handlers(None)
         handlers["qgis_fill"]({"selector": {"name": "x"}, "value": "a", "commit": False})
@@ -530,7 +527,7 @@ class TestUiHandlers:
 
 
 # ==============================================================
-# Uncaught exception recorder（ADR-0002 §17）
+# Uncaught exception recorder
 # ==============================================================
 
 
@@ -567,7 +564,7 @@ class TestExceptionRecorderHandlers:
 
 
 # ==============================================================
-# QgsMessageLog recorder（#5）
+# QgsMessageLog recorder
 # ==============================================================
 
 

@@ -1,17 +1,15 @@
 """Dialog handler Qt-tied glue: handler 関数と tick 実装。
 
-ADR-0002 Roadmap "Dialog handler（グローバル auto-respond）" の Qt 接続部。
-
 純粋ロジックは :mod:`qgis_puppeteer.dialog_handlers` の
 :class:`DialogHandlerRegistry` に集約。本モジュールは:
 
 - registry の **module-level singleton** を保持する（Worker / handler 群が共有）
-- ``register_dialog_handler`` 等の Tier 1 ハンドラ関数を提供
+- ``register_dialog_handler`` 等のハンドラ関数を提供
 - :func:`tick` が Qt の ``QApplication.activePopupWidget()`` /
   ``activeModalWidget()`` を読み、発火すべき handler の action を Qt のイベント
-  ループに積む（#21。action の中でホストのコードが ``exec()`` の確認を出しても、
+  ループに積む（action の中でホストのコードが ``exec()`` の確認を出しても、
   tick が止まらないように）。ポップアップ（``QMenu.exec()`` のメニューなど）は、
-  predicate に ``"popup": true`` を書いた handler だけが扱う（#22）
+  predicate に ``"popup": true`` を書いた handler だけが扱う
 
 singleton は QGIS プロセス中で 1 つに集約。複数 Worker (≒ 通常無い) でも
 QApplication は 1 つなので registry も 1 つで OK。
@@ -84,7 +82,7 @@ def register_dialog_handler(params: dict, iface: Any = None) -> dict:
         - ``name`` (str): handler 識別名（既存名は上書き）
         - ``predicate`` (dict): modal の record と AND 一致比較する selector
           （``class`` / ``object_name`` / ``title`` を主に想定。C++ が作って
-          sip が基底の型で包んだ窓は ``class_inherits``、#38）。窓に当てられない
+          sip が基底の型で包んだ窓は ``class_inherits``）。窓に当てられない
           キーや書き間違いは ``invalid_selector`` で断る
         - ``action`` (str): ``"accept"`` / ``"reject"`` / ``"close"`` / ``"button"``
         - ``once`` (bool, optional): 既定の True は、1 度発火したら自動 unregister
@@ -153,7 +151,7 @@ def _modal_to_record(modal: Any, *, popup: bool = False) -> dict | None:
     record: dict = {
         "class": type(modal).__name__,
         "object_name": modal.objectName() if hasattr(modal, "objectName") else "",
-        # predicate の window / class_inherits 用（#38）
+        # predicate の window / class_inherits 用
         **qt_record(modal),
     }
     if popup:
@@ -171,7 +169,7 @@ def _modal_to_record(modal: Any, *, popup: bool = False) -> dict | None:
 
 
 def _modal_key(modal: Any) -> str:
-    """modal ごとに一意で、同じ modal なら変わらないキーを返す（#21）。
+    """modal ごとに一意で、同じ modal なら変わらないキーを返す。
 
     ``id(modal)`` は使えない。PyQt は ``activeModalWidget()`` のたびに別の Python
     wrapper を返すことがあり、同じ modal でも tick ごとに変わる（action で閉じない
@@ -385,7 +383,7 @@ def _plain_buttons(modal: Any, in_boxes: list[Any]) -> list[Any]:
 
 
 def _choose_menu_item(menu: QMenu, item: str) -> dict:
-    """ポップアップのメニューで、文言が ``item`` の項目を選ぶ（#22）。
+    """ポップアップのメニューで、文言が ``item`` の項目を選ぶ。
 
     文言の比べ方はボタンと同じ（``&`` と末尾の ``(&N)`` を除いても比べる）。
     選ぶと ``QMenu.exec()`` がその項目を返す（:func:`activate_menu_action`）。

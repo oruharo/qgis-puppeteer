@@ -1,4 +1,4 @@
-"""コードの中身の指紋（#17）。"""
+"""コードの中身の指紋。"""
 
 from __future__ import annotations
 

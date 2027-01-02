@@ -1,6 +1,5 @@
 """Dialog handler registry — Qt 非依存のグローバル auto-respond 機構。
 
-ADR-0002 Roadmap "Dialog handler（グローバル auto-respond）" の core 部分。
 QGIS 環境で「想定外のダイアログ（Bad Layers / 認証失敗 / 古いプロジェクト警告
 等）」が出たときに、事前に登録した handler が自動で `accept` / `reject` /
 `close` するか、決まったボタンを押せるようにする。
@@ -14,9 +13,9 @@ QGIS 環境で「想定外のダイアログ（Bad Layers / 認証失敗 / 古�
 - ``button`` は ``action="button"`` のときだけ使う、押すボタン（``QMessageBox`` の
   標準ボタン名 ``"Ok"`` / ``"Yes"`` など、またはボタンの文言）。``accept`` は
   ``QMessageBox`` の「OK」を押したことにならない（``exec()`` が ``Ok`` を返さない）
-  ので、押されたボタンで分岐する確認には ``button`` を使う（#21）
+  ので、押されたボタンで分岐する確認には ``button`` を使う
 - ``once=True`` で一度発火したら自動 unregister
-- ポップアップ（``QMenu.exec()`` のメニューなど、#22）は、predicate に
+- ポップアップ（``QMenu.exec()`` のメニューなど）は、predicate に
   ``"popup": true`` を書いた handler だけが扱う。``{}`` などの何にでも当たる
   handler が、コンボボックスのドロップダウン（これもポップアップ）まで閉じない
   ように。ポップアップの ``button`` は選ぶ項目の文言
@@ -38,7 +37,7 @@ Worker が QTimer で定期的に :meth:`select_for_modal` を呼び、現在の
 handler を登録したときは全部外し、
 登録より先に開いていた modal を新しい handler で見直す。キーは Qt-tied 側が modal ごとに振る
 （Python の ``id()`` は、PyQt が ``activeModalWidget()`` のたびに別の wrapper を
-返すので、同じ modal でも変わる。#21）。
+返すので、同じ modal でも変わる）。
 """
 
 from __future__ import annotations
@@ -131,7 +130,7 @@ class DialogHandlerRegistry:
             name=name, predicate=dict(predicate), action=action, once=once, button=button
         )
         # 今開いている modal も、新しい handler で見直す（登録より先に開いた確認に
-        # 答えられるように。#21）
+        # 答えられるように）
         self._last_modal_id = None
         self._answered.clear()
 

@@ -1,4 +1,4 @@
-"""`message_recorder` を本物の QgsMessageLog / メッセージバーで確かめる（#5）。
+"""`message_recorder` を本物の QgsMessageLog / メッセージバーで確かめる。
 
 QGIS の Python でしか走らない（`scripts/qt_tests.py`）。venv と CI では skip。
 """

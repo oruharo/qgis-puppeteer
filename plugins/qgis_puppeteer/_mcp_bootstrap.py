@@ -1,4 +1,4 @@
-"""QGIS プラグインの中の MCP gateway を起こす bootstrap（ADR-0008 D4）。
+"""QGIS プラグインの中の MCP gateway を起こす bootstrap。
 
 プラグインが書く固定の起動ファイルが、QGIS 付属の Python でこのファイルを直接実行する：
 

@@ -57,7 +57,7 @@ def fill(
     verify: bool = True,
     commit: bool = True,
 ) -> dict:
-    """人と同じく入力欄に打つ（ADR-0007 D1 の人の操作の段、D3・D4）。
+    """人と同じく入力欄に打つ（人の操作）。
 
     入力欄（``QLineEdit`` / ``QTextEdit`` / ``QPlainTextEdit``）、スピンボックス、日付・時刻、
     QGIS の ``QgsFileWidget`` が相手。ほかの部品は ``wrong_method`` で断る。
@@ -72,7 +72,7 @@ def fill(
     人の道が無いので ``no_user_path``（前提を入れるなら :func:`set_value`）。
     欄を離れるときに途中の入力（validator が「途中」と見る、``inputMask`` が埋まって
     いない）なら、確定の合図が出ないので ``input_not_acceptable``。
-    操作のあと、元のアクティブな窓とフォーカスへ戻す（D8。結果の ``window_restored``）。
+    操作のあと、元のアクティブな窓とフォーカスへ戻す（結果の ``window_restored``）。
 
     Args:
         commit: False なら欄を離れずに残る（補完の候補を見る、``Enter`` で確定する
@@ -83,7 +83,7 @@ def fill(
 
 
 def blur(selector: dict, iface: Any = None) -> dict:
-    """欄を離れる（``fill(commit=False)`` のあと。ADR-0007 D4）。
+    """欄を離れる（``fill(commit=False)`` のあと）。
 
     :func:`fill` の確定と同じく、補完の一覧を閉じてから ``clearFocus()`` する。途中の
     入力なら ``input_not_acceptable``。フォーカスがその部品の中に無ければ何もしない
@@ -115,7 +115,7 @@ def blur(selector: dict, iface: Any = None) -> dict:
 def select(
     selector: dict, value: Any, iface: Any = None, *, wait: bool = True, verify: bool = True
 ) -> dict:
-    """コンボの項目・タブ・表やツリーやリストの行を、人と同じ道で選ぶ（人の操作の段、D3）。
+    """コンボの項目・タブ・表やツリーやリストの行を、人と同じ道で選ぶ（人の操作）。
 
     ほかの部品は ``wrong_method`` で断る。値の形は :func:`set_value` と同じ
     （項目の文字か番号、タブの名前か番号、行の番号か ``{"text", "column"}`` か
@@ -136,7 +136,7 @@ def check(
     selector: dict, iface: Any = None, *, wait: bool = True, verify: bool = True, cell: Any = None
 ) -> dict:
     """チェックボックス・ラジオボタン・チェックの付く ``QGroupBox``、または ``cell`` の行の
-    チェックを付ける（人の操作の段）。
+    チェックを付ける（人の操作）。
 
     人と同じく押す（``clicked`` が出る）：部品は ``click()``（三状態なら付くまで最大 2 回）、
     枠と行はチェックの印の位置にマウス。すでに付いていれば何もしない。操作のあと、元の
@@ -150,7 +150,7 @@ def uncheck(
     selector: dict, iface: Any = None, *, wait: bool = True, verify: bool = True, cell: Any = None
 ) -> dict:
     """チェックボックス・チェックの付く ``QGroupBox``、または ``cell`` の行のチェックを外す
-    （人の操作の段）。
+    （人の操作）。
 
     押し方は :func:`check` と同じ。グループの中で排他のラジオボタンは、押しても外れない
     ので ``value_not_applied``。
@@ -168,7 +168,7 @@ def set_value(
     verify: bool = True,
     cell: Any = None,
 ) -> dict:
-    """プログラムから値を入れる（ADR-0007 D1 の状況作りの段。テストの前提を作るとき専用）。
+    """プログラムから値を入れる（テストの前提を作るとき専用）。
 
     部品の setter を呼ぶ。人の操作の合図（``activated`` / ``textEdited`` /
     ``editingFinished`` / ``clicked`` など）は出ず、アプリは人が操作したときのようには
@@ -181,23 +181,23 @@ def set_value(
     QSpinBox/QDoubleSpinBox, date/time editors, QTabWidget (selects tab),
     list/tree/table views (selects a row: by number, or
     ``{"text": セルの文字, "column": 見出し}``, or a tree's child row by
-    ``{"path": [...]}`` (#30), opening collapsed parents; the whole row is
-    selected and ``currentChanged`` / ``selectionChanged`` fire, #24), and QGIS's
-    QgsFileWidget (a path, through ``setFilePath()``; #25).
+    ``{"path": [...]}``, opening collapsed parents; the whole row is
+    selected and ``currentChanged`` / ``selectionChanged`` fire), and QGIS's
+    QgsFileWidget (a path, through ``setFilePath()``).
 
     入れる前に確かめられることは確かめて断る（範囲外の番号は
     ``index_out_of_range``、形の違う値は ``invalid_value``、候補に無い文字は
     ``*_not_found``、無効な項目・タブは ``item_disabled``、無効な行は ``cell_disabled``。
     隠れた項目・タブは選べるが、隠れた行は ``row_hidden``）。入れたあとは値を読み直して
     ``value_after`` に返し、頼んだ値と違えば ``value_not_applied`` で失敗にする（Qt が
-    黙って丸めた・切り詰めた・無視した場合、#23）。
+    黙って丸めた・切り詰めた・無視した場合）。
 
     Args:
         selector: See ``find_widget``.
         value: Value to set. Type interpretation depends on widget class.
         iface: Unused.
-        wait: False なら、値を入れる処理を Qt のイベントループに積んですぐ返す
-            （#21）。値の変更に結ばれた処理が ``exec()`` の確認を出す場合用。
+        wait: False なら、値を入れる処理を Qt のイベントループに積んですぐ返す。
+            値の変更に結ばれた処理が ``exec()`` の確認を出す場合用。
             ``prior_value`` は積む前に読み、入れる前の確認の失敗はその場で返す。
             入れたあとの失敗（``value_not_applied`` など）は、戻り値ではなく
             recent_exceptions に残る。
@@ -224,7 +224,7 @@ def set_value(
     return _value_operation("set_value", selector, value, wait=wait, verify=verify, cell=cell)
 
 
-# 人の操作の段の値の操作が相手にする部品の種類（ADR-0007 D2.3）。合わなければ wrong_method
+# 人の操作が相手にする部品の種類。合わなければ wrong_method
 _FITS = {"fill": "input", "select": "choice", "check": "toggle", "uncheck": "toggle"}
 
 _METHOD_FOR = {"input": "fill", "choice": "select", "toggle": "check / uncheck"}
@@ -285,9 +285,8 @@ def _wrong_method(widget: Any, operation: str, cell: Any) -> dict | None:
     """操作と部品が合わなければ ``wrong_method``（待っても直らない）。
 
     Playwright と同じく、合わない要素への ``fill`` / ``select`` / ``check`` は失敗にする。
-    これまでは値と部品の種類から道を決めたので、``check()`` を入力欄に呼ぶと "True" が
-    入って成功していた。扱えない部品は、ここでは断らず入れる前の確認
-    （``unsupported_widget_type``）に任せる。
+    断らないと、``check()`` を入力欄に呼んだとき "True" が入って成功に見える。
+    扱えない部品は、ここでは断らず入れる前の確認（``unsupported_widget_type``）に任せる。
     """
     kind = _value_kind(widget, cell)
     if kind is None or kind == _FITS[operation]:
@@ -329,7 +328,7 @@ def _queue_widget_value(
 def _prepare(widget: Any, value: Any, cell: Any, *, operation: str, commit: bool) -> dict:
     """入れる前の確認。``cell`` 付きは行のチェック（:func:`prepare_cell_check`）。
 
-    人の操作の段（``fill`` / ``select`` / ``check`` / ``uncheck``）は人の道、``set_value`` は
+    人の操作（``fill`` / ``select`` / ``check`` / ``uncheck``）は人の道、``set_value`` は
     setter の道。人の道も、値の形・候補・範囲の確かめと読み直しは setter の道と同じ。
     """
     if cell is not None:
@@ -395,7 +394,7 @@ def _applied(widget: Any, value: Any, prepared: dict, *, verify: bool) -> dict:
         # setText は validator を通さない。入った文字が受け付けられる形かを添える
         result["acceptable_input"] = widget.hasAcceptableInput()
     if prepared.get("expanded"):
-        result["expanded"] = prepared["expanded"]  # 選ぶために開いたツリーの段（#30）
+        result["expanded"] = prepared["expanded"]  # 選ぶために開いたツリーの段
     expected = prepared["expected"]
     same = prepared.get("same", lambda a, b: a == b)
     if verify and not same(after, expected):

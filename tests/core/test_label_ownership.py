@@ -1,4 +1,4 @@
-"""HubState：同じ label を、誰が持つか（ADR-0005 D4）。
+"""HubState：同じ label を、誰が持つか。
 
 - 持ち主は、その label で登録していて、つながっているか grace 中の QGIS
 - 初めて登録する QGIS は、切れている持ち主に代わる。つながっている持ち主には、takeover の

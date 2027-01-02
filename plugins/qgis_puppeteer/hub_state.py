@@ -1,7 +1,6 @@
 """Hub の純ロジック（Qt 非依存）。
 
-ADR-0001 §4, §5, §9 に基づく状態管理・selector 解決・検証ヘルパを
-Qt 配線から分離し、ユニットテスト可能な形で提供する。
+状態管理・selector 解決・検証ヘルパを Qt 配線から分離し、ユニットテスト可能な形で提供する。
 
 Qt 側（`hub.py`）はこの `HubState` にイベントを委譲し、結果を
 WebSocket への応答と接続ライフサイクル管理へ反映させる。
@@ -9,7 +8,7 @@ WebSocket への応答と接続ライフサイクル管理へ反映させる。
 ## スレッドモデル
 
 `HubState` 自体はロックを持たない。呼び出し側（Qt 単一スレッド /
-asyncio 単一タスク）が順序を保証する前提。ADR-0001 §4 参照。
+asyncio 単一タスク）が順序を保証する前提。
 """
 
 from __future__ import annotations
@@ -42,20 +41,19 @@ from qgis_puppeteer.protocol import (
 # 定数
 # ============================================================
 
-# Worker 切断後に instance_id を保持する期間（ADR-0001 §4）
+# Worker 切断後に instance_id を保持する期間
 GRACE_SECONDS: float = 60.0
 
-# 全接続 0 → idle 自動終了までの猶予（ADR-0001 §4）
+# 全接続 0 → idle 自動終了までの猶予
 IDLE_SHUTDOWN_DELAY_SECONDS: float = 30.0
 
-# ADR-0005 D5: ハートビート（ping/pong）の既定。10s 間隔・2 回欠落で
-# 「unresponsive」認定。これは切断ではない — Worker の QWebSocket は QGIS の
+# ハートビート（ping/pong）。Hub は 5 秒ごとに ping を送る。この時間 pong が無ければ
+# unresponsive とみなす。これは切断ではない — Worker の QWebSocket は QGIS の
 # GUI スレッドに載っているので、重いプロジェクト読み込みや長い handler で
 # イベントループが塞がると pong は返らないが、プロセスも TCP も生きている。
 # unresponsive な entry は list_instances に state 付きで出続け、ルーティングも
 # 受け付ける（request はソケットに溜まり、ループが空き次第処理される）。
 # pong が戻れば active に復帰する。
-HEARTBEAT_INTERVAL_SECONDS: float = 10.0
 HEARTBEAT_TIMEOUT_SECONDS: float = 20.0
 
 # unresponsive がこの時間続いたら、kill -9 等で TCP が half-open になった
@@ -64,35 +62,33 @@ HEARTBEAT_TIMEOUT_SECONDS: float = 20.0
 # 自動再接続するので、閉じることが復帰の引き金にもなる。
 UNRESPONSIVE_CLOSE_SECONDS: float = 300.0
 
-# ADR-0005 C1=(b): active 同 label 衝突時、incumbent の切断が届くのを待つ時間。
+# active 同 label 衝突時、incumbent の切断が届くのを待つ時間。
 # QGIS と Hub は同じ機械にいるので、落ちた QGIS の接続は OS がすぐ閉じる。この間に
 # 切れなければ生きているとみなす（pong が無いだけなら、重い処理で忙しい QGIS）。
 LIVENESS_PROBE_SECONDS: float = 2.0
 
-# ADR-0005 H3: タイマ不変条件。
+# タイマ不変条件。
 #   LIVENESS_PROBE < HEARTBEAT_TIMEOUT < UNRESPONSIVE_CLOSE
 #   HEARTBEAT_TIMEOUT < GRACE
-# かつ「grace entry が 1 件でも存在する間は idle-shutdown を抑止する」
-# （ADR-0001 §4 の『grace は idle-shutdown を妨げない』を ADR-0005 が上書き）。
+# かつ「grace entry が 1 件でも存在する間は idle-shutdown を抑止する」。
 # これにより kill→再起動の谷間で Hub が自殺して grace entry を失い、
 # SUPERSEDE / sticky / registered_seq が飛ぶのを防ぐ。Hub は誰も戻らなければ
 # grace 満了（最長 GRACE 秒）後に通常どおり idle-shutdown する。
 
-# label の最大長（ADR-0001 §5）。32 → 128（#13、2026-10-20）。fresh_qgis の
-# ``fresh-<テスト名>`` が普通の長さのテスト名で収まるように
+# label の最大長。fresh_qgis の ``fresh-<テスト名>`` が普通の長さのテスト名で収まるように
 LABEL_MAX_LENGTH: int = 128
 
-# #13: 断った登録を launch_token ごとに覚えておく件数（古いものから捨てる）
+# 断った登録を launch_token ごとに覚えておく件数（古いものから捨てる）
 REJECTED_REGISTRATIONS_MAX: int = 64
 
-# #16: 起こした側がもう待っていない launch_token を覚えておく件数と時間
+# 起こした側がもう待っていない launch_token を覚えておく件数と時間
 ABANDONED_LAUNCHES_MAX: int = 64
 ABANDONED_LAUNCH_SECONDS: float = 1800.0
 
 # takeover で外した instance_id を覚えておく件数（古いものから捨てる）
 EVICTED_INSTANCES_MAX: int = 64
 
-# Origin 検証の許可ホスト（ADR-0001 §9.2）
+# Origin 検証の許可ホスト
 _ALLOWED_ORIGIN_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1"})
 
 
@@ -115,21 +111,21 @@ class WorkerEntry:
     pid: int
     project: str | None
     disconnected_at: float | None = None
-    # ADR-0005: label が明示指定か（auto 採番でないか）。sticky 安定キー判定用。
+    # label が明示指定か（auto 採番でないか）。sticky 安定キー判定用。
     label_explicit: bool = False
     # Worker が申告した label（省略なら None）。suffix で付けた label とは違う
     requested_label: str | None = None
-    # ADR-0005 D6: 公式 launch helper 由来の相関トークン（無ければ None）。
+    # 公式 launch helper 由来の相関トークン（無ければ None）。
     launch_token: str | None = None
-    # ADR-0005 D6: best-effort attribution 用。登録（or supersede/resume）時に採番。
+    # best-effort attribution 用。登録（or supersede/resume）時に採番。
     registered_seq: int = 0
     registered_at: float | None = None
-    # ADR-0005 D5: 最後に生存確認（register / pong）した時刻。liveness sweep 用。
+    # 最後に生存確認（register / pong）した時刻。liveness sweep 用。
     last_seen_at: float | None = None
     # ハートビートが途絶えた時刻。TCP は生きているが pong が返らない状態
     # （GUI スレッドが塞がっている、または half-open）。pong で None に戻る。
     unresponsive_since: float | None = None
-    # #17: Worker が登録時に申告したライブラリの指紋（旧プラグインは None）
+    # Worker が登録時に申告したライブラリの指紋（旧プラグインは None）
     source_fingerprint: str | None = None
     # Worker が登録時に申告したライブラリの版
     package_version: str | None = None
@@ -145,13 +141,13 @@ class RegisterOutcome:
     instance_id: str | None = None
     assigned_label: str | None = None
     resumed: bool = False
-    # ADR-0005 D2: grace 中 entry を継承して新規登録した（U1）。
+    # grace 中 entry を継承して新規登録した。
     superseded: bool = False
-    # ADR-0005 D4: takeover で active entry を強制 evict した場合、その
+    # takeover で active entry を強制 evict した場合、その
     # (conn_id, instance_id)。Qt 配線層が旧 worker へ通知して接続を閉じる。
     evicted: tuple[tuple[str, str], ...] = ()
-    # ADR-0005 C1=(b): active 同 label 衝突を即決せず incumbent の生死を
-    # 確かめるために保留中。Qt 配線層は register_ack を送らず、
+    # active 同 label 衝突を即決せず incumbent の生死を確かめるために保留中。
+    # Qt 配線層は register_ack を送らず、
     # liveness_probe_conn_ids へ ping を撃ち LIVENESS_PROBE_SECONDS 後に
     # finalize_pending_registration() を呼ぶ。
     pending: bool = False
@@ -190,8 +186,8 @@ class LabelValidation:
 def validate_origin(origin: str | None) -> bool:
     """WebSocket Origin ヘッダの hostname 完全一致検証。
 
-    ADR-0001 §9.2：`startswith` 禁止。`urlparse().hostname` で
-    正確に hostname を取り出し、許可集合と完全一致比較する。
+    `urlparse().hostname` で正確に hostname を取り出し、許可集合と完全一致比較する。
+    前方一致（`startswith`）では `localhost.example.com` のような名前が通ってしまう。
     """
     if not origin:
         return True
@@ -202,7 +198,7 @@ def validate_origin(origin: str | None) -> bool:
 
 
 def validate_label(label: str) -> LabelValidation:
-    """label 文字列の妥当性検証（ADR-0001 §5）。"""
+    """label 文字列の妥当性検証。"""
     if not label:
         return LabelValidation(ok=False, reason="empty")
     if len(label) > LABEL_MAX_LENGTH:
@@ -280,7 +276,7 @@ def _without_project_extension(name: str) -> str:
 
 
 def project_matches(selector: str, project: str) -> bool:
-    """``selector`` が ``project`` を指すか（ADR-0005 D6）。
+    """``selector`` が ``project`` を指すか。
 
     - 区切り（``/`` ``\\``）か ``file:`` があればパス。フォルダまで全部が同じものだけ
     - 無ければファイルの名前。``.qgz`` / ``.qgs`` は省ける（ほかの ``.`` は名前の一部）
@@ -302,7 +298,7 @@ def project_matches(selector: str, project: str) -> bool:
 
 
 def generate_auto_label(project: str | None, pid: int) -> str:
-    """label 省略時の自動採番（ADR-0001 §3）。
+    """label 省略時の自動採番。
 
     `{project の名前}-{pid 下4桁}` 形式。project 不明時は `worker-{pid}`。
     データベースの project は、接続先やパスワードを出さずに、その名前だけを使う。
@@ -365,23 +361,23 @@ def _must_yield(req: RegisterRequest, holder: WorkerEntry) -> bool:
     return started_at <= holder.started_at
 
 
-# ADR-0005 M: launch_token の検証パラメータ（巨大/不正トークンで list_instances
+# launch_token の検証パラメータ（巨大/不正トークンで list_instances
 # を肥大させない・selector lookup を汚さないため register 時に弾く）。
 _LAUNCH_TOKEN_MAX_LENGTH: int = 64
 _LAUNCH_TOKEN_PREFIX: str = "lt-"
 
 
 def select_by_selector(selector: str, items: list) -> list:
-    """ADR-0005 D6: selector を解決順に評価し、最初にヒットした tier の
-    マッチ集合を返す（0 件 / 1 件 / 曖昧>1 件 の判定は呼び出し側）。
+    """selector を解決順に評価し、最初にヒットした段のマッチ集合を返す
+    （0 件 / 1 件 / 曖昧>1 件 の判定は呼び出し側）。
 
     Hub (`WorkerEntry` actives) / MCP gateway・client (`InstanceInfo`) の
-    **唯一の解決ロジック**。3 箇所が本関数を共有し semantics drift を防ぐ
-    （レビュー H-1）。``items`` の各要素は ``launch_token`` / ``label`` /
+    **唯一の解決ロジック**。別々に書くと動きが少しずつずれるので、3 箇所が本関数を
+    共有する。``items`` の各要素は ``launch_token`` / ``label`` /
     ``instance_id`` / ``project`` 属性を持つ前提。
 
     解決順: ``launch_token`` → ``@label`` → ``label`` → ``instance_id`` →
-    ``project``（``project_matches``）。``pid`` 一致は ADR-0005 D1 で廃止。
+    ``project``（``project_matches``）。``pid`` では指せない（OS が番号を使い回すため）。
     """
     if not selector:
         return []
@@ -408,17 +404,17 @@ def select_by_selector(selector: str, items: list) -> list:
 
 
 def generate_instance_id() -> str:
-    """instance_id を pid 非依存の不透明 nonce として採番（ADR-0005 D1）。
+    """instance_id を pid 非依存の不透明 nonce として採番。
 
-    `worker-{label}-{pid}` 形式を廃止。pid を identity から外し、登録ごとに
-    衝突しない 80bit 乱数を 16 進 (hex) で返す（例: ``w-7k3p9q2m4x8a0b1c2d``）。
-    pid 再利用や label 変更で identity がブレないことを保証する。
+    登録ごとに衝突しない 80bit 乱数を 16 進 (hex) で返す
+    （例: ``w-3f9a0c27be514d68a1f2``）。pid や label は入れない。pid は OS が使い回し、
+    label は変わりうるので、別の QGIS を指してしまう。
     """
     return "w-" + secrets.token_hex(10)
 
 
 def validate_launch_token(token: str | None) -> LabelValidation:
-    """ADR-0005 M: launch_token の妥当性検証。
+    """launch_token の妥当性検証。
 
     None / 空は「helper 非経由起動」として OK（検証対象外）。値がある場合は
     ``lt-`` prefix と最大長を要求する（公式 helper の発番形式）。
@@ -433,7 +429,7 @@ def validate_launch_token(token: str | None) -> LabelValidation:
 
 
 def eviction_error(label: str) -> Error:
-    """takeover で label を渡した Worker に、外した理由を伝える Error（ADR-0005 D4）。
+    """takeover で label を渡した Worker に、外した理由を伝える Error。
 
     ``reason`` は QGIS のメッセージバーに出る（``register_failure_reason``）。
     """
@@ -473,14 +469,14 @@ class HubState:
         self._conn_by_instance: dict[str, str] = {}
         # Client 接続 ID の集合
         self._clients: set[str] = set()
-        # ADR-0005 D6: 規約なし attribution 用の単調増加登録連番。
+        # 登録の連番。launch_token の無い起動で、新しく登録した QGIS を見つけるのに使う。
         self._seq_counter: int = 0
-        # ADR-0005 C1=(b): liveness probe 待ちの保留登録（conn_id → その register）。
+        # liveness probe 待ちの保留登録（conn_id → その register）。
         self._pending: dict[str, RegisterRequest] = {}
-        # #13: 断った登録（launch_token → (記録, 断った時刻)）。起動した側が
+        # 断った登録（launch_token → (記録, 断った時刻)）。起動した側が
         # 待たずに失敗し、起こした QGIS を片付けられるように
         self._rejected: OrderedDict[str, tuple[RejectedRegistration, float]] = OrderedDict()
-        # #16: 起こした側がもう待っていない launch_token（token → 知らされた時刻）
+        # 起こした側がもう待っていない launch_token（token → 知らされた時刻）
         self._abandoned: OrderedDict[str, float] = OrderedDict()
         # takeover で外した instance_id → 引き継がれた label。外された Worker が
         # つなぎ直してきても登録しない（takeover どうしで奪い合わないように）
@@ -493,9 +489,9 @@ class HubState:
         return self._register(conn_id, req, probed=False)
 
     def _register(self, conn_id: str, req: RegisterRequest, *, probed: bool) -> RegisterOutcome:
-        """登録の判定。``probed`` は C1=(b) の確かめの窓を過ぎた後の、2 度目の判定。
+        """登録の判定。``probed`` は、持ち主が切れるのを待つ窓を過ぎた後の、2 度目の判定。
 
-        label の持ち主（ADR-0005 D4）：
+        label の持ち主：
 
         - 持ち主は、その label で登録していて、つながっているか grace 中の QGIS
         - 初めて登録する QGIS は、切れている持ち主に代わる。つながっている持ち主には、
@@ -520,7 +516,7 @@ class HubState:
                 ),
             )
 
-        # 2b. launch_token 妥当性（ADR-0005 M）。不正なら登録拒否。
+        # 2b. launch_token 妥当性。不正なら登録拒否。
         tv = validate_launch_token(req.launch_token)
         if not tv.ok:
             return RegisterOutcome(
@@ -532,7 +528,7 @@ class HubState:
                 ),
             )
 
-        # 2c. 起こした側がもう待っていない token（#16）。この QGIS は誰にも使われない
+        # 2c. 起こした側がもう待っていない token。この QGIS は誰にも使われない
         if req.launch_token and self.is_launch_abandoned(req.launch_token):
             return self._reject(
                 req,
@@ -545,7 +541,7 @@ class HubState:
                 ),
             )
 
-        # 2d. takeover で外した Worker のつなぎ直し（ADR-0005 D4）
+        # 2d. takeover で外した Worker のつなぎ直し
         taken_label = self._evicted.get(req.previous_instance_id or "")
         if taken_label is not None:
             return self._reject(req, eviction_error(taken_label))
@@ -569,7 +565,7 @@ class HubState:
             stale_conn = own.conn_id
             return replace(self._resume(conn_id, req, own), stale_conn_ids=(stale_conn,))
 
-        # 3. RESUME 判定（ADR-0005 D2/D6）：
+        # 3. RESUME 判定：
         #    launch_token か previous_instance_id の一致する grace 中 entry が
         #    あれば同一 instance_id を引き継ぐ。pid は一致条件から除外（pid
         #    再利用での誤 resume を防ぐ）。
@@ -582,7 +578,7 @@ class HubState:
         if not req.label:
             return self._register_fresh(conn_id, req, self._free_auto_label(label, req))
 
-        # 5. label の現在の占有状況を確認（ADR-0005 D2 / C1=(b)）。
+        # 5. label の現在の占有状況を確認。
         same_label = [e for e in self._workers_by_conn.values() if e.label == label]
         active_same_label = [e for e in same_label if e.disconnected_at is None]
         must_yield = any(_must_yield(req, e) for e in same_label)
@@ -593,7 +589,7 @@ class HubState:
             return self._reject(req, eviction_error(label))
         if active_same_label or must_yield:
             if policy == "takeover":
-                # 明示 opt-in：生死を問わず即 evict（ADR-0005 D4）。
+                # 明示 opt-in：生死を問わず即 evict。
                 for victim in active_same_label:
                     self._workers_by_conn.pop(victim.conn_id, None)
                     self._conn_by_instance.pop(victim.instance_id, None)
@@ -605,11 +601,11 @@ class HubState:
                 # 明示 opt-in：衝突しない代替 label へ自動 rename。
                 label = self._suggest_alternate_label(label)
             elif not probed:
-                # 既定（ADR-0005 C1=(b)）：即 reject せず incumbent の生死を
-                # 確かめる。Qt 配線層が liveness_probe_conn_ids へ ping を撃ち、
+                # 既定：即 reject せず incumbent の生死を確かめる。
+                # Qt 配線層が liveness_probe_conn_ids へ ping を撃ち、
                 # LIVENESS_PROBE_SECONDS 後に finalize_pending_registration() を
                 # 呼ぶ。つながったままなら reject、切れていれば SUPERSEDE で継承
-                # （U1/U7 を env 無しで救う）。
+                # （QGIS を強制終了してすぐ起こし直したときに、切断が遅れて届く）。
                 self._pending[conn_id] = req
                 return RegisterOutcome(
                     ok=False,
@@ -617,7 +613,7 @@ class HubState:
                     liveness_probe_conn_ids=tuple(e.conn_id for e in active_same_label),
                 )
             else:
-                # 真に同時 active な同 label（U3 の事故）→ fail-safe で reject。
+                # 同じ label で 2 つ起動している。まちがいに気付けるように reject する。
                 suggested = self._suggest_alternate_label(label)
                 return self._reject(
                     req,
@@ -642,12 +638,12 @@ class HubState:
 
         通常の FRESH / SUPERSEDE / takeover / suffix / liveness 確認後の
         いずれからも呼ばれる。grace 残骸（同 label・disconnected）があれば
-        evict して ``superseded=True`` を返す（U1）。
+        evict して ``superseded=True`` を返す。
         """
         # label_explicit: worker が明示指定した label がそのまま採用された時のみ
         # True（auto 採番 / suffix rename は再起動で変わるので False）。
         label_explicit = bool(req.label) and label == req.label
-        # 一度断った token でも、後で登録できたら記録は要らない（#13）
+        # 一度断った token でも、後で登録できたら記録は要らない
         if req.launch_token:
             self._rejected.pop(req.launch_token, None)
         grace_for_label = [
@@ -694,7 +690,7 @@ class HubState:
         )
 
     def finalize_pending_registration(self, conn_id: str) -> RegisterOutcome | None:
-        """ADR-0005 C1=(b)：liveness probe 後の保留登録を確定する。
+        """liveness probe 後の保留登録を確定する。
 
         Qt 配線層が incumbent へ ping を撃ち、LIVENESS_PROBE_SECONDS 経過後に
         呼ぶ。その時点で同じ label の active な entry があれば**真の衝突**として
@@ -715,7 +711,7 @@ class HubState:
         return self._register(conn_id, req, probed=True)
 
     def _reject(self, req: RegisterRequest, error: Error) -> RegisterOutcome:
-        """登録を断る。launch_token 付きなら、断ったことを覚えておく（#13）。
+        """登録を断る。launch_token 付きなら、断ったことを覚えておく。
 
         token の形式自体が不正な登録は、覚えても照合に使えないので覚えない。
         """
@@ -737,7 +733,7 @@ class HubState:
         return RegisterOutcome(ok=False, error=error)
 
     def abandon_launch(self, token: str) -> None:
-        """この launch_token の QGIS を、起こした側がもう待っていない（#16）。
+        """この launch_token の QGIS を、起こした側がもう待っていない。
 
         以後この token の登録は断る。最近の ``ABANDONED_LAUNCHES_MAX`` 件を
         ``ABANDONED_LAUNCH_SECONDS`` の間だけ覚える。形式の不正な token は無視する。
@@ -759,7 +755,7 @@ class HubState:
         return True
 
     def list_rejected(self) -> list[RejectedRegistration]:
-        """断った登録を古い順に返す（#13）。``rejected_ago`` は今からの経過秒。"""
+        """断った登録を古い順に返す。``rejected_ago`` は今からの経過秒。"""
         now = self._clock()
         return [
             RejectedRegistration(
@@ -778,7 +774,7 @@ class HubState:
         self._pending.pop(conn_id, None)
 
     def _try_resume(self, conn_id: str, req: RegisterRequest) -> RegisterOutcome | None:
-        """grace 中の entry と一致すれば resume。なければ None（ADR-0005 D2/D6）。
+        """grace 中の entry と一致すれば resume。なければ None。
 
         一致条件（pid は使わない）:
             1. ``launch_token`` 一致（同一 launch helper 起動プロセスの再接続。
@@ -820,7 +816,7 @@ class HubState:
         self, conn_id: str, req: RegisterRequest, prev_entry: WorkerEntry
     ) -> RegisterOutcome:
         """``prev_entry`` を、つなぎ直した接続 ``conn_id`` に移す。"""
-        # conn_id を更新し active に復帰。ADR-0005 H-2: 2 つの index
+        # conn_id を更新し active に復帰。2 つの index
         # (_workers_by_conn / _conn_by_instance) を不整合窓なしで張り替える。
         # 旧 conn を pop → entry を変異 → 新 conn で両 index を同時に張り直す。
         old_conn = prev_entry.conn_id
@@ -873,7 +869,7 @@ class HubState:
 
     def disconnect_worker(self, conn_id: str) -> None:
         """Worker 切断：grace 期間開始（即削除しない）。"""
-        # probe 中の newcomer が切断したら保留登録を破棄（C1=(b)）。
+        # probe 中の newcomer が切断したら保留登録を破棄。
         self._pending.pop(conn_id, None)
         entry = self._workers_by_conn.get(conn_id)
         if entry is None:
@@ -892,7 +888,7 @@ class HubState:
         self._clients.discard(conn_id)
 
     def mark_seen(self, conn_id: str) -> bool:
-        """ADR-0005 D5: 生存確認（pong 受信等）で last_seen_at を更新する。
+        """生存確認（pong 受信等）で last_seen_at を更新する。
 
         Qt 配線層が QWebSocket の pong / 任意の受信フレームで呼ぶ想定。
         未知 conn_id は無視（既に切断・evict 済みなら何もしない）。
@@ -910,7 +906,7 @@ class HubState:
         return recovered
 
     def sweep_unresponsive(self, timeout_s: float = HEARTBEAT_TIMEOUT_SECONDS) -> list[str]:
-        """ADR-0005 D5: ハートビート途絶の active entry に unresponsive の印を付ける。
+        """ハートビート途絶の active entry に unresponsive の印を付ける。
 
         切断扱いにはしない。entry は active のまま list_instances に
         ``state="unresponsive"`` で出続け、selector 解決もルーティングも
@@ -919,18 +915,18 @@ class HubState:
 
         kill -9 等の half-open は `sweep_unresponsive_expired` が
         UNRESPONSIVE_CLOSE_SECONDS 後に拾う。同 label 再起動はそれを待たずに
-        済む — 落ちた QGIS の接続は OS が閉じるので、C1=(b) の liveness probe の
-        間に切断として届き、SUPERSEDE で継承される。
+        済む — 落ちた QGIS の接続は OS が閉じるので、liveness probe の間に
+        切断として届き、SUPERSEDE で継承される。
 
         Returns:
-            今回新たに unresponsive にした instance_id 一覧。
+            この呼び出しで unresponsive にした instance_id 一覧。
         """
         now = self._clock()
         flagged: list[str] = []
         for entry in self._workers_by_conn.values():
             if entry.disconnected_at is not None or entry.unresponsive_since is not None:
                 continue
-            # ADR-0005 H-3: last_seen_at 未設定は「一度も生存確認できていない」
+            # last_seen_at 未設定は「一度も生存確認できていない」
             # = 即 stale 扱い（永久免除の穴を塞ぐ）。
             last_seen = entry.last_seen_at if entry.last_seen_at is not None else 0.0
             if now - last_seen >= timeout_s:
@@ -978,7 +974,7 @@ class HubState:
     # ----- クエリ -----
 
     def active_worker_count(self) -> int:
-        """disconnected_at is None のものだけを数える（ADR-0001 §4）。"""
+        """disconnected_at is None のものだけを数える。"""
         return sum(1 for e in self._workers_by_conn.values() if e.disconnected_at is None)
 
     def client_count(self) -> int:
@@ -990,10 +986,9 @@ class HubState:
     def should_idle_shutdown(self) -> bool:
         """idle 自動終了条件：active Worker 0 かつ Client 0。
 
-        ADR-0005 H3: ただし grace entry が 1 件でも残っている間は抑止する
-        （ADR-0001 §4 の旧ルールを上書き）。kill→再起動の谷間で Hub が自殺
-        して grace entry を失い SUPERSEDE / sticky / registered_seq が飛ぶのを
-        防ぐ。誰も戻らなければ grace 満了（最長 GRACE 秒）後に通常終了する。
+        ただし grace entry が 1 件でも残っている間は抑止する。kill→再起動の谷間で
+        Hub が自殺して grace entry を失い SUPERSEDE / sticky / registered_seq が
+        飛ぶのを防ぐ。誰も戻らなければ grace 満了（最長 GRACE 秒）後に通常終了する。
         """
         if self.has_grace_held_workers():
             return False
@@ -1046,7 +1041,7 @@ class HubState:
         """Worker からの update_info で project を差し替える。
 
         register は plugin ロード時の 1 回きりなので、その後に開いた
-        プロジェクトはこれでしか追えない（selector の project tier と
+        プロジェクトはこれでしか追えない（プロジェクト名の selector と
         list_instances の表示の両方に効く）。切断済み entry は無視。
         """
         entry = self._workers_by_conn.get(conn_id)
@@ -1068,11 +1063,10 @@ class HubState:
     # ----- selector 解決 -----
 
     def resolve_instance(self, selector: str | None) -> ResolveOutcome:
-        """selector 文字列から instance_id を解決（ADR-0005 D6 最終形）。
+        """selector 文字列から instance_id を解決する。
 
-        解決順：`launch_token` → `@label` → label → instance_id →
-        project（`project_matches`）。`pid` 一致は廃止（pid を identity から外したため）。
-        selector=None は active が 1 台のみなら自動選択、複数なら ambiguous。
+        解決順は `select_by_selector`。selector=None は active が 1 台のみなら自動選択、
+        複数なら ambiguous。
         """
         actives = [e for e in self._workers_by_conn.values() if e.disconnected_at is None]
         graces = [e for e in self._workers_by_conn.values() if e.disconnected_at is not None]
@@ -1087,7 +1081,6 @@ class HubState:
                 return ResolveOutcome(ok=True, instance_id=actives[0].instance_id)
             return self._ambiguous_outcome(actives)
 
-        # ADR-0005 H-1: 解決順は共有純関数 select_by_selector に一本化。
         matched = select_by_selector(selector, actives)
         if matched:
             return self._single_or_error(matched, selector)

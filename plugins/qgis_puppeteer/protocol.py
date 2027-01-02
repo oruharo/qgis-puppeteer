@@ -1,13 +1,13 @@
 """QGIS Puppeteer 内部プロトコル定義。
 
-ADR-0001 §3 に基づく JSON over WebSocket プロトコルの型定義。
+JSON over WebSocket プロトコルの型定義。
 Hub / Worker / AutomationClient / McpGateway すべてが共有する。
 
 ## 設計原則
 
 - 純 dataclass + JSON のみ。Qt 固有型は一切含めない（Qt/asyncio 両実装で共有可）
 - `@dataclass(frozen=True)` で不変化（送受信メッセージはイミュータブル）
-- Python 3.10+ 組み込み型ヒント（`X | None`, `list[X]`）
+- Python 3.9 でも動く。型ヒントは `X | None`, `list[X]` の形で書く（実行時には評価しない）
 - `encode_message()` / `decode_message()` で JSON と dataclass 間を相互変換
 """
 
@@ -20,8 +20,8 @@ from enum import Enum
 from typing import Any, Union
 
 # プロトコルの版。挨拶（hello / register）で確かめ合い、範囲が重ならなければ
-# Hub が protocol_version_mismatch で断る（ADR-0001 §3）。
-# 2：挨拶（hello と proof）が必須になった。1 とは互換が無い
+# Hub が protocol_version_mismatch で断る。
+# 1 は挨拶（hello と proof）の無い版で、2 とは互換が無い
 PROTOCOL_VERSION: int = 2
 
 # request に timeout_ms が無いときに Hub が使う待ち時間（ミリ秒）
@@ -73,7 +73,7 @@ class Role(str, Enum):
 class MessageType(str, Enum):
     """メッセージ種別（`type` フィールドの値）。"""
 
-    # 挨拶：接続するとすぐ Hub が送る（ADR-0001 §3 "挨拶"）
+    # 挨拶：接続するとすぐ Hub が送る
     HELLO = "hello"
 
     # 登録系
@@ -94,7 +94,7 @@ class MessageType(str, Enum):
     # Worker → Hub: 登録後の自己申告情報の更新（project の読み込み・切替など）
     UPDATE_INFO = "update_info"
 
-    # Client → Hub: 起こした QGIS をもう待たない（#16）。応答は無い
+    # Client → Hub: 起こした QGIS をもう待たない。応答は無い
     ABANDON_LAUNCH = "abandon_launch"
 
     # Hub → Worker: label を別の QGIS に渡したので、この接続を閉じる。応答は無い
@@ -105,7 +105,7 @@ class MessageType(str, Enum):
 
 
 class ErrorCode(str, Enum):
-    """エラーコード（ADR-0001 §3 "エラーコード初期セット"）。"""
+    """コマンドが届かなかったとき、登録を断ったときなどのエラーコード。"""
 
     INSTANCE_NOT_FOUND = "instance_not_found"
     # selector には一致するが、その Worker は切断済みで grace 中（再接続待ち）。
@@ -129,7 +129,7 @@ class ErrorCode(str, Enum):
     INVALID_COMMAND = "invalid_command"
     WORKER_EXECUTION_ERROR = "worker_execution_error"
     LABEL_CONFLICT = "label_conflict"
-    # ADR-0001 §12.6 / §12.7 ハンドラ拡張機構
+    # ほかのプラグインのハンドラの登録と呼び出し
     RESERVED_NAMESPACE = "reserved_namespace"
     REGISTRATION_DENIED = "registration_denied"
     HANDLER_ALREADY_REGISTERED = "handler_already_registered"
@@ -137,9 +137,9 @@ class ErrorCode(str, Enum):
     # 受け手の知らない type のメッセージだった（新しい版の相手から来た、など）。
     # 元のメッセージに id があれば、その id で返す。details に type
     UNSUPPORTED_MESSAGE = "unsupported_message"
-    # 起こした側がもう待っていない launch_token の Worker の登録を断った（#16）
+    # 起こした側がもう待っていない launch_token の Worker の登録を断った
     LAUNCH_ABANDONED = "launch_abandoned"
-    # 別の QGIS が takeover で label を引き継いだので、登録を外した（ADR-0005 D4）。
+    # 別の QGIS が takeover で label を引き継いだので、登録を外した。
     # 外された Worker のつなぎ直しも、これで断る
     EVICTED_BY_TAKEOVER = "evicted_by_takeover"
     # 挨拶の proof が無い・合わない（Hub ファイルの token を知らない）。
@@ -161,13 +161,12 @@ def error_code_value(code: ErrorCode | str) -> str:
 class InstanceInfo:
     """list_instances のレスポンスで返される Worker インスタンス情報。
 
-    ADR-0005:
-        - ``instance_id`` は pid 非依存の不透明 nonce（``w-<base32>``）。
-        - ``pid`` は人間向け補助メタデータ（identity ではない）。
-        - ``launch_token`` は公式 launch helper が発番した相関ハンドル
-          （helper 経由起動でない場合 None）。
-        - ``registered_seq`` / ``registered_at`` は規約なし attribution 用の
-          best-effort 相関キー（単調増加連番 / 登録時刻）。
+    - ``instance_id`` は pid 非依存の不透明 nonce（``w-<hex>``）。
+    - ``pid`` は人間向け補助メタデータ（identity ではない）。
+    - ``launch_token`` は公式 launch helper が発番した相関ハンドル
+      （helper 経由起動でない場合 None）。
+    - ``registered_seq`` / ``registered_at`` は単調増加の登録の連番と登録時刻。
+      ``launch_token`` の無い起動で、新しく登録した QGIS を推測するのに使う。
     """
 
     instance_id: str
@@ -177,7 +176,7 @@ class InstanceInfo:
     launch_token: str | None = None
     registered_seq: int = 0
     registered_at: float | None = None
-    # ADR-0005: label が worker により明示指定されたか（auto 採番でないか）。
+    # label が worker により明示指定されたか（auto 採番でないか）。
     # sticky の安定キー選択に使う（auto-label は再起動で変わるため不適）。
     label_explicit: bool = False
     # "active" | "unresponsive" | "disconnected"。unresponsive は TCP は繋がって
@@ -190,7 +189,7 @@ class InstanceInfo:
     last_seen_ago: float | None = None
     # disconnected のみ: Hub が登録を破棄するまでの残り秒。
     grace_expires_in: float | None = None
-    # #17: その QGIS のプラグインのライブラリの指紋。旧プラグイン・旧 Hub では None
+    # その QGIS のプラグインのライブラリの指紋。旧プラグイン・旧 Hub では None
     source_fingerprint: str | None = None
     # その QGIS のプラグインの版（``qgis_puppeteer.__version__``）
     package_version: str | None = None
@@ -198,7 +197,7 @@ class InstanceInfo:
 
 @dataclass(frozen=True)
 class RejectedRegistration:
-    """Hub が断った Worker の登録（#13）。
+    """Hub が断った Worker の登録。
 
     ``launch_token`` 付きで登録を求めてきた Worker だけを、token ごとに最近の
     ものから一定数だけ覚えておく。起動した側（``spawn_qgis``）が「待っても
@@ -261,9 +260,8 @@ class Hello:
 class RegisterRequest:
     """Hub への初回 register メッセージ。
 
-    Worker の場合は pid/label/project を必須とし、再接続時は
-    previous_instance_id を付けて instance_id 引き継ぎを要求する
-    (ADR-0001 §4 "Worker 再接続時の instance_id 引き継ぎ")。
+    Worker は pid/label/project も送る（label を省くと Hub が付ける）。再接続時は
+    previous_instance_id を付けて instance_id 引き継ぎを要求する。
 
     ``hello`` を受けてから送り、``nonce`` と ``proof`` で Hub ファイルの token を
     知っていることを示す（``qgis_puppeteer.handshake``）。
@@ -287,13 +285,13 @@ class RegisterRequest:
     # label が重なったとき、Hub が後から起動した方を見分けるのに使う
     started_at: str | None = None
     previous_instance_id: str | None = None
-    # ADR-0005 D6: 公式 launch helper が発番・env 注入した相関トークン。
-    # 半制御 launch での決定的 attribution / pid 非依存 resume キーに使う。
+    # 公式 launch helper が発番・env 注入した相関トークン。
+    # 起こした側が自分の QGIS を見分けるのと、つなぎ直しの照合に使う。
     launch_token: str | None = None
-    # ADR-0005 D4: active 同 label 衝突時のポリシー。
+    # active 同 label 衝突時のポリシー。
     # "reject"（既定 / None）/ "takeover" / "suffix"。worker 側 env で決まる。
     conflict_policy: str | None = None
-    # #17: Worker 側（QGIS のプラグイン）のライブラリの中身の指紋
+    # Worker 側（QGIS のプラグイン）のライブラリの中身の指紋
     # （`qgis_puppeteer._fingerprint`）。旧プラグインは送らない
     source_fingerprint: str | None = None
     # 送り主の使える機能（``SUPPORTED_FEATURES``）。古い相手は送らない
@@ -316,8 +314,8 @@ class RegisterAck:
     ok: bool
     instance_id: str | None = None
     resumed: bool = False
-    # ADR-0005 D2: 同一 label の grace 中 entry を継承（SUPERSEDE）して
-    # 新規登録した場合 True（U1 連続再起動の正常系）。
+    # 同一 label の grace 中 entry を継承（SUPERSEDE）して
+    # 新規登録した場合 True（止めて、同じ label ですぐ起こし直したとき）。
     superseded: bool = False
     error: Error | None = None
     # Hub が使う版（ok=True のとき）と、Hub のライブラリの版
@@ -345,7 +343,7 @@ class Request:
     command: str
     params: dict[str, Any] = field(default_factory=dict)
     # selector：launch_token / label / instance_id / project のいずれか
-    # （解決順は ADR-0005 D6）。None の場合は Hub が自動選択を試みる
+    # （解決順は hub_state.select_by_selector）。None の場合は Hub が自動選択を試みる
     instance: str | None = None
     # リクエストごとのタイムアウト（未指定なら Hub は DEFAULT_REQUEST_TIMEOUT_MS を使う）。
     # Hub はこの時間が過ぎても Worker が応答しなければ送り主に instance_timeout を返す
@@ -355,7 +353,7 @@ class Request:
     # （送り主はもう instance_timeout を受け取って諦めているので）。Hub と Worker は
     # 同じ機械で動くので壁時計で比べる
     deadline: float | None = None
-    # Hub → Worker 転送時に Hub が付与する発信元 role（ADR-0001 §12.7）。
+    # Hub → Worker 転送時に Hub が付与する発信元 role。
     # Client → Hub 経路ではクライアントが申告しても Hub が握りつぶして
     # register 時の role で上書きする（クライアントの申告は信用しない）。
     caller_role: Role | None = None
@@ -384,9 +382,9 @@ class ListInstancesRequest:
     """インスタンス一覧取得リクエスト。Hub に直接処理される。
 
     ``include_disconnected`` を立てると grace 中（切断済み・再接続待ち）の
-    entry も ``state="disconnected"`` で返す。既定は従来どおり出さない。
+    entry も ``state="disconnected"`` で返す。既定では出さない。
     ``include_rejected`` を立てると、断った登録（`RejectedRegistration`）も
-    ``rejected`` に載せる（#13）。旧 Hub はこのフィールドを無視する。
+    ``rejected`` に載せる。旧 Hub はこのフィールドを無視する。
     """
 
     id: str
@@ -404,7 +402,7 @@ class ListInstancesResponse:
 
     id: str
     instances: list[InstanceInfo] = field(default_factory=list)
-    # include_rejected=True のときだけ載る（#13）
+    # include_rejected=True のときだけ載る
     rejected: list[RejectedRegistration] = field(default_factory=list)
 
     @property
@@ -416,8 +414,7 @@ class ListInstancesResponse:
 class Bye:
     """Worker → Hub への明示的終了通知。
 
-    受信した Hub は grace 期間を経ずに即エントリ削除する
-    （ADR-0001 §4 "Graceful close"）。
+    受信した Hub は grace 期間を経ずに即エントリ削除する。
     """
 
     id: str
@@ -448,7 +445,7 @@ class UpdateInfo:
 
 @dataclass(frozen=True)
 class AbandonLaunch:
-    """Client → Hub: この ``launch_token`` で起こした QGIS をもう待たない（#16）。
+    """Client → Hub: この ``launch_token`` で起こした QGIS をもう待たない。
 
     ``spawn_qgis`` は登録を待ちきれなかったときに送る。Hub はこの token の登録を
     以後断り（``ErrorCode.LAUNCH_ABANDONED``）、その QGIS は QGIS Puppeteer
@@ -467,7 +464,7 @@ class AbandonLaunch:
 
 @dataclass(frozen=True)
 class Evicted:
-    """Hub → Worker: 登録を外した。このあと Hub が接続を閉じる（ADR-0005 D4）。
+    """Hub → Worker: 登録を外した。このあと Hub が接続を閉じる。
 
     受けた Worker はつなぎ直さない（takeover どうしで奪い合わないように）。
     ``instance_id`` は外した登録のもので、受け手は自分のものかを確かめる。id は無い

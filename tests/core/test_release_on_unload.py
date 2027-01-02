@@ -1,4 +1,4 @@
-"""プラグインを外すと、状態を持つ道具が全部片付く（ADR-0009 D10）。本物の Qt。
+"""プラグインを外すと、状態を持つ道具が全部片付く。本物の Qt。
 
 ``qgis.core`` が無ければ skip（``scripts/qt_tests.py`` で流す）。どのモジュールが状態を持つかは
 ``tests/plugin/test_stateful_tools.py`` が見張る。

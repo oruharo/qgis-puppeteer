@@ -33,14 +33,14 @@ _ROLES = {
 
 
 def read_rows(params: dict, iface: Any = None) -> dict:
-    """表・ツリー・リストの行を、snapshot の上限（100 行）なしに読む（#36）。
+    """表・ツリー・リストの行を、snapshot の上限（100 行）なしに読む。
 
     params:
         - ``selector``: 対象の view
         - ``start``: 読み始める行（既定 0）
         - ``max_rows``: 読む行の数（既定・上限 ``_MAX_READ_ROWS``）。残りは ``start`` を
           進めて読む
-        - ``path``: ツリーの段（#30 と同じ形）。その段の子の行を読む
+        - ``path``: ツリーの段（``cell`` の ``path`` と同じ形）。その段の子の行を読む
         - ``role``: 読む値。``"display"``（既定。表示の値）/ ``"edit"`` / ``"user"``
           （行に持たせた ID など）/ ``"check"``（``checked`` / ``unchecked`` /
           ``partial``、チェックの無いセルは None）/ ``"tooltip"``、または Qt のロールの番号

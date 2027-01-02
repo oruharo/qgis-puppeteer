@@ -15,7 +15,7 @@ TIME_FORMAT = "HH:mm:ss"
 
 DATETIME_FORMAT = "yyyy-MM-ddTHH:mm:ss"
 
-# チェックボックスに渡せる文字（#23。bool("false") は True なので、文字は決めた
+# チェックボックスに渡せる文字（bool("false") は True なので、文字は決めた
 # ものだけ受ける）
 _BOOL_STRINGS = {"true": True, "false": False}
 

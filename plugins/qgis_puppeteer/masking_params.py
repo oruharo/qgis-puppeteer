@@ -17,7 +17,7 @@ _ANY_TYPED = frozenset().union(*TYPED_ARGUMENTS.values())
 
 
 def redact_secret_value(command: str | None, params: Any, result: Any) -> Any:
-    """パスワード欄に入れた値と打った文字を、記録に残す前に伏せる（#10）。
+    """パスワード欄に入れた値と打った文字を、記録に残す前に伏せる。
 
     どの引数に打った文字が入るかは、命令の表の印（``Param.typed``）で決める。``command`` が
     分からなければ（None）、どれかの命令で印の付いた名前を全部見る。表に無い命令（ほかの

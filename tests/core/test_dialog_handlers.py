@@ -104,7 +104,7 @@ class TestRegisterValidation:
         assert len(reg) == 3
 
     def test_button_action_keeps_the_button(self) -> None:
-        """#21: action="button" は押すボタンを持ち、一覧にも出る。"""
+        """action="button" は押すボタンを持ち、一覧にも出る。"""
         reg = DialogHandlerRegistry()
         reg.register("yes", {"class": "QMessageBox"}, "button", button="Yes")
         reg.register("acc", {}, "accept")
@@ -117,7 +117,7 @@ class TestRegisterValidation:
         assert spec.button == "Yes"
 
     def test_register_reevaluates_the_open_modal(self) -> None:
-        """#21: 登録より先に開いていた modal にも、新しい handler が効く。"""
+        """登録より先に開いていた modal にも、新しい handler が効く。"""
         reg = DialogHandlerRegistry()
         record = {"class": "QMessageBox", "title": "Confirm"}
         assert reg.select_for_modal(7, record) is None  # まだ handler が無い
@@ -141,7 +141,7 @@ class TestRegisterValidation:
         assert reg.select_for_modal(2, {"class": "QMessageBox", "title": "Delete?"}) is not None
 
     def test_popups_go_only_to_handlers_that_opt_in(self) -> None:
-        """#22: ポップアップは predicate に "popup": true を書いた handler だけ。
+        """ポップアップは predicate に "popup": true を書いた handler だけ。
 
         何にでも当たる ``{}`` が、コンボのドロップダウンなどを閉じないように。
         """

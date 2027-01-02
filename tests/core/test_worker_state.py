@@ -1,6 +1,6 @@
 """qgis_puppeteer.worker_state のユニットテスト。
 
-ADR-0001 §4 "Worker 側" ロジックを Qt 非依存で検証する。
+Worker の判断の部分を Qt 非依存で検証する。
 register メッセージ構築、Request → Response 変換、切断時の
 instance_id 引き継ぎ保全を網羅する。
 """
@@ -195,7 +195,7 @@ class TestOnRequest:
         state.unregister_handler("never-registered")
 
     def test_register_handler_overwrite_requires_flag(self) -> None:
-        """既定では同名再登録は拒否、allow_overwrite=True で上書き可能（ADR-0001 §12.4）。"""
+        """既定では同名再登録は拒否、allow_overwrite=True で上書き可能。"""
         state = WorkerState(config=WorkerConfig(pid=1))
         state.register_handler("sample.cmd", lambda _: "v1")
         resp = state.on_request(Request(id="r", command="sample.cmd"))
@@ -206,8 +206,7 @@ class TestOnRequest:
 
 
 # ============================================================
-# register_core_handler / register_handler の namespace 検証
-# ADR-0001 §12.4
+# 要求の期限と、register_core_handler / register_handler の namespace 検証
 # ============================================================
 
 
@@ -311,7 +310,7 @@ class TestHandlerNamespaceValidation:
 
 
 # ============================================================
-# caller_role による Tier 3 可視性（ADR-0001 §12.7）
+# caller_role による Tier 3 可視性
 # ============================================================
 
 
@@ -446,7 +445,7 @@ class TestIsRegistered:
 
 
 class TestRegisterFailureReason:
-    """``register_failed`` に載せる理由（#16 でプラグインがログに残す）。"""
+    """``register_failed`` に載せる理由。プラグインがログに残す。"""
 
     def test_reason_detail_is_added(self) -> None:
         from qgis_puppeteer.protocol import Error, ErrorCode
@@ -478,7 +477,7 @@ class TestRegisterFailureReason:
 
 
 def test_registration_carries_the_source_fingerprint() -> None:
-    """#17: pytest 側が、QGIS のプラグインの版の食い違いに気付けるように。"""
+    """pytest 側が、QGIS のプラグインの版の食い違いに気付けるように。"""
     from qgis_puppeteer._fingerprint import source_fingerprint
     from qgis_puppeteer.worker_state import WorkerConfig, WorkerState
 

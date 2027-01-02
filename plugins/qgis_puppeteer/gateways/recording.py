@@ -1,9 +1,9 @@
-"""MCP gateway の操作記録（#8）。
+"""MCP gateway の操作記録。
 
 AI エージェントが MCP 経由で QGIS を操作して手順を探り、安定した手順を pytest の
 E2E テストに書き起こす、という使い方のための元資料を残す。各ツール呼び出しを
 pytest の診断バンドルの ``actions.jsonl`` と同じ形（`qgis_puppeteer.action_log`）
-で JSONL に追記する。テストコードの自動生成（Codegen）はしない（ADR-0002 §16）。
+で JSONL に追記する。テストコードの自動生成（Codegen）はしない。
 
 ## 使い方
 

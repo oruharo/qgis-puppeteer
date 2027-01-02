@@ -1,4 +1,4 @@
-"""操作記録 ``actions.jsonl`` の 1 行の形（ADR-0002 §13 / #8）。
+"""操作記録 ``actions.jsonl`` の 1 行の形。
 
 pytest の診断バンドル（`pytest_qgis_puppeteer._action_recorder`）と MCP gateway の
 操作記録（`gateways.recording`）が同じ形で書く。同じ道具で読めるように、型と
@@ -16,8 +16,8 @@ pytest の診断バンドル（`pytest_qgis_puppeteer._action_recorder`）と MC
 - ``error``: 失敗時の ``{"type", "message"}``、成功時は None
 - ``instance``: 送り先の instance（既定なら None）
 - ``step_path``: 論理ステップの入れ子（list of str）
-- ``screenshot_path``: 操作後のスクリーンショット（pytest の B5b、無ければ None）
-- ``source``: ``"mcp"`` など記録した側。pytest の記録には付かない（旧形式と同じ）
+- ``screenshot_path``: 操作後のスクリーンショット（pytest だけ。無ければ None）
+- ``source``: ``"mcp"`` など記録した側。pytest の記録には付かない
 
 ``source`` は任意の追加フィールドなので、schema_version 2 のまま。未知の
 フィールドを無視する reader はそのまま読める。

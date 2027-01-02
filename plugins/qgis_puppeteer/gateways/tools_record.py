@@ -1,4 +1,4 @@
-"""操作を記録するツール（#8）。QGIS には触らない。"""
+"""操作を記録するツール。QGIS には触らない。"""
 
 from __future__ import annotations
 

@@ -1,7 +1,8 @@
 """``qgis_press_key`` の送り先が、フォーカスを受けない部品や ``QAction`` のとき。
 
-本体に送ったキーは Qt が捨てるのに、成功に見えていた。``qgis.PyQt`` が import できる
-環境（QGIS の Python、``scripts/qt_tests.py``）でだけ走る。無ければ全件 skip。
+本体に送ったキーは Qt が捨てるので、そのまま送ると、届かないのに成功に見える。
+``qgis.PyQt`` が import できる環境（QGIS の Python、``scripts/qt_tests.py``）でだけ走る。
+無ければ全件 skip。
 """
 
 from __future__ import annotations

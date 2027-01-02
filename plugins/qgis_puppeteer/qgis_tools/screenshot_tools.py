@@ -199,12 +199,11 @@ def _render_project_headless(
 ) -> dict:
     """キャンバスが無いときの撮影：レイヤツリーで表示中のレイヤを全体範囲で描く。
 
-    描画は `render_tools.render_map` に任せる。以前はここで描画ジョブを回しながら
-    結果を画像に描かずに保存していて、透明な画像になっていた（#7）。
+    描画は `render_tools.render_map` に任せる。
     """
     from qgis_puppeteer.qgis_tools.render_tools import render_map
 
-    # 以前と同じく、片方だけの指定は既定サイズ扱い
+    # 片方だけの指定は既定サイズ扱い
     size: dict[str, Any] = {"width": width, "height": height} if width and height else {}
     result = render_map(output_path, overwrite=overwrite, **size)
     if not result.get("success"):
@@ -312,7 +311,7 @@ def set_canvas_extent(
         xmax: Maximum X coordinate
         ymax: Maximum Y coordinate
         iface: QGIS interface instance (required for GUI mode)
-        wait: False なら、範囲の変更を Qt のイベントループに積んですぐ返す（#21）。
+        wait: False なら、範囲の変更を Qt のイベントループに積んですぐ返す。
             ``extentsChanged`` に結ばれた処理が ``exec()`` の確認を出す場合用。
             中で出た例外は recent_exceptions に残る。
 

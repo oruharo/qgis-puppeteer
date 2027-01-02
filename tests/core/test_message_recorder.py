@@ -1,4 +1,4 @@
-"""`message_recorder`（QgsMessageLog のリングバッファ）の単体テスト（#5）。
+"""`message_recorder`（QgsMessageLog のリングバッファ）の単体テスト。
 
 購読（``install``）以外は QGIS に依存しないので venv で回す。本物の
 QgsMessageLog / メッセージバーとの結線は ``test_message_recorder_integration.py``。

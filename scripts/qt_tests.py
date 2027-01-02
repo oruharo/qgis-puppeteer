@@ -1,22 +1,20 @@
 """Qt / QGIS 依存の統合テストを、QGIS 同梱の Python で回す。
 
 venv には PyQt5 も qgis も入らない（Windows では PyQt5 wheel と Qt の版が
-食い違って Hub 側が heap corruption を起こす）ので、`test_worker_integration` /
-`test_integration_hub_client` / `test_hub_spawn_integration` /
-`test_worker_liveness_integration` / `test_ui_snapshot` は `uv run pytest`
-では skip される。本番の Hub / Worker が走るのは QGIS の Qt なので、そちらで
+食い違って Hub 側が heap corruption を起こす）ので、`QT_TEST_FILES` のテストは
+`uv run pytest` では skip される。本番の Hub / Worker が走るのは QGIS の Qt なので、そちらで
 回すのが正しい。
 
 usage (repo root):
 
-    python scripts/qt_tests.py                # 上記 5 ファイル
+    python scripts/qt_tests.py                # QT_TEST_FILES の全部
     python scripts/qt_tests.py -k respawn -v  # 引数は pytest にそのまま渡す
 
 環境変数 QGIS_ROOT でインストール先を上書きできる（既定は Program Files 配下の
 最新 "QGIS 3.*"、無ければ最新の "QGIS 4.*"）。QGIS 4 で回すときは
 QGIS_ROOT で指す。pytest 等は初回に QGIS の pip で ``.qgis-site/`` に入れる
 （gitignore 済み）。websockets もここに入れる: テストが立てる偽の相手が使う。
-製品のコードは使わない（ADR-0008）。
+製品のコードは使わない。
 
 CI（Linux）には PyQt5 の wheel が入るので同じテストが uv 経由で走る。
 Windows でこのスクリプトを回すのは、push 前に「実際の Qt で」確認するため。
@@ -84,7 +82,7 @@ QT_TEST_FILES = [
     "tests/core/test_ui_secret_fields.py",
     "tests/core/test_qt_objects_integration.py",
 ]
-# `qgis_puppeteer` と pytest 用の部品の両方が、ここから見える（ADR-0008 D7）
+# `qgis_puppeteer` と pytest 用の部品の両方が、ここから見える
 FOR_PYTHON = REPO / "plugins" / "qgis_puppeteer" / "for_python"
 
 

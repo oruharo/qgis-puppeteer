@@ -1,4 +1,4 @@
-"""地図のキャンバスへのマウスとキー（#26）。
+"""地図のキャンバスへのマウスとキー。
 
 ``QgsMapCanvas`` と、受けたイベントを記録する ``QgsMapTool`` を、QGIS を初期化した
 子プロセス（``tests._qgis_child.run_in_qgis``）に置いて確かめる。``qgis.core`` が
@@ -172,7 +172,7 @@ R["key_shift"] = run(press_key, {"key": "Backspace", "modifiers": ["shift"]})
 R["key_press_only"] = run(press_key, {"key": "x", "action": "press"})
 R["key_release_only"] = run(press_key, {"key": "x", "action": "release"})
 R["key_char"] = run(press_key, {"key": "a"})
-# フォーカスのある部品が無ければ断る（キャンバスへは回さない、ADR-0007 D4）
+# フォーカスのある部品が無ければ断る（キャンバスへは回さない）
 focused = _app.focusWidget()
 if focused is not None:
     focused.clearFocus()
@@ -329,19 +329,19 @@ def test_text_is_typed_key_by_key(r: dict[str, Any]) -> None:
     assert typed == ["9", "0"]
     assert r["text_selector"]["result"]["keys"] == 4
     assert r["edit_text"] == "45.5"
-    # selector なら、人と同じくその部品を押してフォーカスを移してから打つ（ADR-0007 D6）
+    # selector なら、人と同じくその部品を押してフォーカスを移してから打つ
     assert r["edit_focused"] is True
     assert r["text_selector"]["result"]["active_window"]["object_name"] == "host"
 
 
 def test_focus_without_a_focus_widget_is_refused(r: dict[str, Any]) -> None:
-    """fill のあとはフォーカスが無い。キーが黙ってマップツールに届いていた。"""
+    """fill のあとはフォーカスが無い。黙ってマップツールに送らず、断る。"""
     assert r["text_no_focus"]["result"]["error"] == "no_focus_widget"
     assert r["text_no_focus"]["log"] == []
 
 
 def test_a_covered_point_is_not_clicked(r: dict[str, Any]) -> None:
-    """人は上に重なった帯に遮られて押せない（#33）。"""
+    """人は上に重なった帯に遮られて押せない。"""
     covered = r["covered"]["result"]
     assert covered["error"] == "point_covered"
     assert covered["details"]["covered_by"]["object_name"] == "band"

@@ -1,7 +1,6 @@
 """AutomationClient：Hub への asyncio WebSocket クライアント。
 
-ADR-0001 §2, §3 に基づき、McpGateway やテストハーネスから Worker を
-呼び出すための汎用クライアントを提供する。
+McpGateway やテストハーネスから Worker を呼び出すための汎用クライアントを提供する。
 
 ## 責務
 
@@ -82,7 +81,7 @@ from qgis_puppeteer.protocol import (
 
 logger = logging.getLogger("qgis_puppeteer.client")
 
-# Origin ヘッダはデフォルトで "http://localhost"（ADR-0001 §9.2 で許可）
+# Origin ヘッダはデフォルトで "http://localhost"（Hub が許すホスト名）
 DEFAULT_ORIGIN: str = "http://localhost"
 DEFAULT_REQUEST_TIMEOUT_SECONDS: float = 30.0
 # 使えるかを確かめる問い合わせ（wait_for_ready）の答えを待つ、最短の秒数
@@ -169,13 +168,15 @@ class RequestError(AutomationClientError):
 
 
 class AttributionAmbiguousError(AutomationClientError):
-    """ADR-0005 H4: best-effort attribution（registered_seq）で複数候補が
-    出て「自分の起動分」を一意に決められない。silent 誤帰属を防ぐため送出。
+    """新しく登録した QGIS が 2 つ以上あり、どれが自分の起こしたものか決められない。
+
+    登録の番号（registered_seq）だけで見分けるときに出る。黙って 1 つを選ぶと、別の
+    QGIS を操作してしまう。
     """
 
 
 class RegistrationRejectedError(AutomationClientError):
-    """待っていた Worker の登録を Hub が断った（#13）。
+    """待っていた Worker の登録を Hub が断った。
 
     断られた Worker はつなぎ直さないので、待ち続けても登録されない。
     ``rejection`` に Hub の記録（理由と、断られた QGIS の ``pid``）が入る。
@@ -193,7 +194,7 @@ class RegistrationRejectedError(AutomationClientError):
 def find_rejection(
     selector: str, rejected: list[RejectedRegistration]
 ) -> RejectedRegistration | None:
-    """``selector`` が launch_token なら、その token の断られた登録を返す（#13）。"""
+    """``selector`` が launch_token なら、その token の断られた登録を返す。"""
     for rec in reversed(rejected):
         if rec.launch_token == selector:
             return rec
@@ -309,10 +310,10 @@ class AutomationClient:
                 （``qgis_puppeteer.hub_file``）。``connect()`` のたびに読む
                 （Hub が起き直すとポートも token も変わる）。``address`` と
                 ``token`` の両方を渡せば読まない（そのときは平文でつなぐ）
-            origin: WebSocket の Origin ヘッダ（Hub が確かめる。ADR-0001 §9.2）
+            origin: WebSocket の Origin ヘッダ（Hub が確かめる）
             role: Hub に自己申告する role。McpGateway は `Role.MCP_GATEWAY` を、
                 pytest / その他の直接呼び出しは既定の `Role.AUTOMATION_CLIENT`
-                を使う（ADR-0001 §12.7 caller_role 伝達）。
+                を使う。Hub はこの role を caller_role として Worker に伝える。
         """
         if role == Role.WORKER:
             raise ValueError("AutomationClient cannot register as WORKER role")
@@ -671,7 +672,7 @@ class AutomationClient:
         return list(msg.instances)
 
     async def abandon_launch(self, launch_token: str) -> None:
-        """この launch_token で起こした QGIS をもう待たない、と Hub に知らせる（#16）。
+        """この launch_token で起こした QGIS をもう待たない、と Hub に知らせる。
 
         Hub はこの token の登録を以後断り、その QGIS は自分で閉じる。応答は
         待たない（古い Hub は読めずにエラーを返すが、知らない id の返事として
@@ -681,7 +682,7 @@ class AutomationClient:
         await self._send(AbandonLaunch(id=self._new_id(), launch_token=launch_token))
 
     async def list_rejected(self) -> list[RejectedRegistration]:
-        """Hub が断った Worker の登録を返す（#13、`RejectedRegistration`）。
+        """Hub が断った Worker の登録を返す（`RejectedRegistration`）。
 
         旧 Hub は覚えていないので、常に空になる。
         """
@@ -700,12 +701,12 @@ class AutomationClient:
         return list(msg.rejected)
 
     async def current_max_seq(self) -> int:
-        """現在の最大 registered_seq を返す（ADR-0005 D6 best-effort 相関の基点）。
+        """現在の最大 registered_seq を返す（``wait_for_new_instance`` の基点）。
 
         QGIS を起動依頼する **直前** に呼んで戻り値を控えておき、起動後に
         ``wait_for_new_instance(since_seq=...)`` に渡すと「自分が依頼した後に
-        register された 1 件」を拾える。規約なし非制御 launch（U8）向けの
-        当て推量経路で、同時起動が重なると曖昧になり得る点に注意。
+        register された 1 件」を拾える。``launch_token`` を渡せない起動のための
+        推測で、同時起動が重なると曖昧になり得る点に注意。
         """
         instances = await self.list_instances()
         return max((i.registered_seq for i in instances), default=0)
@@ -717,7 +718,7 @@ class AutomationClient:
         timeout_s: float = 30.0,
         poll_interval_s: float = 0.5,
     ) -> InstanceInfo:
-        """selector が一意に解決するまで poll する（ADR-0005 D6 / U9）。
+        """selector が一意に解決するまで poll する。
 
         ``launch_token`` を渡せば公式 launch helper 起動分を **決定的** に
         待ち受けできる（推奨）。``label`` でも可。
@@ -831,9 +832,9 @@ class AutomationClient:
         timeout_s: float = 30.0,
         poll_interval_s: float = 0.5,
     ) -> InstanceInfo:
-        """``registered_seq > since_seq`` の新規 1 件を待つ（ADR-0005 D6 / U8）。
+        """``registered_seq > since_seq`` の新規 1 件を待つ。
 
-        best-effort 経路。ADR-0005 H4: **silent に取り違えない**。窓内に複数の
+        ``launch_token`` を渡せない起動のための推測。窓内に複数の
         新規 instance が現れたら「自分の起動分」を一意に決められないので
         ``AttributionAmbiguousError`` を送出する（黙って先頭を返さない）。
         決定的にしたい場合は公式 launch helper + ``wait_for_instance(token)``。
@@ -984,8 +985,8 @@ class AutomationClient:
 def _match_selector(selector: str, instances: list[InstanceInfo]) -> InstanceInfo | None:
     """selector → InstanceInfo（無 / 曖昧は None）。
 
-    ADR-0005 H-1: 解決順は Hub と共有する純関数 ``select_by_selector`` に
-    一本化（drift 排除）。`wait_for_instance` のクライアント側 poll で使う。
+    解決順が Hub と食い違わないように、同じ関数 ``select_by_selector`` を使う。
+    `wait_for_instance` のクライアント側 poll で使う。
     """
     from qgis_puppeteer.hub_state import select_by_selector
 

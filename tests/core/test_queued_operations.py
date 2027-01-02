@@ -1,4 +1,4 @@
-"""操作を積んですぐ返す ``wait=False`` と、ボタンを押す dialog handler（#21）。
+"""操作を積んですぐ返す ``wait=False`` と、ボタンを押す dialog handler。
 
 押すと ``exec()`` の確認を出すボタンを、実際の Qt で押して確かめる。実 Qt widget
 を作るので、``qgis.PyQt`` が import できる環境（QGIS の Python、
@@ -334,7 +334,7 @@ def test_set_value_wait_false_reads_the_prior_value_and_applies_later(env: dict[
 
 
 def test_set_value_wait_false_records_a_failure_found_while_applying(env: dict[str, Any]) -> None:
-    """入れたあとに分かる失敗（読み直した値が違う、#23）は記録に残る。"""
+    """入れたあとに分かる失敗（読み直した値が違う）は記録に残る。"""
     spin = QtWidgets.QSpinBox()
     spin.setObjectName("count")
     spin.setRange(0, 9)
@@ -351,7 +351,7 @@ def test_set_value_wait_false_records_a_failure_found_while_applying(env: dict[s
 
 
 def test_set_value_wait_false_returns_a_missing_item_at_once(env: dict[str, Any]) -> None:
-    """候補に無い文字は、入れる前に分かるのでその場で返る（#23）。"""
+    """候補に無い文字は、入れる前に分かるのでその場で返る。"""
     combo = QtWidgets.QComboBox()
     combo.setObjectName("mode")
     combo.addItems(["a", "b"])
@@ -419,7 +419,7 @@ def test_wait_true_is_unchanged(env: dict[str, Any]) -> None:
     assert result == {
         "success": True,
         "widget": result["widget"],
-        # 人の道でアクティブにした窓（click は戻さない、ADR-0007 D8）
+        # 人の道でアクティブにした窓（click は戻さない）
         "active_window": {"class": "QWidget", "object_name": "host", "title": ""},
     }
     assert clicked == [True]

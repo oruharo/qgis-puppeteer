@@ -1,7 +1,7 @@
 """`qgis_puppeteer._websocket`（標準ライブラリだけの WebSocket クライアント）のテスト。
 
 正しい相手とのやりとりは、``websockets`` ライブラリのサーバーを相手に確かめる
-（ADR-0008 D6）。決まりに反する相手は、生のソケットで立てる。
+。決まりに反する相手は、生のソケットで立てる。
 """
 
 from __future__ import annotations

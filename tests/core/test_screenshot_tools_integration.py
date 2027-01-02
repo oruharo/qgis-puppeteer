@@ -1,6 +1,6 @@
-"""`qgis_screenshot` を本物の QGIS で確かめる（#7）。
+"""`qgis_screenshot` を本物の QGIS で確かめる。
 
-- headless では描画結果が保存される（以前は透明な画像だった）
+- headless では描画結果が保存される（透明な画像にならない）
 - GUI では `width` / `height` は使われず、戻り値は保存した画像の実サイズ
 
 QGIS の Python でしか走らない（`scripts/qt_tests.py`）。venv と CI では skip。
@@ -101,7 +101,7 @@ def test_headless_saves_the_rendered_map_not_a_transparent_image(shots: dict[str
     res = shots["headless"]
     assert res["success"], res
     assert (res["mode"], res["width"], res["height"]) == ("headless", 120, 80)
-    assert res["center_rgba"] == "0xffff0000"  # 赤いポリゴン。以前は 0x0（透明）
+    assert res["center_rgba"] == "0xffff0000"  # 赤いポリゴン
     assert res["render_errors"] == []
 
 
@@ -224,7 +224,7 @@ def test_a_hidden_canvas_is_an_error_that_says_why(canvas_shots: dict[str, Any])
 def test_a_canvas_that_has_drawn_nothing_is_saved_as_its_background(
     canvas_shots: dict[str, Any],
 ) -> None:
-    """レイヤを一度も足していないキャンバスは描かない。以前は .pgw だけ残して失敗した。"""
+    """レイヤを一度も足していないキャンバスは描かないが、背景の色で撮れる。"""
     res = canvas_shots["blank"]
     assert res["success"], res
     assert [res["width"], res["height"]] == res["viewport"]

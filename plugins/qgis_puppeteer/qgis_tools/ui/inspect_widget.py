@@ -1,4 +1,4 @@
-"""部品を 1 つ探して、状態と値をまとめて返す（``qgis_inspect_widget``、ADR-0009 D1）。
+"""部品を 1 つ探して、状態と値をまとめて返す（``qgis_inspect_widget``）。
 
 待ち・確かめ・値の読み取りは、全部これを使う。操作（``state.resolve_actionable_widget``）と
 同じ ``find_widget`` で探すので、読んだ部品と操作する部品が食い違わない。
@@ -116,7 +116,7 @@ def inspect_widget(
 
 
 def _geometry(widget: Any) -> dict | None:
-    """親の中での位置と大きさ。続けて 2 回読んで同じなら、動きが止まっている（ADR-0002 §8.3）。"""
+    """親の中での位置と大きさ。続けて 2 回読んで同じなら、動きが止まっている。"""
     if not isinstance(widget, QWidget):
         return None
     rect = widget.geometry()

@@ -1,4 +1,4 @@
-"""人にできない操作を Worker で断る（ADR-0007 D2.3・D2.4・D5）。
+"""人にできない操作を Worker で断る。
 
 見えない部品・モーダルの裏の部品には、MCP から呼んでも値が入らず、押せない。
 ``qgis_inspect_widget`` と操作の直前の確かめは同じ判断をする。``wait=False`` で
@@ -113,7 +113,7 @@ def test_a_widget_on_a_hidden_tab_is_not_filled_or_clicked(host: Any) -> None:
     assert inspect_widget(_sel("edit"))["visible"] is False
     assert inspect_widget(_sel("edit"), operation="fill")["actionable"] is False
 
-    # 状況作りは見えるかを確かめない（見えていないタブの欄に前提を入れる、D5）
+    # 状況作りは見えるかを確かめない（見えていないタブの欄に前提を入れるため）
     assert inspect_widget(_sel("edit"), operation="set_value")["actionable"] is True
     result = set_value(_sel("edit"), "x")
     assert result["success"] is True
@@ -192,7 +192,7 @@ def test_a_queued_value_is_checked_again_when_it_runs(host: Any) -> None:
 
 
 def test_an_operation_that_does_not_fit_the_widget_is_refused(host: Any) -> None:
-    """check() を入力欄に呼ぶと、これまでは "True" が入って成功していた。"""
+    """入力欄への check() は断る。"True" を入れて成功にしない。"""
     edit = _add(host, QtWidgets.QLineEdit(), "edit")
     combo = _add(host, QtWidgets.QComboBox(), "combo")
     combo.addItems(["a", "b"])

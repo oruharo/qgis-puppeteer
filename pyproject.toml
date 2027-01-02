@@ -1,7 +1,7 @@
 # qgis-puppeteer の開発環境
 #
 # 配るのは QGIS プラグインのフォルダ `plugins/qgis_puppeteer/` だけで、このプロジェクトを
-# pip のパッケージとして公開することはない（ADR-0008 D7）。ここにあるのは、テストと検査の設定。
+# pip のパッケージとして公開することはない。ここにあるのは、テストと検査の設定。
 
 [project]
 name = "qgis-puppeteer-dev"
@@ -113,7 +113,7 @@ reportOptionalIterable = false
 dev = [
     "pytest>=8.4",
     "pytest-asyncio>=0.21",
-    # 自前の WebSocket と MCP を、本家のライブラリに照らして試す（ADR-0008 D6）。
+    # 自前の WebSocket と MCP を、本家のライブラリに照らして試す。
     # テストだけが使う
     "websockets>=13.0",
     "mcp>=2,<3",

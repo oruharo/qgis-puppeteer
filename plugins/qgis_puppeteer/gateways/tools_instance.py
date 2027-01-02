@@ -34,7 +34,7 @@ def _instance_info_to_dict(info: Any) -> dict[str, Any]:
         "state": info.state,
         "last_seen_ago": info.last_seen_ago,
         "grace_expires_in": info.grace_expires_in,
-        # #17: QGIS のプラグインのライブラリの指紋。gateway 自身の指紋は serverInfo
+        # QGIS のプラグインのライブラリの指紋。gateway 自身の指紋は serverInfo
         # と同じく gateway.log に出る。旧プラグインでは null
         "source_fingerprint": getattr(info, "source_fingerprint", None),
         # その QGIS のプラグインの版
@@ -52,20 +52,19 @@ def _instance_info_to_dict(info: Any) -> dict[str, Any]:
 def _resolve_selector(selector: str, instances: list[Any]) -> Any | None:
     """selector → InstanceInfo（曖昧・不在は None）。
 
-    ADR-0005 H-1: 解決順は Hub と共有する純関数 ``select_by_selector`` に
-    一本化（client 側 mirror の drift を排除）。1 件一致のみ採用。
+    解決順が Hub と食い違わないように、同じ関数 ``select_by_selector`` を使う。
+    1 件一致のみ採用。
     """
     matched = select_by_selector(selector, instances)
     return matched[0] if len(matched) == 1 else None
 
 
 def _stable_sticky_selector(info: Any) -> str:
-    """ADR-0005 D3: sticky に保持する安定キーを選ぶ。
+    """sticky に保持する安定キーを選ぶ。
 
-    優先度: ``launch_token``（決定的・再起動跨ぎで helper が再注入）>
-    **明示指定された** ``label``（人間ロール・SUPERSEDE で再起動跨ぎ追従）>
-    ``instance_id``（最後の手段。auto-label は再起動で別値になり sticky が
-    roam するため使わない＝ADR-0005 D3 の「contract が無ければ凍結退避」）。
+    優先度: ``launch_token``（1 つの起動を正確に指す）>
+    **明示指定された** ``label``（再起動した QGIS が引き継ぐ）> ``instance_id``
+    （最後の手段）。自動の label は再起動で変わり、別の QGIS を指しうるので使わない。
     """
     token = getattr(info, "launch_token", None)
     if token:
@@ -110,8 +109,7 @@ def register(tool: ToolDecorator) -> None:
         instance_disconnected を返す（QGIS は、できれば自分でつなぎ直す。Hub はあと
         grace_expires_in 秒待つ）。
         """
-        # ADR-0005 D6 の解決順を Hub と共有する。ADR-0005 D3: sticky には解決後の
-        # instance_id ではなく **安定キー**（launch_token > label、無ければ
+        # sticky には解決後の instance_id ではなく **安定キー**（launch_token > label、無ければ
         # instance_id）を保持する。各 dispatch で Hub が再解決するため、worker を
         # 再起動しても「現在 live なそのロール」へ自動追従する（instance_id 凍結
         # による再起動失効を回避）。
@@ -257,7 +255,7 @@ def register(tool: ToolDecorator) -> None:
                     }
                 )
             except RegistrationRejectedError as e:
-                # 断られた Worker は来ないので、待ち時間を使い切らずに理由を返す（#13）
+                # 断られた Worker は来ないので、待ち時間を使い切らずに理由を返す
                 rec = e.rejection
                 return error_result(
                     {

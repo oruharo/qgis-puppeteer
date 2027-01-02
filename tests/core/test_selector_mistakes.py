@@ -111,7 +111,7 @@ class TestPredicate:
     def test_a_predicate_that_would_lose_a_condition_is_refused(
         self, predicate: dict[str, Any]
     ) -> None:
-        """以前は {"window_title": ...} が {} と同じになり、どの窓にも答えていた。"""
+        """知らないキーを捨てると {} と同じになり、どの窓にも答えてしまう。"""
         registry = DialogHandlerRegistry()
         with pytest.raises(DialogPredicateError) as excinfo:
             registry.register("h", predicate, "button", button="Yes", once=False)

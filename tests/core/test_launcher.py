@@ -1,4 +1,4 @@
-"""qgis_puppeteer.launcher の単体テスト（ADR-0005 D6）。
+"""qgis_puppeteer.launcher の単体テスト。
 
 純粋関数（token 発番 / env 注入）と CLI 引数パースを Qt/QGIS 非依存で検証する。
 実際の subprocess 起動は伴わない（`--print-token` 経路と引数分解のみ）。
@@ -54,10 +54,10 @@ class TestInjectLaunchToken:
 
 class TestParseArgs:
     def test_separates_command_after_double_dash(self) -> None:
-        ns, cmd = _parse_args(["--label", "A", "--", "qgis", "--clean-canvas"])
+        ns, cmd = _parse_args(["--label", "A", "--", "qgis", "--nocustomization"])
         assert ns.label == "A"
         assert ns.print_token is False
-        assert cmd == ["qgis", "--clean-canvas"]
+        assert cmd == ["qgis", "--nocustomization"]
 
     def test_print_token_flag(self) -> None:
         ns, cmd = _parse_args(["--print-token"])

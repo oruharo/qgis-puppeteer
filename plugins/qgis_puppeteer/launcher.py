@@ -1,11 +1,10 @@
-"""公式 launch helper（ADR-0005 D6）。
+"""公式 launch helper。
 
-非制御 launch（人間が素の QGIS を起動）では client が「自分が起こした
-インスタンス」を決定的に同定できない（attribution 問題、ADR-0005
-"Launch 制御モデルと相関"）。本モジュールは起動前に **相関トークン**
-``launch_token`` を発番して QGIS プロセス env に注入し、トークンを呼び出し元へ
-返すことで「半制御 launch」を実現する。client は ``launch_token`` を selector に
-渡せば Hub 解決順の最上位 tier で決定的に到達できる（U9）。
+ふつうに起動した QGIS の中から、client が「自分が起こした QGIS」を確実に見分ける方法は
+無い（同時に起動すると取り違える）。本モジュールは起動前に **相関トークン**
+``launch_token`` を発番して QGIS プロセス env に注入し、トークンを呼び出し元へ返す。
+client は ``launch_token`` を selector に渡せば、その QGIS だけを指せる（Hub は selector を
+最初に ``launch_token`` と比べる）。
 
 ## 公開 API（純粋・テスト可能）
 
@@ -31,7 +30,7 @@ import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 
-# ADR-0005 D6: plugin が読む env キー（qgis_plugin/plugin.py と一致）。
+# plugin が読む env キー（qgis_plugin/plugin.py と一致）。
 ENV_LAUNCH_HANDLE = "QPUPPETEER_LAUNCH_TOKEN"
 # 旧名。版の違う pytest-qgis-puppeteer がこの名前で import するので残す。
 ENV_LAUNCH_TOKEN = ENV_LAUNCH_HANDLE
@@ -44,10 +43,10 @@ _LAUNCH_PREFIX = "lt-"
 
 
 def generate_launch_token() -> str:
-    """pid 非依存の不透明な相関トークンを発番する（ADR-0005 D6）。
+    """pid 非依存の不透明な相関トークンを発番する。
 
     ``lt-<80bit hex>``。1 起動につき 1 個。instance_id（``w-``）とは prefix で
-    区別でき、selector 解決時に launch_token tier だと判別しやすい。
+    区別できる。
     """
     return _LAUNCH_PREFIX + secrets.token_hex(10)
 

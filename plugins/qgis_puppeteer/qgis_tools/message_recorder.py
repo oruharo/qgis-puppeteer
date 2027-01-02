@@ -1,4 +1,4 @@
-"""QgsMessageLog に流れたメッセージを記録するリングバッファ（#5、ロードマップ B5c）。
+"""QgsMessageLog に流れたメッセージを記録するリングバッファ。
 
 QGIS プラグインは、例外を捕まえて ``QgsMessageLog.logMessage(..., Qgis.MessageLevel.Critical)``
 に流す書き方をよくする。これは ``sys.excepthook`` を通らないので
@@ -136,7 +136,7 @@ def install() -> bool:
     """``QgsMessageLog.messageReceived`` を購読する。冪等。
 
     Returns:
-        ``True``: 今回購読した / ``False``: 既に購読済み
+        ``True``: この呼び出しで購読した / ``False``: 既に購読済み
     """
     global _INSTALLED, _MESSAGE_BAR_TAGS
     if _INSTALLED:

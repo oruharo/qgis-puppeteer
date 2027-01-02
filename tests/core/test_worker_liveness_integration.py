@@ -1,14 +1,13 @@
 """Qt Worker × 実 Hub subprocess のライフサイクル統合テスト。
 
-実機検証で見つかった挙動を、QGIS 無しで再現する:
+QGIS が落ちる・塞がる・切れるときの挙動を、QGIS 無しで再現する:
 
-- Hub プロセスが死ぬ → Worker が Hub を立て直して再登録する（検証 2 #A）
+- Hub プロセスが死ぬ → Worker が Hub を立て直して再登録する
 - GUI スレッドが塞がる → `unresponsive` になるが一覧から消えず、空けば
-  `active` に戻る（liveness report 1・2）
+  `active` に戻る
 - `update_project` → Hub の `project` が更新され、project basename の selector で
-  ルーティングできる（検証 1 #3）
+  ルーティングできる
 - Worker が bye 無しで切れる → `instance_disconnected` と `grace_expires_in`
-  （検証 1 #3 / 3）
 
 構成は `test_worker_integration` と同じ（Hub subprocess + Qt メインスレッド +
 asyncio クライアントを別スレッド）。PyQt が無い環境では全件 skip。
@@ -90,10 +89,9 @@ def _wait_project(app: Any, expected: str | None, timeout: float = 5.0) -> None:
 
 class TestHubRespawn:
     def test_hub_killed_worker_respawns_a_new_hub_and_reregisters(self, tmp_path: Path) -> None:
-        """検証 2 #A: Hub を kill しても QGIS（Worker）は孤立しない。
+        """Hub を kill しても QGIS（Worker）は孤立しない。
 
-        以前は再接続タイマーが socket を開き直すだけで、Hub を作る経路は初回の
-        connect_to_hub にしか無かった。100 秒待っても Hub は戻らなかった。
+        socket を開き直すだけでは Hub は戻らない。再接続のときに Hub も起こす。
         """
         port = _get_free_port()
         app = _qapp()
@@ -140,7 +138,7 @@ class TestHubRespawn:
 class TestGuiStall:
     @pytest.mark.slow
     def test_gui_stall_is_reported_unresponsive_and_recovers(self) -> None:
-        """liveness report 1・2: GUI が塞がっても一覧から消えず、空けば戻る。
+        """GUI が塞がっても一覧から消えず、空けば戻る。
 
         Qt ループを processEvents 無しで HEARTBEAT_TIMEOUT より長く止める。
         その間、別スレッドの client が list_instances を観測し続ける。
@@ -193,7 +191,7 @@ class TestGuiStall:
 
 class TestProjectAndDisconnect:
     def test_update_project_reaches_hub_and_project_selector_routes(self) -> None:
-        """検証 1 #3: update_info で project が Hub に届き、basename で引ける。"""
+        """update_info で project が Hub に届き、basename で引ける。"""
         port = _get_free_port()
         with _hub_subprocess(port):
             app = _qapp()
@@ -234,7 +232,7 @@ class TestProjectAndDisconnect:
             assert _client_result(app, _list(include_disconnected=True)) == []
 
     def test_dropped_worker_is_reported_disconnected_with_grace(self) -> None:
-        """検証 1 #3: bye 無しで切れた Worker は not_found ではなく disconnected。"""
+        """bye 無しで切れた Worker は not_found ではなく disconnected。"""
         port = _get_free_port()
         with _hub_subprocess(port):
             app = _qapp()

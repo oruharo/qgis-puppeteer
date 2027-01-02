@@ -1,8 +1,8 @@
-"""``fill`` は人と同じく欄に打ち、欄を離れる（ADR-0007 D3・D4）。
+"""``fill`` は人と同じく欄に打ち、欄を離れる。
 
 setter と違い、人の操作の合図（``textEdited``、離れたときの ``editingFinished``）が出て、
 ``keyboardTracking`` が off のスピンボックスにも値が入る。``commit=False`` は欄に残り、
-``blur`` で離れる。窓がアクティブでない状態から始める（D9）。
+``blur`` で離れる。窓がアクティブでない状態から始める（アクティブにする処理も試すため）。
 ``qgis.PyQt`` が import できる環境（QGIS の Python、``scripts/qt_tests.py``）でだけ走る。
 無ければ全件 skip。
 """
@@ -87,7 +87,7 @@ def test_fill_types_like_a_person_and_leaves_the_field(host: Any) -> None:
     assert edit.isModified() is True  # setText なら False に戻る
     assert edit.isUndoAvailable() is True
     assert QApplication.focusWidget() is None  # 欄を離れた
-    # 窓は戻す（前は何もアクティブでなかった、D8）
+    # 窓は戻す（操作の前は、どの窓もアクティブでない）
     assert result["activated_window"]["object_name"] == "host"
     assert result["window_restored"] is True
     assert QApplication.activeWindow() is None
@@ -304,7 +304,7 @@ def test_a_password_field_is_typed_but_the_value_is_masked(host: Any) -> None:
 
 
 def test_a_table_cell_is_edited_by_double_click_and_fill(host: Any) -> None:
-    """表のセルは dblclick(cell=) でエディタを開き、エディタに fill する（ADR-0007 D3）。
+    """表のセルは dblclick(cell=) でエディタを開き、エディタに fill する。
 
     fill が欄を離れると、delegate がエディタの値をモデルへ確定する。
     """

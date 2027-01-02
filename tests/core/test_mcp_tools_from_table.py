@@ -1,4 +1,4 @@
-"""命令の表から作った MCP のツールが、Worker に何を送るか（ADR-0009 D2）。"""
+"""命令の表から作った MCP のツールが、Worker に何を送るか。"""
 
 from __future__ import annotations
 

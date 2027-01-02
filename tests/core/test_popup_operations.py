@@ -1,4 +1,4 @@
-"""ポップアップのメニュー（``QMenu.exec()``）を E2E で扱う（#22）。
+"""ポップアップのメニュー（``QMenu.exec()``）を E2E で扱う。
 
 snapshot の ``active_popup``、``scope="popup"`` の項目の click、ポップアップに
 答える dialog handler を、実際の Qt で確かめる。``qgis.PyQt`` が import できる
@@ -135,7 +135,7 @@ def test_snapshot_shows_the_open_menu_and_its_items(env: dict[str, Any]) -> None
     popup = snaps[0]["active_popup"]
     assert popup["class"] == "QMenu"
     assert popup["object_name"] == "layerMenu"
-    assert popup["title"] == "Layer"  # QMenu.title()（#27）
+    assert popup["title"] == "Layer"  # QMenu.title()
     items = popup["menu_items"]
     assert items[0]["text"] == "&Copy"
     assert items[0]["enabled"] is True

@@ -216,7 +216,7 @@ class TestRegularRelease:
     def test_unknown_executable_prefers_ltr(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # 実行ファイルから版が分からなければ、これまでどおり LTR を先に
+        # 実行ファイルから版が分からなければ、LTR を先に
         bin_dir = tmp_path / "OSGeo4W" / "bin"
         ltr = _touch(bin_dir / "python-qgis-ltr.bat")
         _touch(bin_dir / "python-qgis.bat")

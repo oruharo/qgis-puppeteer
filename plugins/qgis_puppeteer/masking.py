@@ -52,7 +52,7 @@ _SHORT_PASSWORD_NAMES = {"pass", "pw"}
 _ABOUT_A_SECRET = re.compile(
     r"(?i:(?:file(?:name)?|path|type|url|uri|endpoint|count|length|limit|size|expir(?:es|y)"
     r"|expires[_.-]?in|timeout|field|column)$|^(?:save|has|is|show|hide)[_.-]?pass"
-    # 起こした QGIS を見分ける番号（ADR-0005）。つなぐための token ではない
+    # 起こした QGIS を見分ける番号。つなぐための token ではない
     r"|launch[_.-]?token$)"
 )
 # URL の問い合わせ（``?`` と ``&`` の後ろ）と GDAL の option だけで秘密とみなす名前

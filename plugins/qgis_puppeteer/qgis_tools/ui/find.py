@@ -37,7 +37,7 @@ def front_window() -> QWidget | None:
 
 
 def _list_modal_stack() -> list[QWidget]:
-    """ADR-0002 §8.4: 現在の modal stack を「外側 → 内側」で best-effort 並べる。
+    """現在の modal stack を「外側 → 内側」で best-effort 並べる。
 
     Qt API では modal の open 順を直接取れないので、parent chain depth で推定する
     （深いほど後から開かれた = より「内側」）。同じ depth なら順序は不定。
@@ -118,7 +118,7 @@ def find_widget(selector: dict) -> tuple[Any, dict]:
 
     Selector keys (all optional; combined with AND semantics):
         object_name: Qt ``objectName()``.
-        object_name_re: Regular expression searched in ``objectName()`` (#39).
+        object_name_re: Regular expression searched in ``objectName()``.
         text: Button text / label text / action text.
         class: Python class name (e.g. "QPushButton").
         title: Window title (for dialog selection).
@@ -129,11 +129,11 @@ def find_widget(selector: dict) -> tuple[Any, dict]:
         placeholder: Match widgets whose ``placeholderText()`` equals this value
                (Playwright ``getByPlaceholder`` 相当). LineEdit / TextEdit 等で有効。
         window: ``True`` matches only windows (``isWindow()``), ``False`` only
-               widgets inside a window (#38).
+               widgets inside a window.
         class_inherits: Match objects whose Qt class is this class or inherits
                it (``QObject.inherits()``). Unlike ``class``, it sees the C++
                type of a widget that sip wraps as a base class (a
-               ``QgsAttributeDialog`` that Python sees as a ``QDialog``, #38).
+               ``QgsAttributeDialog`` that Python sees as a ``QDialog``).
         index: 0-based index among all matches, hidden ones included. Without it,
                only the visible matches count: one is chosen even if hidden ones
                exist, several are ``selector_ambiguous`` (strict mode). If none
@@ -143,13 +143,13 @@ def find_widget(selector: dict) -> tuple[Any, dict]:
                "popup" — search the open popup (``activePopupWidget()``, e.g. a
                ``QMenu`` shown with ``exec()``). A menu's items are ``QAction``s
                matched by ``text`` (also without ``&`` and a trailing ``(&N)``)
-               or ``object_name``; clicking one chooses it in the menu (#22);
+               or ``object_name``; clicking one chooses it in the menu;
                "any" — search all top-level widgets.
         root_object_name: If set, constrain search under the top-level
                widget whose objectName equals this value (e.g. "QgisApp").
                If no top-level widget has that name, a visible widget with that
                objectName inside a window is used as the root (a dock or panel
-               in the main window, #20); more than one is ``selector_ambiguous``.
+               in the main window); more than one is ``selector_ambiguous``.
                Note: this walks ``findChildren`` from that root, which follows
                the ``QObject`` parent-child tree across window boundaries, so a
                modeless dialog parented to the root is reachable here.
@@ -157,14 +157,13 @@ def find_widget(selector: dict) -> tuple[Any, dict]:
         _scope_chain: 内部用。`Locator.locator(child)` でネスト時に
                外側 → 内側の selector list を渡す。各要素を順に解決して
                最深 widget を root に leaf selector を適用する
-               （Playwright Locator chain 相当、ADR-0002 Roadmap）。
+               （Playwright Locator chain 相当）。
 
-    Strict mode (ADR-0002 Roadmap):
+    Strict mode:
         Multiple matches without an explicit ``index`` returns
         ``(None, {"reason": "selector_ambiguous", ...})``. This catches
         objectName collisions early instead of silently picking the first
-        match. To preserve the legacy "first match" behaviour, set
-        ``index=0`` explicitly.
+        match. To take the first match, set ``index=0`` explicitly.
 
     A misspelled selector (an unknown key, a wrong type, an unknown ``scope``, a
     broken regular expression) returns
@@ -206,10 +205,10 @@ def find_widget(selector: dict) -> tuple[Any, dict]:
         name = selector["root_object_name"]
         tops = map(real, QApplication.topLevelWidgets())
         named = [top for top in tops if top.objectName() == name]
-        # 見えている窓を先に見る。閉じた窓が残っていても、そちらに当てない（B29）
+        # 見えている窓を先に見る。閉じた窓が残っていても、そちらに当てない
         roots = [top for top in named if top.isVisible()]
         if not roots:
-            # 一番上の窓に無ければ、窓の中の widget（ドック、パネルなど）を根にする（#20）
+            # 一番上の窓に無ければ、窓の中の widget（ドック、パネルなど）を根にする
             inner = _widgets_named(name)
             if len(inner) > 1:
                 return None, {
@@ -226,7 +225,7 @@ def find_widget(selector: dict) -> tuple[Any, dict]:
         if front is not None:
             roots.append(front)
     elif modal_stack_match:
-        # ADR-0002 §8.4 入れ子 modal: modal_stack[N] で N 番目を取る。
+        # 入れ子 modal: modal_stack[N] で N 番目を取る。
         # N=0 は外側（最初に開いた）、N=-1 は内側（最前面）。``activeModalWidget`` は
         # 最前面 1 個しか返さないので、入れ子 modal の外側に届かないケースを救う。
         idx = int(modal_stack_match.group(1))
@@ -247,7 +246,7 @@ def find_widget(selector: dict) -> tuple[Any, dict]:
             roots.append(win)
     elif scope == "popup":
         # 開いているポップアップ（QMenu.exec() のメニューなど）。モーダルではないので
-        # "modal" では届かない（#22）
+        # "modal" では届かない
         popup = real(QApplication.activePopupWidget())
         if popup is None:
             return None, {"reason": "no_popup", "scope": scope}
@@ -338,7 +337,7 @@ def collect_candidates(roots: list[QWidget], selector: dict) -> list[QWidget | Q
     label_text = selector.get("label")
     # 部分一致・正規表現・role・任意の属性は、snapshot と同じ record で判定する
     extended = {k: selector[k] for k in RECORD_KEYS if k in selector}
-    # 窓か・型の系譜は、snapshot に無いのでその場の Qt のオブジェクトで判定する（#38）
+    # 窓か・型の系譜は、snapshot に無いのでその場の Qt のオブジェクトで判定する
     live_only = {k: selector[k] for k in LIVE_ONLY_KEYS if k in selector}
 
     buddy_map: dict[int, tuple[QWidget, str]] | None = None
@@ -385,7 +384,7 @@ def collect_candidates(roots: list[QWidget], selector: dict) -> list[QWidget | Q
         )
         if class_name in (None, "QAction") and names_an_action:
             is_menu = isinstance(root, QMenu)
-            # メニューが根なら、その項目だけ（#22）。項目はメニューの子とは限らない
+            # メニューが根なら、その項目だけ。項目はメニューの子とは限らない
             # （addAction(既存の action)）うえ、findChildren では下位メニューの項目
             # まで拾い、開いていない項目と重なる
             actions = (
@@ -431,7 +430,7 @@ def is_shown(match: QWidget | QAction) -> bool:
 def _finalize_match(
     candidates: list[QWidget | QAction], selector: dict, roots: list[QWidget]
 ) -> tuple[Any, dict]:
-    """候補から 1 つに決める（ADR-0009 D1）。
+    """候補から 1 つに決める。
 
     - ``index`` があれば、隠れた部品も含めて数えた、その番号のもの
     - 無ければ、見えているものだけで数える。1 つならそれに決め、2 つ以上なら曖昧

@@ -63,7 +63,6 @@ def test_text_contains_and_text_re_pick_one_widget(dialog: Any) -> None:
 
 
 def test_title_contains_matches_part_of_a_window_title(dialog: Any) -> None:
-    """#35"""
     assert _name({"class": "QDialog", "title_contains": "プロパティ"}) == "keys"
     assert _name({"class": "QDialog", "title_contains": "属性"}) is None
 
@@ -179,7 +178,7 @@ def test_a_click_reaches_the_widget_matched_by_text_contains(dialog: Any) -> Non
 
 
 def test_title_is_only_the_title_a_person_sees(app: Any) -> None:
-    """#37: 窓でない部品の windowTitle（Designer の既定の "Form" など）には当てない。"""
+    """窓でない部品の windowTitle（Designer の既定の "Form" など）には当てない。"""
     main = QtWidgets.QMainWindow()
     main.setObjectName("titles")
     main.setWindowTitle("検索")
@@ -218,14 +217,13 @@ def test_title_is_only_the_title_a_person_sees(app: Any) -> None:
 
 
 def test_window_matches_only_windows(dialog: Any) -> None:
-    """#38"""
     assert _name({"window": True}) == "keys"
     assert _name({"class": "QPushButton", "window": True}) is None
     assert _name({"object_name": "save", "window": False}) == "save"
 
 
 def test_window_and_class_inherits_count_every_open_dialog(dialog: Any) -> None:
-    """#38: どの窓も開いていない、を数える指定。窓の中の部品と、窓でない部品は数えない。"""
+    """どの窓も開いていない、を数える指定。窓の中の部品と、窓でない部品は数えない。"""
     child = QtWidgets.QMessageBox(dialog)  # 親のある窓（topLevelWidgets にも親の子にも出る）
     child.setObjectName("child")
     child.setModal(False)
@@ -254,7 +252,6 @@ class _PythonDialog(QtWidgets.QDialog):
 
 
 def test_class_inherits_matches_a_python_subclass_by_either_name(app: Any) -> None:
-    """#38"""
     dlg = _PythonDialog()
     dlg.setObjectName("py")
     dlg.show()
@@ -276,7 +273,7 @@ def test_class_inherits_matches_a_python_subclass_by_either_name(app: Any) -> No
 
 
 def test_class_inherits_sees_a_cpp_type_that_python_sees_as_its_base(dialog: Any) -> None:
-    """#38: C++ だけの型（sip は基底の型で包む）は class では当たらず、class_inherits で当たる。
+    """C++ だけの型（sip は基底の型で包む）は class では当たらず、class_inherits で当たる。
 
     QComboBox のポップアップの入れ物は Qt の内部の型 QComboBoxPrivateContainer で、
     Python からは QFrame に見える（QGIS の QgsAttributeDialog が QDialog に見えるのと同じ）。
@@ -292,7 +289,6 @@ def test_class_inherits_sees_a_cpp_type_that_python_sees_as_its_base(dialog: Any
 
 
 def test_object_name_re_picks_a_widget_by_part_of_its_name(dialog: Any) -> None:
-    """#39"""
     assert _name({"class": "QPushButton", "object_name_re": r"^del"}) == "delete"
     assert _name({"class": "QPushButton", "object_name_re": r"^nothing"}) is None
 

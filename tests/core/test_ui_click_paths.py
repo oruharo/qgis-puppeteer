@@ -1,4 +1,4 @@
-"""``click()`` の既定の左クリックの道（ADR-0007 D6・D7）。
+"""``click()`` の既定の左クリックの道。
 
 コンボは部品自身の呼び出しに揃えて一覧を開く。``click()`` を持たない独自の部品は、
 人と同じく中心へのマウスで押す（押す点の重なりも確かめる）。
@@ -92,7 +92,7 @@ def test_a_combo_click_opens_its_list_and_select_still_works(host: Any) -> None:
     assert result["success"] is True
     assert combo.view().isVisible() is True
     assert QApplication.activePopupWidget() is not None  # 一覧が開いてフォーカスを持つ
-    # 一覧が開いていても select はそのまま選べる（D7）
+    # 一覧が開いていても select はそのまま選べる
     assert select(_sel("combo"), "b")["success"] is True
     assert combo.currentText() == "b"
     assert combo.view().isVisible() is False

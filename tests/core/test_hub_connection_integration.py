@@ -3,7 +3,7 @@
 Hub は受け付けた接続（QWebSocket）を自分の子にして C++ 側に持たせ、切れたら
 ``deleteLater`` で消す。Python 側が持ち主のままだと、``_connections`` から外した
 瞬間に、その接続の ``disconnected`` の最中に C++ のオブジェクトが消えて落ちる
-（起動直後の生存確認の接続が切れたところで、ときどき 0xC0000005 で落ちていた）。
+（起動直後の生存確認の接続が切れたところで、ときどき 0xC0000005 で落ちる）。
 
 落ちるかどうかはタイミング次第で手元では再現しにくいので、ここでは「接続は Hub
 の子で、切れたら消える」という形と、つないで切るのを何度も繰り返しても Hub が
@@ -161,7 +161,7 @@ class TestRepeatedProbes:
     def test_the_hub_survives_many_probes(self, tmp_path: Path) -> None:
         """生存確認（挨拶してすぐ切る）を何度も受けても、Hub は落ちない。
 
-        落ちていたのは、ちょうどこの「確認の接続が切れた直後」だった。
+        確認の接続が切れた直後は、後始末をまちがえると Hub が落ちる所である。
         """
         with _hub_process(tmp_path) as (proc, hub_file):
             log_path = tmp_path / "hub.log"

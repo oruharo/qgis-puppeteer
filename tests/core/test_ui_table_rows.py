@@ -1,4 +1,4 @@
-"""表・ツリーの行の選択、ダブルクリック、右クリックのメニュー（#24）。
+"""表・ツリーの行の選択、ダブルクリック、右クリックのメニュー。
 
 実 Qt widget を作るので、``qgis.PyQt`` が import できる環境（QGIS の Python、
 ``scripts/qt_tests.py``）でだけ走る。無ければ全件 skip。
@@ -272,7 +272,7 @@ def test_a_zero_width_column_counts_as_hidden(host: Any) -> None:
 
 
 def test_a_cell_covered_by_another_widget_is_not_clicked(host: Any) -> None:
-    """表の上に重なった widget に遮られたセルは押さない（#33）。"""
+    """表の上に重なった widget に遮られたセルは押さない。"""
     table = _table(host)
     seen: list[Any] = []
     table.cellDoubleClicked.connect(lambda r, c: seen.append((r, c)))

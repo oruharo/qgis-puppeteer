@@ -1,15 +1,15 @@
 """QGIS Puppeteer layer.
 
 QGIS 自動化基盤：Hub / Worker / AutomationClient / McpGateway を提供する。
-ADR-0001 (docs/architecture/0001-qgis-puppeteer-architecture.md) を参照。
+全体の仕組みは docs/architecture.md にある。
 
 ## QGIS プラグインとしての顔
 
 このフォルダは、そのまま QGIS のプラグインフォルダになる。QGIS はフォルダ名を import する
 ので、プラグインの入口 `classFactory(iface)` はここにある。実装は `qgis_plugin/`。
-QGIS の外の Python からは、`for_python/` を通してこのパッケージを使う（ADR-0008 D7）。
+QGIS の外の Python からは、`for_python/` を通してこのパッケージを使う。
 
-どの部分も、標準ライブラリと Qt のほかには何も要らない（ADR-0008）。`client` は
+どの部分も、標準ライブラリと Qt のほかには何も要らない。`client` は
 QGIS の中では使わないので、その公開名は最初に参照されたときに import する（下の
 `__getattr__`）。
 """
@@ -35,8 +35,8 @@ if TYPE_CHECKING:
         RequestNotSentError,
     )
 
-# ここの名前だけが、変えないと約束するもの。ほかのモジュールは中のもので、予告なく変える
-# （ADR-0009 D5）。``classFactory`` は QGIS が呼ぶだけなので入れない
+# ここの名前だけが、変えないと約束するもの。ほかのモジュールは中のもので、予告なく変える。
+# ``classFactory`` は QGIS が呼ぶだけなので入れない
 __all__ = [
     "AttributionAmbiguousError",
     "AutomationClient",

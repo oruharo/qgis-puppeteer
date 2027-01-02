@@ -1,4 +1,4 @@
-"""待ち合わせの条件の判定（Qt 非依存の純粋関数、ADR-0009 D1）。
+"""待ち合わせの条件の判定（Qt 非依存の純粋関数）。
 
 ``qgis_inspect_widget`` の結果（state）から、知りたいことを :func:`read` で読む。MCP の
 ``qgis_wait_for`` と pytest の ``expect`` / Locator が、同じ読み方をする。くり返して

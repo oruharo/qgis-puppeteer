@@ -1,4 +1,4 @@
-"""地図のキャンバスへのマウスとキーの操作（#26）。
+"""地図のキャンバスへのマウスとキーの操作。
 
 QGIS のマップツール（作図・移動・選択など）は、キャンバスが受けたマウスとキーの
 イベント（``canvasPressEvent`` / ``canvasMoveEvent`` / ``canvasReleaseEvent`` /
@@ -14,8 +14,8 @@ QGIS のマップツール（作図・移動・選択など）は、キャンバ
 - click は「その位置へ move（ボタンなし）→ press → release」。人がマウスを動かして
   から押すのと同じにして、スナップの表示や輪郭の線（rubber band）、移動のツールで
   付いてくる地物を更新させる
-- ``wait=False`` は #21 と同じ（右クリックで作図を完了すると属性フォームを
-  ``exec()`` で出すツールがあるので、積んで返し、自動応答で答える）
+- ``wait=False`` は積んですぐ返す（右クリックで作図を完了すると属性フォームを
+  ``exec()`` で出すツールがあるので、ダイアログには自動応答で答える）
 
 どの操作を使うかは利用側が決める。ライブラリは、人がキャンバスにできる基本の操作
 （クリック・ダブルクリック・押す・離す・動かす・ドラッグ・ホイール・キー・文字）を
@@ -99,7 +99,7 @@ def canvas_mouse(params: dict, iface: Any = None) -> dict:  # noqa: C901 - 引�
         - ``steps``: ``drag`` の途中の move の数（既定 5）
         - ``delta``: ``wheel`` のノッチ数（正で奥へ回す＝拡大。既定 1）
         - ``canvas``: 操作するキャンバスの selector。既定は ``iface.mapCanvas()``
-        - ``wait``: False なら積んですぐ返す（#21）
+        - ``wait``: False なら積んですぐ返す
 
     Returns:
         ``pixel`` / ``map_point``（マップツールが受け取る地図の点。画素に丸めるので、
@@ -155,7 +155,7 @@ def canvas_mouse(params: dict, iface: Any = None) -> dict:  # noqa: C901 - 引�
         積んだ処理は、送る時点でもう一度呼ぶ（積んだあとに地図や CRS が変わりうる）。
         判定は、実際に届く丸めた画素（``toPoint()``）で行う。別の widget（メッセージバーの
         帯、キャンバスの上に浮かぶ入力欄、重なった窓など）に覆われた点は、人には押せない
-        ので ``point_covered``（#33）。モーダルの窓が開いていれば、重なっていなくても
+        ので ``point_covered``。モーダルの窓が開いていれば、重なっていなくても
         ``widget_covered``。
         """
         viewport = canvas.viewport()
@@ -218,7 +218,7 @@ def canvas_mouse(params: dict, iface: Any = None) -> dict:  # noqa: C901 - 引�
 
 
 def press_key(params: dict, iface: Any = None) -> dict:
-    """``qgis_press_key`` ハンドラ（ADR-0007 D6 の生の入力の段）。
+    """``qgis_press_key`` ハンドラ。キーのイベントをそのまま送る。
 
     params:
         - ``key``: キーの名前（Qt の ``Qt.Key_<名前>`` の ``<名前>``。``"Escape"`` /
@@ -345,7 +345,7 @@ def press_key(params: dict, iface: Any = None) -> dict:
     if warning:
         result["warning"] = warning[0]
     if target_spec != "focus":
-        # 人の道で窓をアクティブにした。press は戻さない（ADR-0007 D8）
+        # 人の道で窓をアクティブにした。press は戻さない
         active = real(QApplication.activeWindow())
         if active is not None:
             result["active_window"] = {
@@ -757,9 +757,9 @@ def _send_mouse(
 def _resolve_key_target(spec: Any, canvas_selector: Any, iface: Any) -> tuple[Any, dict | None]:
     """キーの送り先。``"focus"`` は送る時点のフォーカスで決めるので関数を返す。
 
-    ``"focus"`` でフォーカスのある部品が無ければ ``no_focus_widget``（ADR-0007 D4）。
-    これまではキャンバスへ回したが、``fill`` のあとはフォーカスが無いので、欄に送った
-    つもりのキーが黙ってキャンバスのマップツールに届いていた。
+    ``"focus"`` でフォーカスのある部品が無ければ ``no_focus_widget``。
+    キャンバスへは回さない。``fill`` のあとはフォーカスが無いことがあり、欄に送った
+    つもりのキーが黙ってキャンバスのマップツールに届いてしまう。
     """
     if spec == "canvas":
         return _resolve_canvas(canvas_selector, iface)

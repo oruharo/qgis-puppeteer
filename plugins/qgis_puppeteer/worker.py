@@ -1,7 +1,7 @@
 """Worker プロセス本体（Qt 配線 + ライフサイクル管理）。
 
-ADR-0001 §4 "Worker 側" に基づき、`QWebSocket` で Hub に逆向き接続し、
-`WorkerState` に委譲しながら request を handler に dispatch する。
+`QWebSocket` で Hub に逆向き接続し、`WorkerState` に委譲しながら request を handler に
+dispatch する。
 
 ## 責務
 
@@ -216,7 +216,7 @@ class Worker(QObject):
         *,
         allow_overwrite: bool = False,
     ) -> None:
-        """Core（Tier 1 `qgis_*`）ハンドラを登録する。
+        """Core（`qgis_*`）ハンドラを登録する。
 
         本パッケージ内部（`qgis_tools.*` → `qgis_plugin/handlers.py`
         経由）専用。外部 Plugin / Test からは `register_handler` を使う。
@@ -230,10 +230,9 @@ class Worker(QObject):
         *,
         allow_overwrite: bool = False,
     ) -> None:
-        """外部（Tier 2 Plugin / Tier 3 Test）からのハンドラ登録。
+        """外部（ほかのプラグイン / テスト用の `test.*`）からのハンドラ登録。
 
-        ADR-0001 §12.4 に従った namespace 検証を通す。詳細は
-        `WorkerState.register_handler` を参照。
+        namespace 検証を通す。詳細は `WorkerState.register_handler` を参照。
         """
         self._state.register_handler(command, handler, allow_overwrite=allow_overwrite)
 
@@ -253,10 +252,10 @@ class Worker(QObject):
     def update_project(self, project: str | None) -> None:
         """開いているプロジェクトが変わったことを Hub に伝える。
 
-        register は plugin ロード時の 1 回きりで、ランチャー起動では QGIS が
-        プロジェクトを開く前なので永久に None のままだった。登録済みなら
-        update_info を送り、未登録なら次の register に載せる。register を送って
-        返事を待っている間に変わったら、登録できたあとで送る。
+        register は plugin ロード時の 1 回きりで、そのときはまだプロジェクトが
+        開いていないことがある。登録済みなら update_info を送り、未登録なら次の
+        register に載せる。register を送って返事を待っている間に変わったら、登録できた
+        あとで送る。
         """
         self._state.set_project(project)
         self._report_project()

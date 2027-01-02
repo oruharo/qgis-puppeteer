@@ -221,7 +221,7 @@ def select_features(
         layer_name: Name or ID of the layer
         expression: QGIS expression to filter features
         iface: QGIS interface instance (optional)
-        wait: False なら、選択を Qt のイベントループに積んですぐ返す（#21）。
+        wait: False なら、選択を Qt のイベントループに積んですぐ返す。
             ``selectionChanged`` に結ばれた処理が ``exec()`` の確認を出す場合用。
             レイヤの有無と式の誤りはその場で確かめ、選択の中で出た例外は recent_exceptions
             に残る。``selected_count`` は返らない。

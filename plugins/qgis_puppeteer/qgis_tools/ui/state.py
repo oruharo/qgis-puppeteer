@@ -32,7 +32,7 @@ from qgis_puppeteer.qgis_tools.ui.widget import (
     widget_summary,
 )
 
-# 操作の直前に Worker が確かめる条件（ADR-0007 D2.3）。名前は ``actionability`` の鍵。
+# 操作の直前に Worker が確かめる条件。名前は ``actionability`` の鍵。
 # ``qgis_inspect_widget`` の ``actionable`` も同じ条件で決めるので、Locator が
 # 待ち終えたあとに Worker が別の理由で断るのは、その間に状態が変わったときだけになる。
 REQUIREMENTS: dict[str, tuple[str, ...]] = {
@@ -42,17 +42,17 @@ REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "select": ("visible", "not_covered", "enabled", "editable"),
     "check": ("visible", "not_covered", "enabled", "editable"),
     "uncheck": ("visible", "not_covered", "enabled", "editable"),
-    # 状況作りは見えるか・覆われているかを確かめない（見えていないタブの欄に前提を入れる、D5）
+    # 前提作りは見えるか・覆われているかを確かめない（見えていないタブの欄に前提を入れる）
     "set_value": ("enabled", "editable"),
-    # 欄を離れるだけ。フォーカスがその中に無ければ何もしない（ADR-0007 D4）
+    # 欄を離れるだけ。フォーカスがその中に無ければ何もしない
     "blur": (),
-    # キーを押す：人がその部品を押してから打つのと同じ（ADR-0007 D6）
+    # キーを押す：人がその部品を押してから打つのと同じ
     "press": ("visible", "not_covered", "enabled"),
     "read": (),
 }
 
 # 満たさない条件 → 断る理由。どれも待てば直る（qgis_puppeteer.errors.RETRYABLE_ERRORS）
-# hint は人の操作で直す道だけ。set_value は勧めない（ADR-0007 D10）
+# hint は人の操作で直す道だけ。set_value は勧めない
 _BLOCKED: dict[str, tuple[str, str, str | None]] = {
     "visible": (
         "widget_not_visible",
@@ -102,7 +102,7 @@ def resolve_actionable_widget(selector: dict, *, operation: str) -> tuple[Any, d
 def blocked_result(widget: Any, operation: str) -> dict | None:
     """``operation`` の条件のうち、``widget`` が満たさない最初のものを失敗にする。
 
-    人にできない操作は Worker で断る（ADR-0007 D2.3）。Locator は自分の側で待つが、
+    人にできない操作は Worker で断る。Locator は自分の側で待つが、
     MCP からの呼び出しも同じに守るため。``wait=False`` で積んだ処理は、実行するときにも
     呼ぶ（前に積んだ処理が ``exec()`` のダイアログを開いていることがある）。
     満たしていれば None。
@@ -162,7 +162,7 @@ def actionability(widget: Any) -> dict[str, bool]:
 
 
 def covered_point(target: QWidget, pos: Any) -> dict | None:
-    """``target`` の ``pos`` を人が押したら、別の widget に当たるか（#33）。
+    """``target`` の ``pos`` を人が押したら、別の widget に当たるか。
 
     当たるなら ``point_covered`` の失敗（覆っている widget の要約付き）、当たらなければ
     None。その点で一番上にある widget は ``QApplication.widgetAt()`` で見る（別の窓が
@@ -259,12 +259,12 @@ def disabled_row(view: QAbstractItemView, index: Any) -> dict | None:
 
 
 def item_refused(widget: Any, error: str, message: str) -> dict:
-    """人には選べない項目・タブ（無効・隠れている）。待てば直る（D2.5）。"""
+    """人には選べない項目・タブ（無効・隠れている）。待てば直る。"""
     return failure(error, message, widget=widget_summary(widget))
 
 
 def _widget_is_writable(widget: Any) -> bool:
-    """`fill()` 系操作で値を書き込めるかを判定（ADR-0002 Roadmap "editable"）。
+    """`fill()` 系操作で値を書き込めるかを判定。
 
     ``isReadOnly()`` を持つ widget（QLineEdit / QTextEdit / QPlainTextEdit /
     QSpinBox / QDoubleSpinBox / QDateTimeEdit 等）は ``not isReadOnly()`` を
@@ -276,7 +276,7 @@ def _widget_is_writable(widget: Any) -> bool:
 
     False なら値の操作は ``widget_readonly`` で断る。Qt の setter（``setText`` /
     ``setValue``）は readOnly の欄にも値を入れる（no-op ではない）ので、人が打てない欄は
-    こちらで断る。``set_value`` も同じ（ADR-0007 D5）。
+    こちらで断る。``set_value`` も同じ。
     """
     if hasattr(widget, "isReadOnly"):
         try:

@@ -1,4 +1,4 @@
-"""HubState：つなぎ直した QGIS が instance_id を引き継ぐ条件（ADR-0005 D2）。"""
+"""HubState：つなぎ直した QGIS が instance_id を引き継ぐ条件。"""
 
 from __future__ import annotations
 

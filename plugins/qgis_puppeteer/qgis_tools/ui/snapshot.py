@@ -47,7 +47,7 @@ def snapshot_ui(
               drop-down, ...). A ``QMenu`` also carries ``menu_items``: one node
               per visible action (``text`` / ``enabled`` / ``checkable`` /
               ``checked`` / ``separator`` / ``submenu``), selectable with
-              ``scope="popup"`` (#22).
+              ``scope="popup"``.
             - visible_dialogs: Other visible top-level QDialog instances.
             - active_window: The currently focused top-level widget class/title.
             - main_window: QGIS main window tree (only if include_main_window).
@@ -115,7 +115,7 @@ def snapshot_ui(
         if isinstance(active_popup, QMenu):
             popup_node["menu_items"] = menu_items(active_popup)
             # メニューの windowTitle はふつう空。題名（dialog handler の predicate の
-            # title と同じもの）を出す（#27）
+            # title と同じもの）を出す
             if not popup_node.get("title") and active_popup.title():
                 popup_node["title"] = active_popup.title()
         result["active_popup"] = popup_node

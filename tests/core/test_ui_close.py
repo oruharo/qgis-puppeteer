@@ -1,4 +1,4 @@
-"""窓を × と同じく閉じる（#34）。
+"""窓を × と同じく閉じる。
 
 実 Qt widget を作るので、``qgis.PyQt`` が import できる環境（QGIS の Python、
 ``scripts/qt_tests.py``）でだけ走る。無ければ全件 skip。

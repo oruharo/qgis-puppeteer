@@ -159,7 +159,7 @@ class _AsyncFakeWorker:
                 if data["type"] != "request" or self.silent:
                     continue
                 # command / params / caller_role を echo して検証可能にする
-                # （caller_role は Hub が注入するフィールド、ADR-0001 §12.9）
+                # （caller_role は Hub が注入するフィールド）
                 await self._ws.send(
                     json.dumps(
                         {
@@ -235,7 +235,7 @@ class TestHubClientIntegration:
                             "command": "qgis_ping",
                             "params": {"foo": "bar"},
                             "worker_label": "solo",
-                            # ADR-0001 §12.7: Hub が呼び出し元 role を付与する
+                            # Hub が呼び出し元 role を付与する
                             "caller_role": "automation_client",
                             "timeout_ms": 5_000,
                         }
@@ -270,7 +270,7 @@ class TestHubClientIntegration:
             _run(inner())
 
     def test_rejected_registration_is_reported_via_real_hub(self) -> None:
-        """#13: Hub が断った登録を、起動した側が待たずに知る。"""
+        """Hub が断った登録を、起動した側が待たずに知る。"""
         port = _get_free_port()
         with _hub_subprocess(port):
 
@@ -301,7 +301,7 @@ class TestHubClientIntegration:
             _run(inner())
 
     def test_abandoned_launch_is_refused_via_real_hub(self) -> None:
-        """#16: 起こした側が待つのをやめた token の登録は、理由付きで断られる。"""
+        """起こした側が待つのをやめた token の登録は、理由付きで断られる。"""
         port = _get_free_port()
         with _hub_subprocess(port):
 
@@ -435,7 +435,7 @@ class TestHubClientIntegration:
             _run(inner())
 
     def test_bad_origin_rejected_by_real_hub(self) -> None:
-        """ADR-0001 §9.2：Origin が許可集合外ならハンドシェイクで拒否される。"""
+        """Origin が許可集合外ならハンドシェイクで拒否される。"""
         port = _get_free_port()
         with _hub_subprocess(port):
 
@@ -603,7 +603,7 @@ class TestHandshakeIntegration:
 
 
 # ============================================================
-# caller_role 伝達の統合テスト（ADR-0001 §12.9）
+# caller_role 伝達の統合テスト
 # ============================================================
 
 
@@ -660,7 +660,7 @@ class TestCallerRoleIntegration:
         """Client が request payload に caller_role を含めても Hub が上書きする。
 
         Client 側の自己申告は信用せず、register 時の role を Hub が常に上書きする
-        のがセキュリティ境界（ADR-0001 §12.9）。これが破れると、McpGateway 接続で
+        のがセキュリティ境界。これが破れると、McpGateway 接続で
         あっても payload に `caller_role=automation_client` を入れれば `test.*`
         handler にアクセスできる権限昇格経路が成立してしまう。
         """

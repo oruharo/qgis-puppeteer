@@ -1,8 +1,8 @@
-"""読み取り・確かめ・操作が、同じ 1 つの探し方で同じ部品に当たること（ADR-0009 D1）。
+"""読み取り・確かめ・操作が、同じ 1 つの探し方で同じ部品に当たること。
 
 Locator と ``expect`` から、Worker の関数を通して、本物の Qt の部品まで動かす（間の通信だけ
-省く）。見出しの番号は ADR-0009 の不具合の表。``qgis.PyQt`` が import できる環境
-（``scripts/qt_tests.py``）でだけ走る。無ければ全件 skip。
+省く）。``qgis.PyQt`` が import できる環境（``scripts/qt_tests.py``）でだけ走る。
+無ければ全件 skip。
 """
 
 from __future__ import annotations
@@ -105,7 +105,7 @@ def _panel(parent: Any, name: str, text: str) -> Any:
 # ------------------------------------------------------------
 
 
-def test_h3_index_counts_the_same_way_for_reading_and_clicking(qgis: Any, window: Any) -> None:
+def test_index_counts_the_same_way_for_reading_and_clicking(qgis: Any, window: Any) -> None:
     host = window("host")
     pressed: list[str] = []
     for text in ("hidden", "first", "second"):
@@ -120,7 +120,7 @@ def test_h3_index_counts_the_same_way_for_reading_and_clicking(qgis: Any, window
     expect(target, timeout_s=0).to_have_text("first")
 
 
-def test_h7_a_deep_widget_is_read(qgis: Any, window: Any) -> None:
+def test_a_deep_widget_is_read(qgis: Any, window: Any) -> None:
     parent = window("host")
     for _ in range(12):
         parent = _add(parent, QtWidgets.QFrame(), "")
@@ -134,7 +134,7 @@ def test_h7_a_deep_widget_is_read(qgis: Any, window: Any) -> None:
     assert qgis.wait_for_widget({"object_name": "deep"}, timeout_s=0)["text"] == "found"
 
 
-def test_m16_a_file_field_is_read(qgis: Any, window: Any) -> None:
+def test_a_file_field_is_read(qgis: Any, window: Any) -> None:
     gui = pytest.importorskip("qgis.gui")
     _add(window("host"), gui.QgsFileWidget(), "file").setFilePath("C:/data/roads.gpkg")
 
@@ -175,7 +175,7 @@ def test_numbers_choices_and_rows_are_read(qgis: Any, window: Any) -> None:
     expect(at("rows"), timeout_s=0).to_have_row_count(150)
 
 
-def test_a2_the_window_named_in_the_selector_is_the_one_read(qgis: Any, window: Any) -> None:
+def test_the_window_named_in_the_selector_is_the_one_read(qgis: Any, window: Any) -> None:
     for name in ("one", "two"):
         _add(window(name), QtWidgets.QLabel(f"in {name}"), "status")
 
@@ -184,7 +184,7 @@ def test_a2_the_window_named_in_the_selector_is_the_one_read(qgis: Any, window: 
     expect(status, timeout_s=0).to_have_text("in one")
 
 
-def test_b26_a_window_that_is_not_a_dialog_is_read(qgis: Any, window: Any) -> None:
+def test_a_window_that_is_not_a_dialog_is_read(qgis: Any, window: Any) -> None:
     _add(window("tool", QtWidgets.QWidget), QtWidgets.QLabel("ready"), "status")
 
     status = qgis.locator({"scope": "any", "object_name": "status"})
@@ -199,7 +199,7 @@ def test_b26_a_window_that_is_not_a_dialog_is_read(qgis: Any, window: Any) -> No
 # ------------------------------------------------------------
 
 
-def test_b22_a_child_of_an_ambiguous_parent_is_not_called_hidden(qgis: Any, window: Any) -> None:
+def test_a_child_of_an_ambiguous_parent_is_not_called_hidden(qgis: Any, window: Any) -> None:
     host = window("host")
     _panel(host, "panel", "a")
     _panel(host, "panel", "b")
@@ -213,7 +213,7 @@ def test_b22_a_child_of_an_ambiguous_parent_is_not_called_hidden(qgis: Any, wind
         expect(inside, timeout_s=0).to_have_count(0)
 
 
-def test_b23_an_ambiguous_window_is_not_counted(qgis: Any, window: Any) -> None:
+def test_an_ambiguous_window_is_not_counted(qgis: Any, window: Any) -> None:
     host = window("host")
     for _ in range(3):
         _panel(host, "panel", "x")
@@ -224,7 +224,7 @@ def test_b23_an_ambiguous_window_is_not_counted(qgis: Any, window: Any) -> None:
     assert "3 widgets" in str(error.value)
 
 
-def test_b24_b33_an_ambiguous_widget_is_not_called_absent(qgis: Any, window: Any) -> None:
+def test_an_ambiguous_widget_is_not_called_absent(qgis: Any, window: Any) -> None:
     host = window("host")
     for _ in range(2):
         _add(host, QtWidgets.QLabel("x"), "twin")
@@ -251,9 +251,7 @@ def test_an_ambiguity_that_passes_is_waited_out(qgis: Any, window: Any) -> None:
     expect(status, timeout_s=5, poll_interval_s=0.01).to_have_text("new")
 
 
-def test_b25_a_widget_without_the_value_does_not_pass_a_negated_check(
-    qgis: Any, window: Any
-) -> None:
+def test_a_widget_without_the_value_does_not_pass_a_negated_check(qgis: Any, window: Any) -> None:
     _add(window("host"), QtWidgets.QPushButton("Go"), "go")
     go = qgis.locator({"root_object_name": "host", "object_name": "go"})
     for check in (
@@ -316,7 +314,7 @@ def test_several_hidden_matches_are_hidden_but_cannot_be_used(qgis: Any, window:
         gone.click()
 
 
-def test_b29_a_closed_window_with_the_same_name_is_not_used(qgis: Any, window: Any) -> None:
+def test_a_closed_window_with_the_same_name_is_not_used(qgis: Any, window: Any) -> None:
     pressed: list[str] = []
     for text, shown in (("old", False), ("new", True)):
         button = _add(window("form", shown=shown), QtWidgets.QPushButton(text), "ok")

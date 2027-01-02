@@ -1,6 +1,6 @@
 """selector の書き方と、部品が当たるかの判定（Qt 非依存）。
 
-画面を探すのは ``qgis_tools.ui.find_widget`` だけ（ADR-0009 D1）。ここは、その判定と、
+画面を探すのは ``qgis_tools.ui.find_widget`` だけ。ここは、その判定と、
 書き間違いを探す前に見つけるところ。
 
 ## 公開 API
@@ -24,10 +24,10 @@ dict で以下のキーを持つ（無いものは None / 欠落で OK）:
 - ``role``: Qt のアクセシビリティの役割の名前 (str | None)。Worker 側の
   ``qgis_tools/widget_role.py`` が決める
 - ``menu_item``: 開いているメニューの項目なら True。``text`` を
-  :func:`label_forms` で比べる（``"Copy"`` で ``"&Copy"`` に当たる、#22）
-- ``is_window``: ``QWidget.isWindow()``（selector の ``window``、#38）
+  :func:`label_forms` で比べる（``"Copy"`` で ``"&Copy"`` に当たる）
+- ``is_window``: ``QWidget.isWindow()``（selector の ``window``）
 - ``class_lineage``: Qt のメタオブジェクトのクラス名を、自分から基底へ並べたもの
-  （selector の ``class_inherits``。``QObject.inherits()`` と同じ判定、#38）
+  （selector の ``class_inherits``。``QObject.inherits()`` と同じ判定）
 
 """
 
@@ -39,10 +39,10 @@ from typing import Any
 # 日本語などの Qt が付ける「いいえ(&N)」のようなニーモニックの括弧
 _MNEMONIC_SUFFIX_RE = re.compile(r"\s*\(&.\)$")
 
-# Qt のオブジェクトそのものを見て決める selector のキー（#38）
+# Qt のオブジェクトそのものを見て決める selector のキー
 LIVE_ONLY_KEYS = ("window", "class_inherits")
 
-# scope="modal_stack[N]"（ADR-0002 §8.4 入れ子 modal）。N は負も可
+# scope="modal_stack[N]"（入れ子のモーダルの N 番目）。N は負も可
 MODAL_STACK_RE = re.compile(r"^modal_stack\[(-?\d+)\]$")
 
 _SCOPES = ("modal", "active_window", "popup", "any")
@@ -219,7 +219,7 @@ def record_matches_selector(record: dict[str, Any], selector: dict[str, Any]) ->
     role = selector.get("role")
     if role is not None and record.get("role") != role:
         return False
-    # ADR-0002 §8.2 拡張: 部分一致 / 正規表現 / 任意属性
+    # 部分一致 / 正規表現 / 任意属性
     text_contains = selector.get("text_contains")
     if text_contains is not None:
         rec_text = record.get("text")

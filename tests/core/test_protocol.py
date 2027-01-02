@@ -1,6 +1,5 @@
 """qgis_puppeteer.protocol のユニットテスト。
 
-ADR-0001 §3 のプロトコル仕様を満たすかを検証する。
 エンコード → デコード のラウンドトリップと、
 不正入力に対するエラー検出を中心にカバーする。
 """
@@ -121,7 +120,7 @@ class TestRoundTrip:
         assert decode_message(encode_message(msg)) == msg
 
     def test_request_roundtrip_with_caller_role(self) -> None:
-        """Hub が付与した caller_role がデコード往復で保持される（ADR-0001 §12.7）。"""
+        """Hub が付与した caller_role がデコード往復で保持される。"""
         msg = Request(
             id="uuid-cr",
             command="test.reset_db",
@@ -215,7 +214,7 @@ class TestRoundTrip:
         assert msg.instances[0].last_seen_ago is None
 
     def test_rejected_registrations_round_trip(self) -> None:
-        """#13: 断った登録は include_rejected で頼んだときに rejected に載る。"""
+        """断った登録は include_rejected で頼んだときに rejected に載る。"""
         req = ListInstancesRequest(id="uuid-13c", include_rejected=True)
         assert decode_message(encode_message(req)) == req
         msg = ListInstancesResponse(
@@ -234,7 +233,7 @@ class TestRoundTrip:
         assert decode_message(encode_message(msg)) == msg
 
     def test_source_fingerprint_round_trip(self) -> None:
-        """#17: Worker の指紋は登録で送られ、一覧で返る。旧形式では None。"""
+        """Worker の指紋は登録で送られ、一覧で返る。項目が無ければ None。"""
         reg = RegisterRequest(id="r", role=Role.WORKER, pid=1, label="A", source_fingerprint="ab12")
         assert decode_message(encode_message(reg)) == reg
         resp = ListInstancesResponse(
@@ -329,7 +328,7 @@ class TestRoundTrip:
 
 
 class TestWireFormat:
-    """エンコードされた JSON が ADR-0001 §3 の形式に一致するか。"""
+    """エンコードされた JSON の項目名と値の形。"""
 
     def test_encoded_register_includes_type_and_role_as_string(self) -> None:
         msg = RegisterRequest(id="uuid-1", role=Role.WORKER, pid=1, label="A")
@@ -356,7 +355,7 @@ class TestWireFormat:
         assert encoded["error"]["code"] == "instance_not_found"
 
     def test_protocol_version_is_two(self) -> None:
-        """版 2 で挨拶（hello と proof）が要るようになった。版 1 とは互換を取らない。"""
+        """版 1 には挨拶（hello と proof）が無いので、互換を取らない。"""
         assert PROTOCOL_VERSION == 2
         assert PROTOCOL_VERSION in SUPPORTED_PROTOCOL
         assert 1 not in SUPPORTED_PROTOCOL

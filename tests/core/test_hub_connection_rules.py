@@ -325,7 +325,7 @@ class TestDisconnecting:
         assert reply["error"]["code"] == "instance_lost"
         assert "may have run" in reply["error"]["message"]
 
-        # まだ送っていないものは今までどおり
+        # 届け先が無ければ送っていないので、「QGIS が無い」と返す
         client.send(Request(id="q2", command="x", instance="nobody"))
         assert client.last()["error"]["code"] == "instance_not_found"
 

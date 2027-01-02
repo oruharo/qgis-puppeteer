@@ -5,7 +5,7 @@ This module implements a 3-tier permission system:
 - Level 1: Session permission (allowed for current session only)
 - Level 2: Confirmation required (ask every time)
 
-ADR-0002 §9: `QPUPPETEER_TRUSTED_MODE=1` が設定されている場合は
+`QPUPPETEER_TRUSTED_MODE=1` が設定されている場合は
 `check_permission` が常に `"whitelist"` を返す（E2E テスト用）。
 `QPUPPETEER_ALLOW_TEST_HANDLERS` とは役割分離されており、
 本 env は execute_python の permission bypass のみを制御する。
@@ -28,8 +28,8 @@ logger = logging.getLogger("qgis_puppeteer.permission_manager")
 
 PermissionLevel = Literal["whitelist", "session", "confirm"]
 
-# 信頼モード env（ADR-0002 §9）。`QPUPPETEER_ALLOW_TEST_HANDLERS`（§12.7）
-# とは別系統で、execute_python の confirm フロー bypass のみを制御する。
+# 信頼モード env。`QPUPPETEER_ALLOW_TEST_HANDLERS` とは別系統で、
+# execute_python の confirm フロー bypass のみを制御する。
 ENV_TRUSTED_MODE = "QPUPPETEER_TRUSTED_MODE"
 
 _REPLACE_ATTEMPTS = 10
@@ -104,7 +104,7 @@ class PermissionManager:
         self._load_error: str | None = None
         self.whitelist: set[str] = self._load_whitelist()
         self.session_allowed: set[str] = set()
-        # 信頼モード（ADR-0002 §9）：初期化時点の env を見て固定。
+        # 信頼モード：初期化時点の env を見て固定。
         # 途中で env を書き換えても影響しない（プロセス起動時に決まる）。
         self._trusted_mode: bool = _read_trusted_mode()
         if self._trusted_mode:
@@ -186,7 +186,7 @@ class PermissionManager:
         Returns:
             Permission level: "whitelist", "session", or "confirm"
         """
-        # 信頼モード（ADR-0002 §9）は全コードを whitelist 扱いで即実行。
+        # 信頼モードは全コードを whitelist 扱いで即実行。
         # pytest の E2E fixture で subprocess 限定で付与される想定。
         if self._trusted_mode:
             return "whitelist"

@@ -117,8 +117,8 @@ async def with_client(
     残る。そのとき client は送る前に `RequestNotSentError` を投げるので、
     その接続を捨ててつなぎ直し、``op`` をもう 1 度走らせる。worker コマンド
     だけでなく `qgis_list_instances` / `qgis_use_instance` / `qgis_wait_ready`
-    も同じ経路を通す — Hub を入れ替えた直後に「list は通るのに use_instance は
-    落ちる」のは、どのツールが先に stale socket を踏むかの運だった。
+    も同じ経路を通す。通さないツールがあると、Hub を入れ替えた直後に、そのツールだけが
+    切れた接続を使って落ちる。
 
     送ったあとの失敗（応答待ちの時間切れ、切断、想定外の例外）は送り直さない。
     クリックや Python の実行が QGIS で 2 回走ってしまう。「実行されたかもしれない」
@@ -194,7 +194,7 @@ def _guard_tool(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[An
     載せた `gateway_internal_error` の JSON に落とす。そのままにすると、呼び出しの
     失敗ではなく通信の error になり、呼んだモデルには理由が見えない。
 
-    全ツールがここを通るので、操作記録（#8）もここで 1 か所で取る。
+    全ツールがここを通るので、操作記録もここで 1 か所で取る。
     `qgis_list_instances` のように Worker を呼ばないツールも漏れない。取り消された
     呼び出しも、QGIS で実行されたかもしれないので残す。
     """

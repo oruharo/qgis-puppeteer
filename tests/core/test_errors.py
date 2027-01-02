@@ -1,4 +1,4 @@
-"""失敗の形とコードの一覧（ADR-0009 D3）。"""
+"""失敗の形とコードの一覧。"""
 
 from __future__ import annotations
 

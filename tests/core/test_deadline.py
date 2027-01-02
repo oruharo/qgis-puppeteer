@@ -1,4 +1,4 @@
-"""QGIS の答えを待つときの決まり（ADR-0009 D4）。"""
+"""QGIS の答えを待つときの決まり。"""
 
 from __future__ import annotations
 

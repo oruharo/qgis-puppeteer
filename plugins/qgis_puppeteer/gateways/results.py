@@ -35,7 +35,7 @@ _ERROR_CODE = re.compile(r"[a-z][a-z0-9_]*")
 
 
 def failure_result(command: str, result: Any) -> CallToolResult | None:
-    """Worker の ``success: False`` を tool error にする（#23）。失敗でなければ None。
+    """Worker の ``success: False`` を tool error にする。失敗でなければ None。
 
     そのまま普通の結果として返すと、できていないのに成功したように見え、操作記録でも
     失敗が分からない。本文は他の tool error と同じ

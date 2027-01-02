@@ -43,7 +43,7 @@ def test_the_signal_selector(command: str) -> None:
     assert (result["success"], result["error"]) == (False, "invalid_selector")
     assert result["message"] == MISTAKE["message"]
 
-    # 「今は無い」は、これまでと同じ形
+    # 「今は無い」は失敗ではなく、matched: false だけを返す
     with fake_qgis({"ui": _ui(ABSENT)}):
         result = handlers.build_test_handlers()[command](params)
     assert result["matched"] is False

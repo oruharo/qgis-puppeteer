@@ -18,7 +18,7 @@ from qgis_puppeteer.qgis_tools.ui.widget import widget_summary
 
 
 def close_widget(selector: dict, iface: Any = None, *, wait: bool = True) -> dict:
-    """selector の widget の窓を、人が × を押したときと同じく閉じる（#34）。
+    """selector の widget の窓を、人が × を押したときと同じく閉じる。
 
     ドック（``QDockWidget``）と ``QMdiSubWindow`` を指したときは、それ自身を閉じる
     （メインウィンドウに付いていても × がある）。ほかは窓（``widget.window()``）を閉じる。
@@ -116,7 +116,7 @@ def _take_click_focus(widget: QWidget) -> None:
 
 
 class WindowActivationUnavailable(RuntimeError):
-    """この Qt では、窓を Qt の中でアクティブにする道が無い（ADR-0007 D8）。"""
+    """この Qt では、窓を Qt の中でアクティブにする道が無い。"""
 
 
 def activate_window(widget: QWidget) -> QWidget:
@@ -147,7 +147,7 @@ def _set_active_window(window: QWidget | None) -> None:
 
 @contextmanager
 def acting_as_a_person(widget: QWidget, *, restore: bool) -> Iterator[dict]:
-    """人の道で操作する間、``widget`` の窓を Qt の中でアクティブにする（ADR-0007 D8）。
+    """人の道で操作する間、``widget`` の窓を Qt の中でアクティブにする。
 
     ``restore=True`` は、フォーカスを残さない操作（``fill`` / ``select`` / ``check`` など）
     のため。操作の前の Qt の中のアクティブな窓と、そのフォーカスのある部品を覚えておき、

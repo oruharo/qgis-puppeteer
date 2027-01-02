@@ -1,4 +1,4 @@
-"""``QgsFileWidget`` にパスを入れる（#25）。
+"""``QgsFileWidget`` にパスを入れる。
 
 ``QgsFileWidget`` は ``qgis.gui`` の部品で、``QgsApplication`` が要るので、
 ``tests._qgis_child.run_in_qgis`` で QGIS の Python の子プロセスの中で確かめる。
@@ -58,7 +58,7 @@ RESULT["open"] = set_value(sel("open"), "/data/trace.gpkg")
 RESULT["open_prior"] = set_value(sel("open"), "/data/other.gpkg")["prior_value"]
 RESULT["list_refused"] = set_value(sel("many"), ["a", "b"])
 RESULT["number_refused"] = set_value(sel("open"), 5)
-# 人の道：中の入力欄に打つ（ADR-0007 D3）
+# 人の道：中の入力欄に打つ
 changed = []
 widgets["save"].fileChanged.connect(changed.append)
 RESULT["fill"] = fill(sel("save"), "C:/typed/a.pdf")

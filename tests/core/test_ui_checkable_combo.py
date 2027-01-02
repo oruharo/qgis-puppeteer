@@ -1,4 +1,4 @@
-"""QGIS の ``QgsCheckableComboBox`` には ``select`` の人の道が無い（ADR-0007 D3）。
+"""QGIS の ``QgsCheckableComboBox`` には ``select`` の人の道が無い。
 
 一覧に Return しても今の項目が変わるだけでチェックは変わらないので、黙って違うことを
 せず ``no_user_path`` で断り、前提を入れるなら ``set_value`` を勧める。

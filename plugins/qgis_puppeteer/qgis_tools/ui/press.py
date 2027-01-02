@@ -59,15 +59,15 @@ def click_widget(
     Args:
         selector: See ``find_widget`` for selector syntax.
         iface: Unused; kept for handler signature consistency.
-        wait: False なら、click を Qt のイベントループに積んですぐ返す（#21）。
+        wait: False なら、click を Qt のイベントループに積んですぐ返す。
             押すと ``exec()`` の確認を出すボタン用。widget の解決と「押せるか」は
             その場で確かめ、click の中で出た失敗は recent_exceptions に残る。
-        kind: ``"left"``（既定）/ ``"double"`` / ``"right"``（#24）。既定の左クリックは
+        kind: ``"left"``（既定）/ ``"double"`` / ``"right"``。既定の左クリックは
             ``click()`` / ``trigger()`` で押す。コンボは一覧を開く（``showPopup()``。項目を
-            選ぶのは ``select``、ADR-0007 D7）。メニューを持つ ``QAction`` は、載っている
+            選ぶのは ``select``）。メニューを持つ ``QAction`` は、載っている
             メニューバーなどのその位置を押して開く（:func:`_open_action_menu`）。
             ``click()`` を持たない部品は、人と同じく中心へのマウスで押す（押す点の重なりも
-            確かめる、D6）。それ以外（と ``cell`` 付き）も Qt のマウスのイベントで押す。
+            確かめる）。それ以外（と ``cell`` 付き）も Qt のマウスのイベントで押す。
             送る先は :func:`mouse_press`。
             ``"right"`` は ``QContextMenuEvent`` も送るので、``customContextMenuRequested``
             が出る。
@@ -116,7 +116,7 @@ def click_widget(
         combo = widget
 
         def open_list() -> None:
-            # 部品自身の呼び出しに揃えて一覧を開く（D7）。開くのは待たない（メニューと同じく
+            # 部品自身の呼び出しに揃えて一覧を開く。開くのは待たない（メニューと同じく
             # scope="popup" の auto-wait が待つ）。開くのが目的なのでアニメーションも止めない
             reveal(combo)
             focus_like_a_click(combo)
@@ -126,7 +126,7 @@ def click_widget(
     elif isinstance(widget, QAction):
         menu = _menu_showing(widget)
         if menu is not None:
-            # 開いているポップアップの項目は、メニューから選ぶ（#22）。trigger() では
+            # 開いているポップアップの項目は、メニューから選ぶ。trigger() では
             # `QMenu.exec()` がその項目を返さないので、選んだ項目で分岐する処理が進まない
             def choose_item() -> None:
                 activate_menu_action(menu, widget)
@@ -145,7 +145,7 @@ def click_widget(
     elif callable(click):
         press = click
     elif isinstance(widget, QWidget):
-        # click() を持たない独自の部品も、人は押せる。中心へのマウスで押す（D6）
+        # click() を持たない独自の部品も、人は押せる。中心へのマウスで押す
         press = mouse_press(widget, "left", None, result)
         if isinstance(press, dict):
             return press
@@ -166,7 +166,7 @@ def click_widget(
         result.update(outcome)
     active = real(QApplication.activeWindow())
     if isinstance(widget, QWidget) and active is not None:
-        # 人の道は Qt の中のアクティブな窓を替え、click は戻さない（ADR-0007 D8）。
+        # 人の道は Qt の中のアクティブな窓を替え、click は戻さない。
         # scope="active_window" の指す先が記録から分かるように残す
         result["active_window"] = {**widget_summary(active), "title": active.windowTitle()}
     return result
@@ -199,7 +199,7 @@ def _opens_menu_at_once(button: QToolButton) -> bool:
 def mouse_press(
     widget: Any, kind: str, cell: Any, result: dict, *, through: bool = True
 ) -> Callable[[], dict] | dict:
-    """Qt のマウスのイベントで押す処理を作る（#24）。押せないときは失敗の dict を返す。
+    """Qt のマウスのイベントで押す処理を作る。押せないときは失敗の dict を返す。
 
     人が画面のその点を押したときと同じ部品に送る：
 
@@ -427,7 +427,7 @@ def _without_effect(effect: Any) -> Iterator[None]:
 
 
 def reveal(widget: QWidget, pos: Any = None) -> None:
-    """``QScrollArea`` の中で画面の外なら、見える所まで出す（ADR-0007 D2.3）。
+    """``QScrollArea`` の中で画面の外なら、見える所まで出す。
 
     ``pos`` は、大きな部品のどこを押すか（``widget`` の座標）。入れ子の ``QScrollArea`` は
     内側から順に動かす。スクロールで出せないものはそのままで、押す前の確かめが断る。
@@ -499,7 +499,7 @@ def _menu_showing(action: Any) -> QMenu | None:
 
 
 def activate_menu_action(menu: QMenu, action: QAction) -> None:
-    """開いているメニューで ``action`` を選ぶ（人が選んだのと同じ形で、#22）。
+    """開いているメニューで ``action`` を選ぶ（人が選んだのと同じ形で）。
 
     ``action.trigger()`` では、メニューを ``exec()`` で出した側に、選ばれた項目が
     返らない。項目をメニューの今の項目にして Return を送ると、``exec()`` がその

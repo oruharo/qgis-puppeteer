@@ -1,4 +1,4 @@
-"""snapshot_ui / collect_candidates の二重カウント回帰テスト（ADR-0002 §8.1）。
+"""snapshot_ui / collect_candidates の二重カウント回帰テスト。
 
 parent=mainWindow で show() した modeless dialog は
   - visible_dialogs（top-level QDialog なので ``topLevelWidgets`` に出る）

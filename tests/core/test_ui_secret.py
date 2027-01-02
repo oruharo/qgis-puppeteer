@@ -1,4 +1,4 @@
-"""パスワード欄の文字を外に出さない（#10）。
+"""パスワード欄の文字を外に出さない。
 
 実 Qt widget を作るので、``qgis.PyQt`` が import できる環境（QGIS の Python、
 ``scripts/qt_tests.py``）でだけ走る。無ければ全件 skip。

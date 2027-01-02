@@ -1,4 +1,4 @@
-"""`qgis_render_map` を本物の QGIS で描画して確かめる（#6）。
+"""`qgis_render_map` を本物の QGIS で描画して確かめる。
 
 QGIS の Python でしか走らない（`scripts/qt_tests.py`）。venv と CI では skip。
 QgsApplication は子プロセスで立てる（`_qgis_child` 参照）。
@@ -109,7 +109,7 @@ def test_size_and_dpi_are_what_was_asked(renders: dict[str, Any]) -> None:
 
 
 def test_the_map_is_actually_drawn(renders: dict[str, Any]) -> None:
-    """以前の headless 撮影は透明な画像を保存していた（#7）。中身があること。"""
+    """headless でも、透明な画像ではなく、地図が描かれる。"""
     assert renders["a"]["center_rgba"] == "0xffff0000"  # 赤いポリゴンの中
     assert renders["a"]["corner_rgba"] == "0xffffffff"  # 背景
 

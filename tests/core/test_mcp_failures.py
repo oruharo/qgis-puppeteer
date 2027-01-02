@@ -206,7 +206,7 @@ def test_a_result_that_was_too_large_is_not_to_be_asked_for_again() -> None:
 
 
 def test_an_unknown_argument_is_refused_with_the_known_names() -> None:
-    """右クリックのつもりの ``button`` を捨てると、左クリックして成功と返していた。"""
+    """右クリックのつもりの ``button`` を捨てると、左クリックして成功と返してしまう。"""
     result, client = _call(
         "qgis_click_widget", {"success": True}, selector={"object_name": "b"}, button="right"
     )

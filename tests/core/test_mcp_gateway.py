@@ -109,7 +109,7 @@ class TestMcpGatewayListInstances:
         assert instances[0]["state"] == "active"
         assert "last_seen_ago" in instances[0]
         assert instances[0]["instance_id"] == "worker-alpha-1111"
-        # #17: プラグインの指紋の欄がある（この偽の Hub は返さないので null）
+        # プラグインの指紋の欄がある（この偽の Hub は返さないので null）
         assert "source_fingerprint" in instances[0]
 
     def test_a_plugin_of_another_version_is_pointed_out(self) -> None:
@@ -129,8 +129,7 @@ class TestMcpGatewayListInstances:
     def test_discovery_tools_reconnect_after_the_hub_connection_went_stale(self) -> None:
         """Hub を入れ替えた直後でも list_instances / use_instance が張り直して通る。
 
-        以前は worker コマンド（_call）だけが stale 再接続を持っていて、discovery
-        系は cached client の死んだ socket をそのまま踏んで落ちていた。
+        Worker へ送らないツールも、切れた接続を覚えたままにしない。
         """
 
         async def run() -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -177,10 +176,8 @@ class TestMcpGatewayListInstances:
     ) -> None:
         """想定外の例外は送り直さず、型付き JSON で返す。次の呼び出しは通る。
 
-        検証 3: Hub 入れ替え後に qgis_list_instances が本文の無い
-        "Error executing tool" で落ち、何度呼んでも回復しなかった。gateway の
-        stderr は呼び出し側から見えないので、例外を外へ漏らさない。要求が
-        届いたかどうか分からないので、同じ呼び出しの中では送り直さない。
+        gateway の stderr は呼び出し側から見えないので、例外を外へ漏らさない。
+        要求が届いたかどうか分からないので、同じ呼び出しの中では送り直さない。
         """
 
         async def run() -> tuple[dict[str, Any], int, list[dict[str, Any]]]:
@@ -350,9 +347,9 @@ class TestMcpGatewayListInstances:
         assert "may have run" in payload["error"]["message"]
 
     def test_exception_outside_with_client_is_still_structured(self, monkeypatch: Any) -> None:
-        """検証 4: `_with_client` の外で出た例外も本文なしにはしない。
+        """`with_client` の外で出た例外も本文なしにはしない。
 
-        _resolve_target は _with_client の手前で呼ばれる。ここが投げても
+        resolve_target は with_client の手前で呼ばれる。ここが投げても
         gateway_internal_error の JSON で返る（SDK の "Error executing tool" にしない）。
         """
         from qgis_puppeteer.gateways import calls
@@ -377,7 +374,7 @@ class TestMcpGatewayListInstances:
         assert payload["error"]["details"]["log"].endswith("gateway.log")
 
     def test_server_version_names_the_build(self) -> None:
-        """検証 6: 同じ 0.1.0 が続くので、git インストールなら commit を添える。"""
+        """版の番号だけではどの commit か分からないので、git インストールなら commit を添える。"""
         from qgis_puppeteer.gateways.mcp import _install_source, _server_version
 
         version, source = _install_source()
@@ -551,7 +548,7 @@ class TestMcpGatewayListInstances:
         assert payload["error"]["instances"][0]["state"] == "unresponsive"
 
     def test_wait_ready_reports_a_rejected_registration_at_once(self) -> None:
-        """#13: Hub が断った登録は待たずに理由付きで返す。"""
+        """Hub が断った登録は待たずに理由付きで返す。"""
 
         async def run() -> tuple[bool, dict[str, Any], float]:
             async with fake_hub_server() as (hub, hub_url):
@@ -744,7 +741,7 @@ class TestMcpGatewayStickyInstance:
 
 
 class TestMcpGatewayToolInventory:
-    """登録されているツール一覧が ADR-0001 §5 と一致すること。"""
+    """登録されているツール一覧が、ここに書いた一覧と一致すること。"""
 
     def test_expected_tools_registered(self) -> None:
         async def run() -> list[str]:
@@ -795,17 +792,17 @@ class TestMcpGatewayToolInventory:
             "qgis_read_rows",
             "qgis_inspect_widget",
             "qgis_wait_for",
-            # dialog handler（worker 側 handler の公開。user-guide が MCP ツールと明記）
+            # dialog handler
             "qgis_register_dialog_handler",
             "qgis_unregister_dialog_handler",
             "qgis_list_dialog_handlers",
             "qgis_clear_dialog_handlers",
-            # 操作の裏で起きたこと（#5 / #8）
+            # 操作の裏で起きたこと
             "qgis_get_recent_exceptions",
             "qgis_clear_recent_exceptions",
             "qgis_get_recent_messages",
             "qgis_clear_recent_messages",
-            # 操作記録（#8）
+            # 操作記録
             "qgis_record_start",
             "qgis_record_step",
             "qgis_record_stop",
@@ -814,7 +811,7 @@ class TestMcpGatewayToolInventory:
 
 
 class TestMcpGatewayRenderMap:
-    """`qgis_render_map`：描画した PNG を画像として添える（#6）。"""
+    """`qgis_render_map`：描画した PNG を画像として添える。"""
 
     @staticmethod
     def _call(result: dict[str, Any], **args: Any) -> tuple[CallToolResult, dict[str, Any]]:
@@ -866,7 +863,7 @@ class TestMcpGatewayRenderMap:
 
 
 class TestMcpGatewayWidgetFailures:
-    """#23: click / 値の設定の success: false は tool error になる。"""
+    """click / 値の設定の success: false は tool error になる。"""
 
     @staticmethod
     def _call(
@@ -906,7 +903,6 @@ class TestMcpGatewayWidgetFailures:
         assert seen == {"selector": {"object_name": "n"}, "value": 150}
 
     def test_commit_false_is_passed_and_blur_sends_the_selector(self) -> None:
-        """ADR-0007 D4"""
         _, seen = self._call(
             "qgis_fill",
             {"success": True, "value_after": "a"},
@@ -942,7 +938,6 @@ class TestMcpGatewayWidgetFailures:
         assert json.loads(_extract_text(result))["error"]["code"] == "widget_disabled"
 
     def test_kind_and_cell_are_passed(self) -> None:
-        """#24"""
         result, seen = self._call(
             "qgis_click_widget",
             {"success": True, "cell": {"row": 1, "column": 0}},
@@ -958,7 +953,6 @@ class TestMcpGatewayWidgetFailures:
         }
 
     def test_read_rows_passes_its_arguments(self) -> None:
-        """#36"""
         result, seen = self._call(
             "qgis_read_rows",
             {"success": True, "rows": [], "row_count": 0, "start": 0},
@@ -1018,7 +1012,7 @@ class TestMcpGatewayWidgetFailures:
         }
 
     def test_check_and_uncheck_send_no_value(self) -> None:
-        """ADR-0007 D1: check / uncheck は値を持たない。cell と wait は送る。"""
+        """check / uncheck は値を持たない。cell と wait は送る。"""
         for tool in ("qgis_check", "qgis_uncheck"):
             result, seen = self._call(
                 tool,
@@ -1056,7 +1050,6 @@ class TestMcpGatewayWidgetFailures:
         assert seen == {"selector": {"object_name": "t"}, "operation": "set_value"}
 
     def test_close_is_passed_with_wait(self) -> None:
-        """#34"""
         result, seen = self._call(
             "qgis_close_widget",
             {"success": True, "closed": True},
@@ -1502,7 +1495,7 @@ class TestMcpGatewayWorkerRecords:
 
 
 class TestMcpGatewayRecording:
-    """操作記録（#8）：全ツールが actions.jsonl と同じ形で記録されること。"""
+    """操作記録：全ツールが actions.jsonl と同じ形で記録されること。"""
 
     def test_the_target_is_the_one_at_the_start_of_the_call(
         self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
@@ -1920,14 +1913,14 @@ class TestMcpGatewayToolDescriptors:
             "qgis_uncheck",
             "qgis_set_value",
             "qgis_blur",  # 離れたときの editingFinished で何が走るかはアプリ次第
-            "qgis_close_widget",  # closeEvent で何が起きるかは窓次第（#34）
-            # 地図のマップツールが何をするかは呼び出し次第（#26）
+            "qgis_close_widget",  # closeEvent で何が起きるかは窓次第
+            # 地図のマップツールが何をするかは呼び出し次第
             "qgis_canvas_mouse",
             "qgis_press_key",
         }
 
     def test_only_set_value_is_idempotent_among_the_value_tools(self) -> None:
-        """ADR-0007 D1: 人の操作の段は同じ値でも毎回合図が出るので冪等でない。"""
+        """人の操作の段は同じ値でも毎回合図が出るので冪等でない。"""
         tools = {t.name: t for t in self._list_tools()}
         idempotent = {
             name
@@ -1966,7 +1959,7 @@ class TestMcpGatewayToolDescriptors:
         assert "point_covered" in (tools["qgis_click_widget"].description or "")
         assert "point_covered" in (tools["qgis_canvas_mouse"].description or "")
         assert "QgsFileWidget" in (tools["qgis_fill"].description or "")
-        # 状況作りの段は、アプリが反応しないことを説明の 1 行目で言い切る（ADR-0007 D1）
+        # 状況作りの段は、アプリが反応しないことを説明の 1 行目で言い切る
         first_line = (tools["qgis_set_value"].description or "").splitlines()[0]
         assert "反応しない" in first_line
         assert "ファイルダイアログ" in (tools["qgis_click_widget"].description or "")

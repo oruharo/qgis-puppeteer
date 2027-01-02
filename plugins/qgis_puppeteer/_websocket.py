@@ -1,7 +1,7 @@
 """標準ライブラリだけで書いた WebSocket のクライアント（RFC 6455）。
 
 Hub につなぐ側（``AutomationClient`` と ``hub_probe``）だけが使う。Hub と Worker は
-Qt の WebSocket を使う（ADR-0008 D2）。QGIS の Python に無いパッケージに頼らず、
+Qt の WebSocket を使う。QGIS の Python に無いパッケージに頼らず、
 QGIS プラグインの中の MCP gateway を動かすために持つ。
 
 相手はいつも Hub なので、要る分だけを持つ：文字とバイナリのメッセージ、分割、

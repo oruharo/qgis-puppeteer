@@ -150,7 +150,7 @@ def test_counting_by_title_label_or_placeholder_leaves_actions_out(dialog: Any) 
     assert _count(_sel(title="Delete?")) == 1
     for key in ("title", "label", "placeholder"):
         assert _count(_sel(**{key: "none"})) == 0
-    # QAction だと分かる指定なら、今まで通り数える
+    # QAction だと分かる指定なら数える
     assert _count(_sel(text="action 3")) == 1
     assert _count(_sel(**{"class": "QAction"})) == 5
 

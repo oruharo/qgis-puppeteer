@@ -337,7 +337,7 @@ class TestTyping:
 
 
 class TestModifiers:
-    """送ったキーの修飾キーを、Qt のグローバルな状態に残さない（B12）。"""
+    """送ったキーの修飾キーを、Qt のグローバルな状態に残さない。"""
 
     @pytest.fixture
     def canvas(self, world: Any) -> Any:
@@ -433,7 +433,7 @@ class TestModifiers:
 
 
 class TestShortcutsOfTheCanvas:
-    """QGIS が後ろにあっても、キャンバスへのショートカットが効くようにする（B19）。"""
+    """QGIS が後ろにあっても、キャンバスへのショートカットが効くようにする。"""
 
     @pytest.fixture
     def canvas(self, world: Any) -> Any:

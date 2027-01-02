@@ -65,7 +65,7 @@ class HubFileInfo:
     addresses: tuple[str, ...]
     # 挨拶の proof の鍵。通信には載せない
     token: str
-    # TLS の情報（ネットワークから受け付ける Hub だけ）。今は常に None
+    # TLS の情報（ネットワークから受け付ける Hub だけ。ほかは None）
     tls: dict[str, Any] | None = None
     pid: int | None = None
     package_version: str | None = None

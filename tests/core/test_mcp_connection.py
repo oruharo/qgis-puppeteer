@@ -1,6 +1,6 @@
 """MCP gateway が Hub への接続を 1 つだけ持ち、並行の呼び出しで正しく分け合うか。
 
-接続は偽物で、gateway の側（``GatewayContext`` と ``_with_client``）は本物。公式の SDK を
+接続は偽物で、gateway の側（``GatewayContext`` と ``with_client``）は本物。公式の SDK を
 使わないので、CI の Python 3.9 の job でも走る。
 """
 

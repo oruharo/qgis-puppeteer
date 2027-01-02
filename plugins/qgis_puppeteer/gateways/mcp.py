@@ -1,12 +1,12 @@
 """McpGateway — Claude Desktop 向け MCP サーバー。
 
-ADR-0001 §5, §7 に基づき、MCP プロトコル層を自動化層の内部プロトコル
-（WebSocket + JSON）にブリッジする。Claude Desktop は stdio で本モジュール
+MCP プロトコル層を自動化層の内部プロトコル（WebSocket + JSON）にブリッジする。
+Claude Desktop は stdio で本モジュール
 (`python -m qgis_puppeteer.gateways.mcp`、プラグインからは `_mcp_bootstrap.py`) を
 spawn する。
 
 ## 責務
-- `MCPServer`（`gateways/_mcp_server.py`。標準ライブラリだけで動く。ADR-0008）で
+- `MCPServer`（`gateways/_mcp_server.py`。標準ライブラリだけで動く）で
   `qgis-puppeteer` 用の MCP ツール群を公開する
 - 接続ごとに `AutomationClient` を 1 つ開き、呼び出しごとに `.call(...)` で
   Hub に転送する
@@ -223,7 +223,7 @@ def main() -> int:
         version or "?",
         source,
         Path(__file__).resolve().parent.parent,
-        source_fingerprint(),  # #17: qgis_list_instances の source_fingerprint と比べる
+        source_fingerprint(),  # qgis_list_instances の source_fingerprint と比べる
         os.getpid(),
         sys.version.split()[0],
     )

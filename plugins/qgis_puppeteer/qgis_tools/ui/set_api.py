@@ -137,7 +137,7 @@ def prepare_widget_value(widget: Any, value: Any) -> dict:  # noqa: C901 - widge
             return item_refused(widget, "item_disabled", f"tab {idx} is disabled")
         return {"apply": lambda: widget.setCurrentIndex(idx), "expected": idx, "index": idx}
     if isinstance(widget, QListWidget) and isinstance(value, str):
-        # 整数の 0 ではなく MatchFlag を渡す（PyQt は 0 を型で弾く、#23）
+        # 整数の 0 ではなく MatchFlag を渡す（PyQt は 0 を型で弾く）
         items = [i for i in widget.findItems(value, Qt.MatchFlag.MatchExactly) if not i.isHidden()]
         if not items:
             count = widget.count()
@@ -174,7 +174,7 @@ def prepare_widget_value(widget: Any, value: Any) -> dict:  # noqa: C901 - widge
         path = row_path(widget, index)
         # 行全体を選ぶ（QTableView.selectRow 相当）。setCurrentIndex だけだと
         # selectionBehavior によってはセル 1 つの選択になり、行の選択で動くホストの
-        # 処理が進まない（#24）
+        # 処理が進まない
         flags = (
             QItemSelectionModel.SelectionFlag.ClearAndSelect
             | QItemSelectionModel.SelectionFlag.Rows
@@ -190,7 +190,7 @@ def prepare_widget_value(widget: Any, value: Any) -> dict:  # noqa: C901 - widge
             expand_ancestors(widget, current)  # 人と同じく、畳まれた段を開いてから選ぶ
             widget.selectionModel().setCurrentIndex(current, flags)
 
-        # 一番上の段の行は今まで通り番号、子の行は上の段からの番号の list（read_value）
+        # 一番上の段の行は番号、子の行は上の段からの番号の list（read_value）
         prepared = {
             "apply": apply,
             "expected": path[0] if len(path) == 1 else path,
@@ -226,7 +226,7 @@ def same_number(widget: Any) -> Any:
     """スピンボックスの読み直しの比べ方。
 
     ``0.1 + 0.2`` のような計算の誤差は同じとみなす。欄の小数の桁で丸まった値
-    （2 桁の欄に 1.234）は、頼んだ値と違うので、これまでどおり失敗にする。
+    （2 桁の欄に 1.234）は、頼んだ値と違うので、失敗にする。
     """
     digits = widget.decimals() if isinstance(widget, QDoubleSpinBox) else 0
     slack = 10.0 ** -(digits + 3)
@@ -307,7 +307,7 @@ def prepare_cell_check(widget: Any, cell: Any, value: Any) -> dict:
 
 
 def _prepare_date_time(widget: Any, value: Any) -> dict:
-    """日付・時刻の欄。実際のクラスで形を決める（#23）。
+    """日付・時刻の欄。実際のクラスで形を決める。
 
     形の違う文字は、入れる前に ``invalid_value`` で断る（無効な値を入れると Qt は
     黙って無視する）。
@@ -339,7 +339,7 @@ def date_time_value(widget: Any, value: Any) -> tuple[Any, str]:
 
 
 def prepare_file_path(widget: Any, value: Any) -> dict:
-    """``QgsFileWidget`` にパスを入れる（#25）。
+    """``QgsFileWidget`` にパスを入れる。
 
     ``setFilePath()`` で入れ、読み直しは ``filePath()``。どちらも QGIS の公開 API
     なので、中の入力欄の作りには依存しない。まだ無いパスも入れる（保存先や出力先の

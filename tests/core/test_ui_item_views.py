@@ -1,4 +1,4 @@
-"""snapshot_ui がリスト・表・ツリーの中身を返す（#12）。
+"""snapshot_ui がリスト・表・ツリーの中身を返す。
 
 実 Qt widget を作るので、``qgis.PyQt`` が import できる環境（QGIS の Python、
 ``scripts/qt_tests.py``）でだけ走る。無ければ全件 skip。
@@ -132,7 +132,7 @@ def test_tree_widget_rows_are_the_top_level(dialog: Any, app: Any) -> None:
 
 
 def test_tree_widget_shows_the_rows_of_open_groups(dialog: Any, app: Any) -> None:
-    """開いている段の子の行は child_rows、子があって畳まれた行は collapsed_rows（#30）。"""
+    """開いている段の子の行は child_rows、子があって畳まれた行は collapsed_rows。"""
     tree = _add(dialog, QtWidgets.QTreeWidget(), "tree")
     tree.setHeaderLabels(["group"])
     base = QtWidgets.QTreeWidgetItem(["Base maps"])

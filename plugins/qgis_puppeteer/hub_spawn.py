@@ -1,8 +1,8 @@
 """Hub が無ければ起こす（Qt 非依存）。
 
-ADR-0001 §4 "Hub の起動競合回避（親主導の spawn 確認モデル）" を実装する。
-「Hub がいるか」は Hub ファイルで決める（``qgis_puppeteer.hub_probe.find_live_hub``：
-ファイルがある・挨拶が通る）。
+起こす側が lock を持ったまま、Hub が挨拶に答えるのを確かめる。QGIS を同時に 2 つ起動しても
+Hub が 1 つになるようにするため。「Hub がいるか」は Hub ファイルで決める
+（``qgis_puppeteer.hub_probe.find_live_hub``：ファイルがある・挨拶が通る）。
 
 1. 生きた Hub がいれば何もしない
 2. いなければ、Hub ファイルの隣の lock を取って、もう一度確かめてから Hub を起こし、

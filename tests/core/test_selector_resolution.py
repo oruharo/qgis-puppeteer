@@ -1,8 +1,8 @@
-"""ADR-0005 D3/D6: selector 解決順と sticky 安定キーの単体テスト。
+"""selector 解決順と sticky 安定キーの単体テスト。
 
-`gateways.mcp._resolve_selector` / `_stable_sticky_selector` と
+`gateways.tools_instance._resolve_selector` / `_stable_sticky_selector` と
 `client._match_selector` が Hub `resolve_instance` と同じ semantics
-（launch_token > @label > label > instance_id、pid 廃止）であることを担保する。
+（launch_token > @label > label > instance_id。pid では引けない）であることを担保する。
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ class TestStableStickySelector:
         assert _stable_sticky_selector(info) == "role-a"
 
     def test_auto_label_not_used_for_sticky(self) -> None:
-        # ADR-0005 D3: auto-label は再起動で変わるので sticky には使わない
+        # auto-label は再起動で変わるので sticky には使わない
         info = _info("w-1", "a-1234", label_explicit=False)
         assert _stable_sticky_selector(info) == "w-1"
 

@@ -1,4 +1,4 @@
-"""人の道の前に窓を Qt の中でアクティブにし、操作のあとで戻す（ADR-0007 D2.6・D8）。
+"""人の道の前に窓を Qt の中でアクティブにし、操作のあとで戻す。
 
 テスト中の QGIS は前に出ていないことが多く、窓がアクティブでないと、フォーカスを
 移しても FocusIn / FocusOut が送られない（表のセルのエディタが確定しない）。人は窓を
@@ -6,7 +6,7 @@
 打っている最中でも人の打鍵の行き先と人の確定を崩さないよう、元の窓とフォーカスへ戻す。
 
 窓がアクティブでない状態から始める（fixture が窓をアクティブにしていると、アクティブに
-する処理を消してもテストが通ってしまう、D9）。``qgis.PyQt`` が import できる環境
+する処理を消してもテストが通ってしまう）。``qgis.PyQt`` が import できる環境
 （QGIS の Python、``scripts/qt_tests.py``）でだけ走る。無ければ全件 skip。
 """
 
@@ -102,7 +102,7 @@ def _type_key(window: Any, text: str) -> None:
 def test_a_click_commits_the_cell_editor_even_when_the_window_was_not_active(
     windows: dict[str, Any],
 ) -> None:
-    """窓がアクティブでないと、押す前にフォーカスを移しても表のセルが確定しなかった。"""
+    """アクティブでない窓では、フォーカスを移すだけでは表のセルが確定しない。"""
     host = windows["host"]
     table = _add(host, QtWidgets.QTableWidget(1, 1), "table")
     table.setItem(0, 0, QtWidgets.QTableWidgetItem("row0"))
@@ -122,7 +122,7 @@ def test_a_click_commits_the_cell_editor_even_when_the_window_was_not_active(
 
     assert result["success"] is True
     assert seen == ["edited"]
-    assert QApplication.activeWindow() is host  # click は戻さない（D8）
+    assert QApplication.activeWindow() is host  # click は戻さない
     assert result["active_window"]["object_name"] == "host"
 
 

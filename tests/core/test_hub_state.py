@@ -1,7 +1,6 @@
 """qgis_puppeteer.hub_state のユニットテスト。
 
-ADR-0001 §4, §5, §9 の Hub 純ロジック仕様を検証する。
-Qt 非依存部分（Worker 登録・再接続・selector 解決・idle 自動終了判定・
+Hub の判断のうち Qt 非依存の部分（Worker 登録・再接続・selector 解決・idle 自動終了判定・
 Origin 検証・label 検証）を `HubState` と検証ヘルパで網羅する。
 
 Qt 配線側（QWebSocketServer の接続管理）は別テストで扱う。
@@ -79,10 +78,11 @@ def _register_resolving(
     *,
     incumbent_responds: bool,
 ) -> RegisterOutcome:
-    """ADR-0005 C1=(b): register → (pending なら) probe をシミュレートして finalize。
+    """register → (pending なら) probe をシミュレートして finalize。
 
-    ``incumbent_responds=True`` は pong 受信を、``False`` は probe の間に接続が
-    切れたこと（落ちた QGIS）を模擬する。即時 outcome（pending でない）はそのまま返す。
+    ``incumbent_responds=True`` は probe の間も接続が残ったこと（pong も届く）を、
+    ``False`` は接続が切れたこと（落ちた QGIS）を模擬する。
+    即時 outcome（pending でない）はそのまま返す。
     """
     outcome = state.register_worker(conn_id, req)
     if not outcome.pending:
@@ -113,7 +113,7 @@ class TestRegisterWorkerNew:
         assert outcome.error is None
 
     def test_instance_id_is_opaque_nonce(self) -> None:
-        """ADR-0005 D1: instance_id は pid/label 非依存の不透明 nonce。"""
+        """instance_id は pid/label 非依存の不透明 nonce（OS は pid を使い回す）。"""
         state = HubState(clock=FakeClock())
         # 乱数の 16 進 20 桁に偶然含まれないよう、それより長い pid にする
         pid = 123456789012345678901
@@ -145,7 +145,7 @@ class TestRegisterWorkerNew:
         assert r1.instance_id != r2.instance_id
 
     def test_duplicate_label_conflict_when_incumbent_alive(self) -> None:
-        # ADR-0005 C1=(b): incumbent が ping に応答（生存）→ 真の衝突で reject。
+        # probe の間も incumbent の接続が残る（生存）→ 真の衝突で reject。
         clock = FakeClock()
         state = HubState(clock=clock)
         state.register_worker("conn-1", _worker_req(label="A", pid=1234))
@@ -170,7 +170,7 @@ class TestRegisterWorkerNew:
 
 class TestRegisterWorkerResume:
     def test_resume_with_previous_id_and_label(self) -> None:
-        """ADR-0005 D2: previous_instance_id + label 一致で resume（pid 不問）。"""
+        """previous_instance_id + label 一致で resume（pid 不問）。"""
         clock = FakeClock()
         state = HubState(clock=clock)
         r1 = state.register_worker("conn-1", _worker_req(label="A", pid=1234))
@@ -189,7 +189,7 @@ class TestRegisterWorkerResume:
         assert r2.instance_id == original_id
 
     def test_resume_by_launch_token_ignores_pid(self) -> None:
-        """ADR-0005 D6: launch_token 一致で resume（previous_instance_id 不要）。"""
+        """launch_token 一致で resume（previous_instance_id 不要）。"""
         clock = FakeClock()
         state = HubState(clock=clock)
         r1 = state.register_worker(
@@ -207,7 +207,7 @@ class TestRegisterWorkerResume:
         assert r2.instance_id == original_id
 
     def test_previous_id_mismatch_supersedes_grace(self) -> None:
-        """ADR-0005 D2 (U1): bogus previous_id + grace のみ → SUPERSEDE（衝突しない）。"""
+        """bogus previous_id + grace のみ → SUPERSEDE（衝突しない）。"""
         clock = FakeClock()
         state = HubState(clock=clock)
         r1 = state.register_worker("conn-1", _worker_req(label="A", pid=1234))
@@ -302,8 +302,10 @@ class TestIdleShutdownCondition:
         assert state.should_idle_shutdown() is False
 
     def test_grace_worker_blocks_idle_shutdown(self) -> None:
-        """ADR-0005 H3: grace entry がある間は idle-shutdown を抑止する
-        （ADR-0001 §4 の旧ルールを上書き。restart valley で Hub 自殺を防ぐ）。"""
+        """grace entry がある間は idle-shutdown を抑止する。
+
+        idle の 30 秒で Hub が終わると、60 秒の引き継ぎができない。
+        """
         clock = FakeClock()
         state = HubState(clock=clock)
         state.register_worker("conn-1", _worker_req(label="A", pid=1234))
@@ -330,7 +332,7 @@ class TestIdleShutdownCondition:
 
 
 # ============================================================
-# Selector 解決（ADR-0001 §5）
+# Selector 解決
 # ============================================================
 
 
@@ -381,7 +383,7 @@ class TestResolveInstance:
         assert result.instance_id == self._id_of(state, "B")
 
     def test_launch_token_has_top_precedence(self) -> None:
-        """ADR-0005 D6: launch_token は最優先 tier。"""
+        """launch_token は 1 台をいちばんはっきり指すので、最優先の tier。"""
         state = HubState(clock=FakeClock())
         state.register_worker("conn-1", _worker_req(label="A", pid=1234, launch_token="lt-zzz"))
         result = state.resolve_instance("lt-zzz")
@@ -389,7 +391,7 @@ class TestResolveInstance:
         assert result.instance_id == self._id_of(state, "A")
 
     def test_pid_string_no_longer_resolves(self) -> None:
-        """ADR-0005 D1: pid 一致 tier は廃止。pid 文字列は not_found。"""
+        """pid では引けない（OS が使い回し、別の QGIS に届く）。pid 文字列は not_found。"""
         state = self._populate()
         result = state.resolve_instance("1234")
         assert result.ok is False
@@ -439,7 +441,7 @@ class TestResolveInstance:
         assert "reconnect" in result.error.message
         # selector 省略で active が 0、grace に居る → 同じく disconnected
         assert state.resolve_instance(None).error.code == ErrorCode.INSTANCE_DISCONNECTED
-        # 本当に知らない selector は従来どおり not_found
+        # 本当に知らない selector は not_found
         assert state.resolve_instance("Z").error.code == ErrorCode.INSTANCE_NOT_FOUND
         # grace 満了で消えれば not_found に戻る
         clock.advance(GRACE_SECONDS)
@@ -494,7 +496,7 @@ class TestListInstances:
         assert state.list_instances() == []
 
     def test_exposes_launch_token_and_seq(self) -> None:
-        """ADR-0005 D6: InstanceInfo に launch_token / registered_seq を含む。"""
+        """InstanceInfo に launch_token / registered_seq を含む。"""
         state = HubState(clock=FakeClock())
         state.register_worker("conn-1", _worker_req(label="A", pid=1234, launch_token="lt-1"))
         state.register_worker("conn-2", _worker_req(label="B", pid=5678))
@@ -507,13 +509,13 @@ class TestListInstances:
 
 
 # ============================================================
-# ADR-0005 D2: 同一 label 連続再起動（SUPERSEDE / U1）
+# 同一 label 連続再起動（SUPERSEDE）
 # ============================================================
 
 
 class TestSamelabelRestartSupersede:
     def test_serial_restart_within_grace_supersedes(self) -> None:
-        """U1: kill→即同 label 起動。grace 中でも衝突せず継承（superseded=True）。"""
+        """kill→即同 label 起動。grace 中でも衝突せず継承（superseded=True）。"""
         clock = FakeClock()
         state = HubState(clock=clock)
         r1 = state.register_worker("conn-1", _worker_req(label="A", pid=1111))
@@ -531,7 +533,7 @@ class TestSamelabelRestartSupersede:
         assert state.resolve_instance("A").instance_id == r2.instance_id
 
     def test_live_same_label_still_conflicts(self) -> None:
-        """U3: incumbent が ping 応答（生存）なら fail-safe で reject。"""
+        """incumbent の接続が残る（生存）なら reject。まちがえて 2 つ起こしたと気付ける。"""
         clock = FakeClock()
         state = HubState(clock=clock)
         state.register_worker("conn-1", _worker_req(label="A", pid=1111))
@@ -547,7 +549,7 @@ class TestSamelabelRestartSupersede:
         assert r2.error.details["suggested_label"] != "A"
 
     def test_dead_active_same_label_supersedes_via_probe(self) -> None:
-        """ADR-0005 C1=(b) / U7: kill -9 の直後で旧 entry が active のまま残っていても、
+        """kill -9 の直後で旧 entry が active のまま残っていても、
         probe の間に切断が届けば SUPERSEDE で素直に継承（env 不要）。"""
         clock = FakeClock()
         state = HubState(clock=clock)
@@ -567,7 +569,7 @@ class TestSamelabelRestartSupersede:
         assert state.resolve_instance("A").instance_id == r2.instance_id
 
     def test_invalid_launch_token_rejected(self) -> None:
-        # ADR-0005 M: 不正 prefix / 過大長は register 時に弾く。
+        # 不正 prefix / 過大長は register 時に弾く。
         state = HubState(clock=FakeClock())
         bad_prefix = RegisterRequest(
             id="x", role=Role.WORKER, pid=1, label="A", launch_token="xx-abc"
@@ -612,7 +614,7 @@ class TestSamelabelRestartSupersede:
 
 
 # ============================================================
-# ADR-0005 D4: active 同 label 衝突ポリシー（reject/takeover/suffix）
+# active 同 label 衝突ポリシー（reject/takeover/suffix）
 # ============================================================
 
 
@@ -621,7 +623,7 @@ class TestConflictPolicy:
         return _worker_req(**kw)  # type: ignore[arg-type]
 
     def test_default_probes_then_rejects_if_alive(self) -> None:
-        # 既定（policy 無指定）= C1=(b) probe。incumbent 生存 → reject。
+        # 既定（policy 無指定）= probe してから決める。incumbent 生存 → reject。
         clock = FakeClock()
         state = HubState(clock=clock)
         state.register_worker("c1", _worker_req(label="A", pid=1))
@@ -691,7 +693,7 @@ class TestConflictPolicy:
 
 
 # ============================================================
-# ADR-0005 D5: ハートビート liveness sweep
+# ハートビート liveness sweep
 # ============================================================
 
 
@@ -728,9 +730,8 @@ class TestLivenessSweep:
     def test_pong_after_stall_recovers(self) -> None:
         """GUI が回復して pong が戻れば active に復帰する。
 
-        以前は grace に落ちた entry を pong が救えず（mark_seen が no-op）、
-        63 秒 pong を返し続けても grace 満了で削除され、ソケットは開いたまま
-        なので Worker は再接続もしない — 二度と辿り着けないゾンビになっていた。
+        復帰しないと、pong を返し続けていても登録が消える。ソケットは開いたまま
+        なので Worker は再接続もせず、二度と辿り着けない。
         """
         clock = FakeClock()
         state = HubState(clock=clock)
@@ -852,7 +853,7 @@ class TestLivenessSweep:
 
 
 # ============================================================
-# Origin 検証（ADR-0001 §9.2）
+# Origin 検証
 # ============================================================
 
 
@@ -889,7 +890,7 @@ class TestOriginValidation:
 
 
 class TestRejectedRegistrations:
-    """#13: 断った登録を launch_token ごとに覚えて、起動した側に返す。"""
+    """断った登録を launch_token ごとに覚えて、起動した側に返す。"""
 
     def test_invalid_label_is_remembered_with_pid(self) -> None:
         clock = FakeClock()
@@ -947,7 +948,7 @@ class TestRejectedRegistrations:
 
 class TestSourceFingerprint:
     def test_the_workers_fingerprint_is_listed(self) -> None:
-        """#17: 登録で申告された指紋を、一覧でそのまま返す（旧プラグインは None）。"""
+        """登録で申告された指紋を、一覧でそのまま返す（旧プラグインは None）。"""
         state = HubState(clock=FakeClock())
         req = _worker_req(label="new")
         state.register_worker(
@@ -959,7 +960,7 @@ class TestSourceFingerprint:
 
 
 class TestAbandonedLaunches:
-    """#16: 起こした側がもう待っていない launch_token の登録は断る。"""
+    """起こした側がもう待っていない launch_token の登録は断る。"""
 
     def test_abandoned_token_is_refused_with_the_reason(self) -> None:
         state = HubState(clock=FakeClock())
@@ -1011,12 +1012,12 @@ class TestLabelValidation:
         assert validate_label("x" * LABEL_MAX_LENGTH).ok
 
     def test_limit_fits_ordinary_test_names(self) -> None:
-        """#13: fresh_qgis の ``fresh-<テスト名>`` が 32 字で断られていた。"""
+        """fresh_qgis の label ``fresh-<テスト名>`` が、ふつうの長さのテスト名で収まる。"""
         assert LABEL_MAX_LENGTH == 128
         assert validate_label("fresh-test_login_with_saved_credentials_and_retry").ok
 
     def test_numeric_only_rejected(self) -> None:
-        """数字のみの label は pid と衝突するため禁止（ADR-0001 §5）。"""
+        """数字のみの label は pid と衝突するため禁止。"""
         assert not validate_label("1234").ok
         assert not validate_label("0").ok
 
@@ -1042,7 +1043,7 @@ class TestIdGeneration:
         assert "1234" in label
 
     def test_instance_id_is_opaque_and_unique(self) -> None:
-        """ADR-0005 D1: 引数なし・nonce 形式・毎回ユニーク。"""
+        """引数なし・nonce 形式・毎回ユニーク。"""
         a = generate_instance_id()
         b = generate_instance_id()
         assert a.startswith("w-")

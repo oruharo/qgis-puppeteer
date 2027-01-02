@@ -1,4 +1,4 @@
-"""未捕捉 Qt / Python 例外を記録するリングバッファ（ADR-0002 §17.x）。
+"""未捕捉 Qt / Python 例外を記録するリングバッファ。
 
 QGIS / Qt の slot 内で発生した未処理例外は、PyQt5 では `sys.excepthook` 経由で
 stderr に出るだけで「テストの pass/fail」には反映されない（slot は C++ 側から
@@ -131,7 +131,7 @@ def install_excepthook() -> bool:
     本 hook の処理が終わった後に chain して呼ぶ（stderr 出力等の既存挙動を壊さない）。
 
     Returns:
-        ``True``: 今回新規にインストールした
+        ``True``: この呼び出しでインストールした
         ``False``: 既にインストール済み
     """
     global _INSTALLED

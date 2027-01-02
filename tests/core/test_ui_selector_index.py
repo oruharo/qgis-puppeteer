@@ -1,4 +1,4 @@
-"""selector の index と root_object_name（#20）。
+"""selector の index と root_object_name。
 
 実 Qt widget を作るので、``qgis.PyQt`` が import できる環境（QGIS の Python、
 ``scripts/qt_tests.py``）でだけ走る。無ければ全件 skip。
@@ -58,7 +58,7 @@ def test_index_picks_the_nth_match_even_when_the_summaries_are_equal(window: Any
     first, _ = find_widget({**base, "index": 0})
     second, _ = find_widget({**base, "index": 1})
     assert first is not None and second is not None
-    assert first is not second  # 以前は index=1 でも 1 つ目に戻っていた
+    assert first is not second
     assert {id(first), id(second)} == {id(window["central"]), id(window["docked"])}
 
 

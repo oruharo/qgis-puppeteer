@@ -74,7 +74,7 @@ def _check_params(command: str, handler: Handler) -> Handler:
 
 
 def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
-    """ADR-0001 §5 の 14 ツールに対応する handler 群を返す。
+    """`commands.py` の表の `qgis_*` コマンドに対応する handler 群を返す。
 
     `qgis_puppeteer.qgis_tools.*` の import に失敗した場合は空 dict を返す。
     呼び出し側は戻り値をそのまま `Worker.register_handler(...)` に渡す想定。
@@ -191,12 +191,12 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
         wait=params.get("wait", True),
     )
 
-    # テストのあとに残った状態（#28）
+    # テストのあとに残った状態
     handlers["qgis_get_leftover_state"] = lambda params: leftover_tools.get_leftover_state(
         params, iface
     )
 
-    # キャンバスへのマウスとキー（#26）。引数は params のまま渡す
+    # キャンバスへのマウスとキー。引数は params のまま渡す
     handlers["qgis_canvas_mouse"] = lambda params: canvas_tools.canvas_mouse(params, iface)
     handlers["qgis_press_key"] = lambda params: canvas_tools.press_key(params, iface)
 
@@ -218,7 +218,7 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
         cell=params.get("cell"),
     )
 
-    # 値の操作は Locator のメソッドと 1 対 1（ADR-0007 D1）。Worker は呼ばれた名前で操作を知る
+    # 値の操作は Locator のメソッドと 1 対 1。Worker は呼ばれた名前で操作を知る
     handlers["qgis_fill"] = lambda params: ui.fill(
         params["selector"],
         params["value"],
@@ -272,7 +272,7 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
     )
 
     # ------------------------------------------------------------
-    # Dialog Handlers（ADR-0002 Roadmap "Dialog handler"）
+    # Dialog Handlers
     # ------------------------------------------------------------
 
     handlers["qgis_register_dialog_handler"] = lambda params: (
@@ -289,7 +289,7 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
     )
 
     # ------------------------------------------------------------
-    # Uncaught exception recorder（ADR-0002 §17 / Roadmap "Qt 未捕捉例外"）
+    # Uncaught exception recorder
     # ------------------------------------------------------------
     # plugin が build_handlers() を呼んだ時点で sys.excepthook を hook する。
     # 冪等なので fresh_qgis 経由の再 init でも安全。
@@ -314,7 +314,7 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
     handlers["qgis_clear_recent_exceptions"] = _clear_recent_exceptions
 
     # ------------------------------------------------------------
-    # QgsMessageLog recorder（#5 / ロードマップ B5c）
+    # QgsMessageLog recorder
     # ------------------------------------------------------------
     # 例外を捕まえてログに流すプラグインの失敗は excepthook を通らない。
     # 冪等なので再 init でも二重に購読しない。
@@ -370,23 +370,22 @@ def _opt_int(value: Any, name: str) -> int | None:
 
 
 def build_test_handlers(iface: Any | None = None) -> dict[str, Handler]:
-    """ADR-0002 Roadmap "Worker test handler 追加": ``test.*`` namespace handlers。
+    """テストでだけ使うコマンド（``test.*`` namespace）の handler 群を返す。
 
     本関数は ``QPUPPETEER_ALLOW_TEST_HANDLERS=1`` の Worker でのみ呼ばれる前提
     （plugin.py 側で env を check して dispatch）。Worker.register_handler は
-    ``test.*`` プレフィックスを env なしで登録しようとすると拒否する（ADR-0001
-    §12.4）。
+    ``test.*`` プレフィックスを env なしで登録しようとすると拒否する。
 
-    現状の handler セット:
+    handler セット:
 
     - ``test.signal_spy_start(selector, signal, max_emissions?)`` →
       ``{spy_id, matched, diagnostics}``
     - ``test.signal_spy_get_emissions(spy_id, since_index?)`` →
-      ``{found, count, emissions, next_index}``
-    - ``test.signal_spy_count(spy_id)`` → ``{found, count}``
+      ``{count, emissions, next_index, dropped}``
+    - ``test.signal_spy_count(spy_id)`` → ``{count}``
     - ``test.signal_spy_stop(spy_id)`` → ``{ok}``
     - ``test.wait_for_signal(selector, signal, timeout_s?)`` →
-      ``{fired, args, timed_out}``
+      ``{fired, args, timed_out, matched}``
     """
     try:
         from qgis_puppeteer.qgis_tools import (  # type: ignore[import-not-found]

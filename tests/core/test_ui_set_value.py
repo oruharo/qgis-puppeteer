@@ -1,4 +1,4 @@
-"""値の設定の見えない失敗（#23）。
+"""値の設定の見えない失敗。
 
 入れる前に断るもの（範囲外の番号・形の違う値・候補に無い文字）と、入れたあとに
 読み直して見つけるもの（Qt が黙って丸めた・切り詰めた・無視した）を、実際の Qt で
@@ -67,7 +67,7 @@ def _set(value: Any, name: str = "w", **kwargs: Any) -> dict:
 
 
 def test_a_list_item_is_chosen_by_its_text(host: Any) -> None:
-    """findItems に整数の 0 を渡していて、文字では必ず失敗していた。"""
+    """findItems の flags に整数の 0 を渡すと、文字では必ず失敗する。"""
     widget = _add(host, QtWidgets.QListWidget())
     widget.addItems(["alpha", "beta"])
 
@@ -117,7 +117,7 @@ def test_an_index_out_of_range_is_refused(host: Any, kind: str) -> None:
 def test_date_and_time_editors_take_their_own_form(
     host: Any, make: Any, value: str, after: str
 ) -> None:
-    """QDateEdit / QTimeEdit は QDateTimeEdit の下位クラスで、日時の形で読んでいた。"""
+    """QDateEdit / QTimeEdit は QDateTimeEdit の下位クラスだが、自分の形で読む。"""
     widget = _add(host, make())
 
     result = _set(value)
@@ -161,7 +161,7 @@ def test_a_check_box_takes_a_bool_or_true_false(host: Any, value: Any, checked: 
 
 @pytest.mark.parametrize("value", ["no", "0", 1, None])
 def test_a_check_box_refuses_anything_else(host: Any, value: Any) -> None:
-    """bool("false") は True なので、これまでは "false" でチェックが付いた。"""
+    """bool("false") は True なので、そのまま渡すと "false" でチェックが付く。"""
     widget = _add(host, QtWidgets.QCheckBox("x"))
 
     result = _set(value)
@@ -279,7 +279,7 @@ def test_a_password_field_does_not_leak_through_a_failure(host: Any) -> None:
 
 
 # ------------------------------------------------------------
-# wait=False（#21）
+# wait=False
 # ------------------------------------------------------------
 
 

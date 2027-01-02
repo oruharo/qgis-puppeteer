@@ -86,7 +86,7 @@ class FakeHub:
         self.unresponsive: set[str] = set()
         # list_instances で返す project（instance_id → path）。未設定は None
         self.projects: dict[str, str | None] = {}
-        # include_rejected=True の list_instances で返す断った登録（#13）
+        # include_rejected=True の list_instances で返す断った登録
         self.rejected: list[dict[str, Any]] = []
         # request を受け取ったら転送せずに送り主の接続を切る（送ったあとの切断）
         self.drop_caller_on_request: bool = False

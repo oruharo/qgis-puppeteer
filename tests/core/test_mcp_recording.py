@@ -1,4 +1,4 @@
-"""MCP gateway の操作記録（#8）の単体テスト。
+"""MCP gateway の操作記録の単体テスト。
 
 gateway に組み込んだ通しの確認は ``test_mcp_gateway.py`` の
 ``TestMcpGatewayRecording``。
@@ -156,7 +156,7 @@ class TestRecorder:
         assert len(line["error"]["message"]) > 5000
 
     def test_value_put_into_a_password_field_is_redacted(self, tmp_path: Path) -> None:
-        """#10: 結果が masked なら、記録の value は "***" になる。"""
+        """結果が masked なら、記録の value は "***" になる。"""
 
         class _Content:
             type = "text"
@@ -182,7 +182,7 @@ class TestRecorder:
         assert "s3cret" not in Path(path).read_text(encoding="utf-8")
 
     def test_value_of_a_failed_password_entry_is_redacted(self, tmp_path: Path) -> None:
-        """#23 で失敗が tool error になっても、パスワード欄の value は伏せる。"""
+        """失敗が tool error になっても、パスワード欄の value は伏せる。"""
         body = {
             "error": {
                 "code": "value_not_applied",

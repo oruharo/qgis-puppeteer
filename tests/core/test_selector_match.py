@@ -129,7 +129,7 @@ class TestAttr:
 
 
 # ============================================================
-# ADR-0002 §8.4: getByRole (Qt accessible role)
+# getByRole (Qt accessible role)
 # ============================================================
 
 
@@ -158,7 +158,7 @@ class TestRole:
 
 
 class TestMenuItemText:
-    """#22: メニューの項目の文言は、`&` と末尾の `(&N)` を除いても当てる。"""
+    """メニューの項目の文言は、`&` と末尾の `(&N)` を除いても当てる。"""
 
     def test_label_forms(self) -> None:
         assert "No" in label_forms("&No")
@@ -177,14 +177,13 @@ class TestMenuItemText:
         assert record_matches_selector(item, {"text": "コピー"}) is False
 
     def test_other_text_stays_exact(self) -> None:
-        """メニューの項目でなければ、今までどおり完全一致。"""
+        """メニューの項目でなければ、完全一致だけ。"""
         button = {"class": "QPushButton", "text": "&No"}
         assert record_matches_selector(button, {"text": "No"}) is False
         assert record_matches_selector(button, {"text": "&No"}) is True
 
 
 def test_title_contains_is_a_partial_match_on_the_title() -> None:
-    """#35"""
     rec = {"class": "QDialog", "title": "レイヤのプロパティ — 建物"}
     assert record_matches_selector(rec, {"title_contains": "プロパティ"}) is True
     assert record_matches_selector(rec, {"title_contains": "属性"}) is False
@@ -192,7 +191,7 @@ def test_title_contains_is_a_partial_match_on_the_title() -> None:
 
 
 class TestWindowAndClassInherits:
-    """#38"""
+    """``window`` は窓かどうか、``class_inherits`` は継承元の型で絞る。"""
 
     def test_window_matches_is_window(self) -> None:
         dialog = {"class": "QDialog", "is_window": True}
@@ -218,7 +217,6 @@ class TestWindowAndClassInherits:
 
 
 def test_object_name_re_searches_the_object_name() -> None:
-    """#39"""
     form = {"class": "QDialog", "object_name": "featureactiondlg:建物_a1b2:12"}
     assert record_matches_selector(form, {"object_name_re": r"^featureactiondlg:"}) is True
     assert record_matches_selector(form, {"object_name_re": r":12$"}) is True
