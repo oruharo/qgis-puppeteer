@@ -160,14 +160,15 @@ def write_hub_file(path: str | os.PathLike[str], info: HubFileInfo) -> None:
             f.write("\n")
             f.flush()
             os.fsync(f.fileno())
-        _replace_with_retry(tmp, target)
+        replace_with_retry(tmp, target)
     except BaseException:
         with contextlib.suppress(OSError):
             tmp.unlink()
         raise
 
 
-def _replace_with_retry(src: Path, dst: Path) -> None:
+def replace_with_retry(src: Path, dst: Path) -> None:
+    """``os.replace``。読んでいる人がいて置き換えられなければ、少し待ってやり直す。"""
     for attempt in range(_REPLACE_ATTEMPTS):
         try:
             os.replace(src, dst)

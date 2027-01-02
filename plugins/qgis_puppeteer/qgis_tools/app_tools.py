@@ -6,19 +6,20 @@
   途中（openProject のマクロなど）でログイン画面を ``exec()`` で出していると、
   WM_CLOSE でもメインウィンドウの close でも閉じなかった
 - 閉じるときに QGIS が確認を出す（プロジェクトを保存するか、編集中のレイヤを
-  保存するか）。これも新しいモーダルになる
+  保存するか、一時レイヤを捨てるか、動いているタスクを取り消すか）。これも新しい
+  モーダルになり、``reject()`` では「閉じない」と答えたことになる
 - モーダルの ``reject()`` の中で、さらに確認を出すダイアログがある（未保存の
   確認を ``QMessageBox.question`` で出し、答えが Cancel なら閉じない、など）。
   ``reject()`` はその確認が閉じるまで戻らない
 
 そこで、少しずつ間を空けて次を繰り返す（`close_qgis`）:
 
-1. 変更を捨てる（プロジェクトの dirty を下ろし、編集中のレイヤをロールバック。
-   保存の確認を出させない）
+1. 変更を捨てる（プロジェクトの dirty を下ろし、編集中のレイヤをロールバックし、
+   タスクを取り消す。QGIS の確認を出させない）
 2. 一番上のモーダルがあれば、``QTimer`` で積んだ ``reject()`` で閉じる。戻って
    こなくてもよい形で呼ぶので、中で確認を出すダイアログでも手順は止まらない。
    次の回で、新しく出たモーダル（確認）も同じように閉じる
-3. モーダルが無ければ、メインウィンドウを閉じる
+3. モーダルが無ければ、一時レイヤをプロジェクトから外して、メインウィンドウを閉じる
 
 回数には上限がある。それでも閉じないダイアログ（確認を Cancel にすると残る
 もの）は、呼び出した側の後ろ盾（待ってから pid で止める）に任せる。捨てる
@@ -30,7 +31,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from qgis.core import QgsProject, QgsVectorLayer
+from qgis.core import QgsApplication, QgsProject, QgsVectorLayer
 from qgis.PyQt.QtCore import QTimer
 from qgis.PyQt.QtWidgets import QApplication, QDialog
 
@@ -76,6 +77,7 @@ def close_qgis(
         elif main is not None:
             if not main.isVisible():
                 return  # 閉じた（QGIS ならこの前にプロセスが終わっている）
+            drop_temporary_layers()
             QTimer.singleShot(0, main.close)
         elif app is not None:
             QTimer.singleShot(0, app.quit)
@@ -86,7 +88,7 @@ def close_qgis(
 
 
 def discard_changes() -> None:
-    """閉じるときの保存の確認を出させない（プロジェクトとレイヤの変更を捨てる）。"""
+    """保存とタスクの確認を出させない（プロジェクトとレイヤの変更を捨て、タスクを取り消す）。"""
     project = QgsProject.instance()
     for layer in project.mapLayers().values():
         if isinstance(layer, QgsVectorLayer) and layer.isEditable():
@@ -94,4 +96,17 @@ def discard_changes() -> None:
                 layer.rollBack()
             except Exception:  # noqa: BLE001 - 1 つのレイヤで止めない
                 logger.debug("rollBack failed for %s", layer.id(), exc_info=True)
+    QgsApplication.taskManager().cancelAll()
+    project.setDirty(False)
+
+
+def drop_temporary_layers() -> None:
+    """「一時レイヤの内容は失われます。続行しますか」を出させない（プロジェクトから外す）。
+
+    memory のレイヤには確認を省く印（``skipMemoryLayersCheck``）があるが、一時フォルダの
+    ラスタなどには効かない。モーダルが開いている間は呼ばない（プロジェクトを読む途中で
+    出したものなら、読んでいるレイヤを消してしまう）。
+    """
+    project = QgsProject.instance()
+    project.removeMapLayers([i for i, lyr in project.mapLayers().items() if lyr.isTemporary()])
     project.setDirty(False)

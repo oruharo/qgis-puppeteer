@@ -6,11 +6,13 @@ import os
 from pathlib import Path
 
 import pytest
+from qgis_puppeteer import hub_remote
 from qgis_puppeteer.hub_file import HubFileError, HubFileInfo
 from qgis_puppeteer.hub_remote import (
     AUTH_FILE,
     CERT_FILE,
     KEY_FILE,
+    RemoteIdentity,
     default_remote_dir,
     load_or_create_remote_identity,
     normalize_fingerprint,
@@ -60,19 +62,58 @@ class TestLoadOrCreate:
         assert rotated.fingerprint_sha256 != first.fingerprint_sha256
         assert load_or_create_remote_identity(tmp_path) == rotated
 
-    def test_a_broken_certificate_makes_a_new_identity(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        ("name", "text"), [(CERT_FILE, "not a certificate"), (AUTH_FILE, "\n")]
+    )
+    def test_a_broken_file_is_an_error_until_rotated(
+        self, tmp_path: Path, name: str, text: str
+    ) -> None:
+        """黙って作り直すと、別の機械へ写したファイルが全部使えなくなる。"""
         first = load_or_create_remote_identity(tmp_path)
-        (tmp_path / CERT_FILE).write_text("not a certificate", encoding="utf-8")
-        again = load_or_create_remote_identity(tmp_path)
-        assert again.fingerprint_sha256 != first.fingerprint_sha256
+        (tmp_path / name).write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError):
+            load_or_create_remote_identity(tmp_path)
+        assert (tmp_path / name).read_text(encoding="utf-8") == text
+        again = load_or_create_remote_identity(tmp_path, rotate=True)
         # 3 つとも作り直す（鍵と証明書が対のまま）
-        assert again.token != first.token
+        assert again.fingerprint_sha256 != first.fingerprint_sha256
+        assert again.token not in ("", first.token)
         pem_to_der((tmp_path / CERT_FILE).read_text(encoding="utf-8"), "CERTIFICATE")
 
-    def test_an_empty_token_makes_a_new_identity(self, tmp_path: Path) -> None:
+    def test_a_file_that_is_open_elsewhere_is_read_again(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         first = load_or_create_remote_identity(tmp_path)
-        (tmp_path / AUTH_FILE).write_text("\n", encoding="utf-8")
-        assert load_or_create_remote_identity(tmp_path).token not in ("", first.token)
+        refusals = [PermissionError(), PermissionError()]
+        read = hub_remote._read_identity
+
+        def busy(directory: Path) -> RemoteIdentity:
+            if refusals:
+                raise refusals.pop()
+            return read(directory)
+
+        monkeypatch.setattr(hub_remote, "_read_identity", busy)
+        monkeypatch.setattr(hub_remote, "_READ_RETRY_SECONDS", 0)
+        assert load_or_create_remote_identity(tmp_path) == first
+
+    def test_a_rotation_that_stops_halfway_keeps_no_old_token(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        first = load_or_create_remote_identity(tmp_path)
+        write = hub_remote._write_private
+
+        def full(path: Path, text: str) -> None:
+            if path.name == CERT_FILE:
+                raise OSError("disk full")
+            write(path, text)
+
+        monkeypatch.setattr(hub_remote, "_write_private", full)
+        with pytest.raises(OSError, match="disk full"):
+            load_or_create_remote_identity(tmp_path, rotate=True)
+        monkeypatch.setattr(hub_remote, "_write_private", write)
+        again = load_or_create_remote_identity(tmp_path)
+        assert again.token != first.token
+        assert load_or_create_remote_identity(tmp_path) == again
 
 
 class TestFingerprint:

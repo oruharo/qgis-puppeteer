@@ -20,11 +20,10 @@ from qgis_puppeteer.errors import failure
 WORLD_FILE_SUFFIX = ".pgw"
 
 
-def check_output_path(output_path: Any, overwrite: Any, *, world_file: bool = False) -> dict | None:
+def check_output_path(output_path: Any, overwrite: Any) -> dict | None:
     """保存先がだめなら失敗の dict、よければ None。省略（None）はいつもよい。
 
-    Args:
-        world_file: 隣に ``.pgw`` も書くか。書くなら、それも上書きしないか確かめる。
+    隣の ``.pgw`` も見る。画像を置くときに、書くか消すかするので。
     """
     if not isinstance(overwrite, bool):
         return _invalid(f"overwrite must be true or false, not {overwrite!r}")
@@ -44,7 +43,7 @@ def check_output_path(output_path: Any, overwrite: Any, *, world_file: bool = Fa
         return _invalid(f"output_path is a folder: {output_path}")
     if overwrite:
         return None
-    for existing in (path, path.with_suffix(WORLD_FILE_SUFFIX)) if world_file else (path,):
+    for existing in (path, path.with_suffix(WORLD_FILE_SUFFIX)):
         if os.path.lexists(existing):
             return failure(
                 "file_exists",
@@ -71,11 +70,18 @@ def scratch_image(output_path: str) -> Iterator[str]:
 
 
 def put_in_place(scratch: str, output_path: str) -> None:
-    """できた画像（と、あれば位置のファイル）を ``output_path`` に置く。"""
-    os.replace(scratch, output_path)
+    """できた画像（と、あれば位置のファイル）を ``output_path`` に置く。
+
+    位置のファイルが無ければ、前の画像のものを消す（残すと、地図に足したときに前の
+    画像の位置に出る）。
+    """
+    placed = Path(output_path).with_suffix(WORLD_FILE_SUFFIX)
     world_file = Path(scratch).with_suffix(WORLD_FILE_SUFFIX)
+    os.replace(scratch, output_path)
     if world_file.exists():
-        os.replace(world_file, Path(output_path).with_suffix(WORLD_FILE_SUFFIX))
+        os.replace(world_file, placed)
+    elif os.path.lexists(placed):
+        placed.unlink()
 
 
 def _invalid(message: str) -> dict:

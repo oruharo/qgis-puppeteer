@@ -57,6 +57,8 @@ layer = QgsVectorLayer("Point?field=n:integer", "edits", "memory")
 QgsProject.instance().addMapLayer(layer)
 layer.startEditing()
 layer.addFeature(QgsFeature(layer.fields()))
+features = []  # 一時レイヤなので、閉じる前にプロジェクトから消える
+layer.afterRollBack.connect(lambda: features.append(layer.featureCount()))
 QgsProject.instance().setDirty(True)
 
 dlg = QDialog(main)
@@ -68,8 +70,8 @@ RESULT = {
     "main_visible": main.isVisible(),
     "dialog_visible": dlg.isVisible(),
     "dialog_result": dlg.result(),
-    "editable": layer.isEditable(),
-    "features": layer.featureCount(),
+    "features": features,
+    "layers": len(QgsProject.instance().mapLayers()),
     "dirty": QgsProject.instance().isDirty(),
     "took": took,
 }
@@ -79,10 +81,59 @@ RESULT = {
     assert result["main_visible"] is False
     assert result["dialog_visible"] is False
     assert result["dialog_result"] == 0  # Rejected
-    assert result["editable"] is False
-    assert result["features"] == 0  # ロールバックされた
+    assert result["features"] == [0]  # ロールバックされた
+    assert result["layers"] == 0
     assert result["dirty"] is False
     assert result["took"] < 3.0
+
+
+def test_temporary_layers_and_running_tasks_do_not_ask() -> None:
+    """一時レイヤの中身と、動いているタスクについての QGIS の確認を出させない。
+
+    確認そのものは QGIS の画面の側にあるので、ここでは、それが見る状態を確かめる。
+    """
+    result: dict[str, Any] = run_in_qgis(
+        _SETUP
+        + """
+from osgeo import gdal
+from qgis.core import QgsApplication, QgsProcessingUtils, QgsRasterLayer, QgsTask
+from qgis_puppeteer.qgis_tools.app_tools import discard_changes, drop_temporary_layers
+
+
+class _Long(QgsTask):
+    def run(self):
+        while not self.isCanceled():
+            time.sleep(0.01)
+        return False
+
+
+project = QgsProject.instance()
+layer = QgsVectorLayer("Point?field=n:integer", "temporary", "memory")
+layer.dataProvider().addFeature(QgsFeature(layer.fields()))
+layer.startEditing()
+raster = QgsProcessingUtils.generateTempFilename("t.tif")
+data = gdal.GetDriverByName("GTiff").Create(raster, 4, 4, 1)
+data.SetGeoTransform([0, 1, 0, 4, 0, -1])
+del data
+project.addMapLayers([layer, QgsRasterLayer(raster, "raster")])
+names = len(project.mapLayers())
+manager = QgsApplication.taskManager()
+task = _Long("long")
+manager.addTask(task)
+run_until(lambda: False, 200)
+before = manager.countActiveTasks()
+discard_changes()
+run_until(lambda: manager.countActiveTasks() == 0, 5000)
+drop_temporary_layers()
+RESULT = {
+    "before": before,
+    "after": manager.countActiveTasks(),
+    "layers": [names, len(project.mapLayers())],
+}
+""",
+        gui=True,
+    )
+    assert result == {"before": 1, "after": 0, "layers": [2, 0]}
 
 
 def test_a_dialog_that_refuses_to_close_does_not_hang_the_procedure() -> None:

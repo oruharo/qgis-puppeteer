@@ -426,7 +426,7 @@ action="press" / "release" で押しっぱなしにできる（QGIS のスペー
 ある widget。無ければ no_focus_widget で、キャンバスへは回さない。qgis_fill の
 あとはフォーカスが無い）/ selector（人と同じく、その部品を押してフォーカスを
 移してから打つ。qgis_fill(commit=false) のあとの Enter などはこれ。フォーカスは
-そこに残る）。
+そこに残る。中に入力欄が 1 つある複合部品なら、その欄に打つ）。
 text の途中で送れなくなると失敗になり、details.keys_sent に送り終えた数が入る
 （そこまでは打たれている）。canvas へ送るときは、QGIS が後ろにあっても Ctrl+Z
 などのショートカットが効くように、その窓を Qt の中でアクティブにする。できなければ
@@ -555,7 +555,8 @@ QgsFileWidget なら、ダイアログを開かずに qgis_fill でパスを入�
         description="""\
 表・ツリー・リストの行を読む（snapshot の 100 行の上限なし）。
 
-1 回に 1000 行まで。残りは start を進めて読む（row_count が全体の行数）。path は
+1 回に 1000 行まで。残りは start を進めて読む（row_count が全体の行数。more_rows が
+true なら、まだ読んでいない行があり、もう一度呼ぶと続きを読む）。path は
 ツリーの段（["グループ", "レイヤ"] など）で、その段の子の行を読む。role は読む値で、
 display（既定）/ edit / user（行に持たせた ID など）/ check（checked / unchecked /
 partial）/ tooltip、または Qt のロールの番号。
@@ -578,8 +579,9 @@ selector の widget の窓を、人が × を押したときと同じく閉じ�
 
 closeEvent が走る（QDialog なら reject 相当）。closeEvent で閉じるのを断った窓は
 closed: false（失敗ではない）。閉じるときに確認を exec() で出す窓は wait=false
-にし、確認には qgis_register_dialog_handler で答える。QGIS のメインウィンドウは
-閉じない（widget_not_closable）。
+にし、確認には qgis_register_dialog_handler で答える。ドッキングしたパネル
+（QDockWidget）と MDI の中の窓は、それ自身を閉じる。QGIS のメインウィンドウと、
+× の無いパネルは閉じない（widget_not_closable）。
 """,
     ),
     Command(
@@ -789,7 +791,8 @@ action="button" は button のボタンを押す。button は標準ボタン名
 QGIS 内で誰にも捕まらなかった Python 例外（Qt の slot 内のもの等）を古い順に返す。
 
 画面には出ず stderr に流れるだけの失敗。操作の後に確かめる。各要素は
-ts / type / message / traceback / thread。
+seq / ts / type / message / traceback / thread。200 件を超えると古いものから捨て、結果の
+dropped が true になる。
 """,
     ),
     Command(
@@ -838,7 +841,8 @@ QGIS の QgsMessageLog（ログメッセージパネル）に流れたメッセ�
 例外を捕まえてログに書くプラグインの失敗は、画面にも例外にも出ずここにだけ
 残る。メッセージバーに出たものも source='message_bar' で入る。各要素は
 seq / ts / level / tag / message / source / thread、結果の last_seq は
-最後の通し番号。QGIS の起動直後、このプラグインより先に読まれた
+最後の通し番号。1000 件を超えると古いものから捨て、頼んだ範囲のものを捨てていれば
+dropped が true になる。QGIS の起動直後、このプラグインより先に読まれた
 プラグインの初期化中のメッセージは入らない。
 """,
     ),

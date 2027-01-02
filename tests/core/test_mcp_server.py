@@ -232,6 +232,31 @@ class TestCalls:
 
         asyncio.run(run())
 
+    def test_a_long_call_says_that_it_is_still_running(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """自分の時間切れで先に切るクライアントのため。頼まれたときだけ送る。"""
+        monkeypatch.setattr(server, "_PROGRESS_SECONDS", 0.05)
+        heard: list[float] = []
+
+        async def slow() -> str:
+            """遅い。"""
+            await asyncio.sleep(0.3)
+            return "done"
+
+        async def note(progress: float, total: Any, message: Any) -> None:  # noqa: ARG001
+            heard.append(progress)
+
+        async def run() -> None:
+            async with sdk_client(_make_server(slow)) as client:
+                await client.call_tool("slow", {}, progress_callback=note)
+                count = len(heard)
+                await client.call_tool("slow", {})
+                assert len(heard) == count >= 2
+
+        asyncio.run(run())
+        assert heard == sorted(set(heard))
+
     def test_calls_run_side_by_side_and_can_be_cancelled(self) -> None:
         events: list[str] = []
 

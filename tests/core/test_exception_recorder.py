@@ -106,3 +106,29 @@ def test_previous_hook_is_chained() -> None:
 def test_size_limit_returns_int() -> None:
     assert isinstance(er.size_limit(), int)
     assert er.size_limit() > 0
+
+
+def test_every_record_has_its_own_number() -> None:
+    """粗い時計では、続けて出た同じ例外の時刻が同じになる。"""
+    for _ in range(3):
+        er.record("ValueError", "boom")
+    first = [r["seq"] for r in er.get_recent()]
+    assert first == [first[0], first[0] + 1, first[0] + 2]
+    er.clear()
+    er.record("ValueError", "boom")
+    assert er.get_recent()[0]["seq"] == first[-1] + 1
+
+
+def test_a_limit_of_zero_returns_nothing() -> None:
+    er.record("ValueError", "boom")
+    assert er.get_recent(limit=0) == []
+
+
+def test_dropped_says_that_old_records_are_gone() -> None:
+    for _ in range(er.size_limit()):
+        er.record("ValueError", "boom")
+    assert er.dropped() is False
+    er.record("ValueError", "one more")
+    assert er.dropped() is True
+    er.clear()
+    assert er.dropped() is False

@@ -74,6 +74,7 @@ import contextlib
 import threading
 from collections import deque
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -96,6 +97,9 @@ _BUF: deque[dict[str, Any]] = deque(maxlen=_MAXLEN)
 _SEVERE: deque[dict[str, Any]] = deque(maxlen=_MAXLEN)
 _SEVERE_RANK = 1
 _SEQ = 0
+# 上限を超えて捨てた最後の記録の通し番号（空にしたら 0 に戻す）
+_LOST_SEQ = 0
+_LOST_SEVERE_SEQ = 0
 _INSTALLED = False
 _MESSAGE_BAR_TAGS: frozenset[str] = frozenset({"Messages"})
 
@@ -162,7 +166,7 @@ def release() -> bool:
 
 def record(message: Any, tag: Any, level: Any) -> None:
     """1 件記録する（``messageReceived`` の購読先）。例外は外に出さない。"""
-    global _SEQ
+    global _SEQ, _LOST_SEQ, _LOST_SEVERE_SEQ
     try:
         tag_text = str(tag or "")
         entry: dict[str, Any] = {
@@ -185,20 +189,40 @@ def record(message: Any, tag: Any, level: Any) -> None:
     with _LOCK:
         _SEQ += 1
         entry["seq"] = _SEQ
+        if len(_BUF) == _MAXLEN:
+            _LOST_SEQ = _BUF[0]["seq"]
         _BUF.append(entry)
         if SEVERITY.get(entry["level"], -1) >= _SEVERE_RANK:
+            if len(_SEVERE) == _MAXLEN:
+                _LOST_SEVERE_SEQ = _SEVERE[0]["seq"]
             _SEVERE.append(entry)
 
 
-def get_recent(
+@dataclass(frozen=True)
+class Messages:
+    """`read` の結果。"""
+
+    items: list[dict[str, Any]]
+    # 読んだ時点の最後の通し番号。次の ``after_seq`` に渡すと、間の 1 件も抜けない
+    last_seq: int
+    # 頼まれた範囲（``after_seq`` より後）の記録を、上限を超えて捨てたか
+    dropped: bool
+
+
+def get_recent(**wanted: Any) -> list[dict[str, Any]]:
+    """`read` の記録だけ。"""
+    return read(**wanted).items
+
+
+def read(
     *,
     min_level: str | None = None,
     tags: Iterable[str] | None = None,
     sources: Iterable[str] | None = None,
     after_seq: int | None = None,
     limit: int | None = None,
-) -> list[dict[str, Any]]:
-    """記録を古い順に返す（コピー）。
+) -> Messages:
+    """記録を古い順に読む（コピー）。
 
     Args:
         min_level: これ以上の重さだけ（info / warning / critical）。
@@ -213,6 +237,8 @@ def get_recent(
     use_severe = level is not None and SEVERITY[level] >= _SEVERE_RANK
     with _LOCK:
         items = [dict(e) for e in (_SEVERE if use_severe else _BUF).copy()]
+        last = _SEQ
+        lost = _LOST_SEVERE_SEQ if use_severe else _LOST_SEQ
     out = [
         e
         for e in items
@@ -223,14 +249,16 @@ def get_recent(
     ]
     if limit is not None and limit >= 0:
         out = out[-limit:] if limit else []
-    return out
+    return Messages(items=out, last_seq=last, dropped=lost > (after_seq or 0))
 
 
 def clear() -> None:
     """バッファを空にする。通し番号は戻さない（差分取得が壊れないように）。"""
+    global _LOST_SEQ, _LOST_SEVERE_SEQ
     with _LOCK:
         _BUF.clear()
         _SEVERE.clear()
+        _LOST_SEQ = _LOST_SEVERE_SEQ = 0
 
 
 def last_seq() -> int:
@@ -250,9 +278,7 @@ def is_installed() -> bool:
 def _reset_for_tests() -> None:
     """テスト用：バッファ・通し番号・購読状態を初期化する。"""
     global _SEQ, _INSTALLED, _MESSAGE_BAR_TAGS
-    with _LOCK:
-        _BUF.clear()
-        _SEVERE.clear()
-        _SEQ = 0
+    clear()
+    _SEQ = 0
     _INSTALLED = False
     _MESSAGE_BAR_TAGS = frozenset({"Messages"})

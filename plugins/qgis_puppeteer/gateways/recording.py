@@ -79,6 +79,7 @@ class McpRecorder:
         self._file: TextIO | None = None
         self._path: Path | None = None
         self._count = 0
+        self._lost = 0
         self._step: tuple[str, ...] = ()
 
     @property
@@ -92,7 +93,7 @@ class McpRecorder:
     def start(self, name: str) -> dict[str, Any]:
         """新しい記録を始める。記録中なら、それを閉じてから始める。"""
         with self._lock:
-            previous = self._close_locked()
+            # 新しいファイルを開けてから前のを閉じる。開けなければ、前の記録を続ける
             directory = self.directory
             directory.mkdir(parents=True, exist_ok=True)
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -103,10 +104,10 @@ class McpRecorder:
                 path = directory / f"{stamp}_{safe_name(name)}_{n}.jsonl"
             # 片方だけのサロゲートは UTF-8 にできない。backslashreplace なら、JSON の
             # エスケープ（\ud83d）と同じ形になり、行が残る
-            self._file = path.open("a", encoding="utf-8", errors="backslashreplace")
+            file = path.open("a", encoding="utf-8", errors="backslashreplace")
+            previous = self._close_locked()
+            self._file = file
             self._path = path
-            self._count = 0
-            self._step = ()
         logger.info("MCP recording started: %s", path)
         result: dict[str, Any] = {"recording": True, "path": str(path)}
         if previous is not None:
@@ -163,6 +164,7 @@ class McpRecorder:
                 self._file.flush()
                 self._count += 1
             except OSError:
+                self._lost += 1
                 logger.exception("Could not write the MCP recording to %s", self._path)
 
     def _close_locked(self) -> dict[str, Any] | None:
@@ -172,10 +174,12 @@ class McpRecorder:
             self._file.close()
         except OSError:
             logger.exception("Could not close the MCP recording %s", self._path)
-        closed = {"path": str(self._path), "actions": self._count}
+        closed: dict[str, Any] = {"path": str(self._path), "actions": self._count}
+        if self._lost:
+            closed["not_written"] = self._lost
         self._file = None
         self._path = None
-        self._count = 0
+        self._count = self._lost = 0
         self._step = ()
         return closed
 

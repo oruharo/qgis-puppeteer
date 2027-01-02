@@ -28,12 +28,14 @@ spawn する。
 
 from __future__ import annotations
 
+import contextlib
 import importlib.metadata
 import json
 import logging
 import logging.handlers
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -155,6 +157,36 @@ def build_gateway(
     return mcp
 
 
+class SharedRotatingFileHandler(logging.handlers.RotatingFileHandler):
+    """ほかの gateway も同じファイルに書いているときに、記録を失わない rotate。
+
+    Windows では、ほかのプロセスが開いているファイルの名前を変えられない。標準のものは
+    そこで例外になり、以後の記録が全部消える。ここでは、変えられなければ同じファイルに
+    書き続け、しばらくしてから試し直す。
+    """
+
+    _RETRY_SECONDS = 60.0
+    _retry_at = 0.0
+
+    def shouldRollover(self, record: logging.LogRecord) -> bool:  # noqa: N802 - 標準の名前
+        return time.monotonic() >= self._retry_at and bool(super().shouldRollover(record))
+
+    def doRollover(self) -> None:  # noqa: N802 - 標準の名前
+        if self.stream is not None:
+            self.stream.close()
+        full = f"{self.baseFilename}.full"
+        try:
+            os.replace(self.baseFilename, full)
+        except OSError:
+            self._retry_at = time.monotonic() + self._RETRY_SECONDS
+        else:
+            names = [f"{self.baseFilename}.{i}" for i in range(self.backupCount, 0, -1)]
+            for older, newer in zip([*names], [*names[1:], full]):  # noqa: B905 - 3.9
+                with contextlib.suppress(OSError):
+                    os.replace(newer, older)
+        self.stream = self._open()
+
+
 def main() -> int:
     """`python -m qgis_puppeteer.gateways.mcp` から呼ばれる。
 
@@ -172,7 +204,7 @@ def main() -> int:
     log_path = gateway_log_path()
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        fh = logging.handlers.RotatingFileHandler(
+        fh = SharedRotatingFileHandler(
             log_path, maxBytes=2_000_000, backupCount=3, encoding="utf-8"
         )
         fh.setFormatter(logging.Formatter(fmt))

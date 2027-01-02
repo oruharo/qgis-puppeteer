@@ -23,12 +23,13 @@ import logging
 import os
 import ssl
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from qgis_puppeteer.handshake import generate_token
-from qgis_puppeteer.hub_file import HubFileError, HubFileInfo
+from qgis_puppeteer.hub_file import HubFileError, HubFileInfo, replace_with_retry
 from qgis_puppeteer.selfsigned import (
     fingerprint_sha256,
     generate_self_signed,
@@ -45,6 +46,8 @@ CERT_FILE = "hub.crt"
 REMOTE_HUB_FILE = "hub.json"
 # Hub ファイルの ``tls`` の中の指紋の項目
 FINGERPRINT_KEY = "fingerprint_sha256"
+_READ_ATTEMPTS = 20
+_READ_RETRY_SECONDS = 0.05
 
 
 def default_remote_dir() -> Path:
@@ -83,7 +86,7 @@ def _write_private(path: Path, text: str) -> None:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        replace_with_retry(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             tmp.unlink()
@@ -112,35 +115,45 @@ def _read_identity(directory: Path) -> RemoteIdentity:
     )
 
 
+def _read_with_retry(directory: Path) -> RemoteIdentity:
+    """ほかのプログラム（ウイルス対策など）が一瞬開いていただけなら、少し待って読み直す。"""
+    for _ in range(_READ_ATTEMPTS - 1):
+        with contextlib.suppress(PermissionError):
+            return _read_identity(directory)
+        time.sleep(_READ_RETRY_SECONDS)
+    return _read_identity(directory)
+
+
 def load_or_create_remote_identity(
     directory: str | os.PathLike[str], *, rotate: bool = False
 ) -> RemoteIdentity:
-    """``directory`` の token・鍵・証明書を読む。無い・壊れている・``rotate`` なら作る。
+    """``directory`` の token・鍵・証明書を読む。まだ無いか、``rotate`` なら作る。
+
+    作り直すと、別の機械へ写したファイルが全部使えなくなる。読めない・壊れているときは
+    作り直さずに失敗にする（ほかのプログラムが一瞬開いていただけかもしれない）。
 
     作るときは 3 つとも作り直す（鍵だけ新しくすると、写したファイルの指紋と合わない）。
+    token は先に消して最後に書く。途中で落ちても「まだ無い」に戻るので、捨てたはずの
+    token が生き残ることも、鍵と証明書が食い違ったまま使われることも無い。
     フォルダが無ければ 0700 で作る。
 
     Raises:
-        OSError: フォルダやファイルを作れない
+        OSError: 読めない、フォルダやファイルを作れない
+        ValueError: 中身が壊れている
     """
     target = Path(directory)
     if not rotate:
-        try:
-            return _read_identity(target)
-        except FileNotFoundError:
-            logger.info("No network identity in %s yet; creating one", target)
-        except (OSError, ValueError) as e:
-            logger.warning(
-                "The network identity in %s is unusable (%s); creating a new one", target, e
-            )
+        if os.path.lexists(target / AUTH_FILE):
+            return _read_with_retry(target)
+        logger.info("No network identity in %s yet; creating one", target)
     else:
         logger.info("Rotating the network token and TLS key in %s", target)
 
     target.mkdir(mode=0o700, parents=True, exist_ok=True)
     ident = generate_self_signed()
     token = generate_token()
-    # 鍵 → 証明書 → token の順に書く。途中で落ちても、次に起きたとき読み合わせで
-    # 指紋が変わったことは分かる（写したファイルを配り直す）
+    with contextlib.suppress(FileNotFoundError):
+        (target / AUTH_FILE).unlink()
     _write_private(target / KEY_FILE, ident.key_pem)
     _write_private(target / CERT_FILE, ident.cert_pem)
     _write_private(target / AUTH_FILE, token + "\n")

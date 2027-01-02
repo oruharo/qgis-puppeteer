@@ -1504,6 +1504,42 @@ class TestMcpGatewayWorkerRecords:
 class TestMcpGatewayRecording:
     """操作記録（#8）：全ツールが actions.jsonl と同じ形で記録されること。"""
 
+    def test_the_target_is_the_one_at_the_start_of_the_call(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """待っている間に、並行の呼び出しが宛先を変えても、記録は変わらない。"""
+        monkeypatch.setenv("QPUPPETEER_MCP_RECORD_DIR", str(tmp_path))
+        gateways: list[GatewayContext] = []
+
+        async def run() -> str:
+            async with fake_hub_server() as (_hub, hub_url):
+                worker = _FakeWorker(hub_url, label="a", pid=1)
+
+                def responder(req: dict[str, Any]) -> dict[str, Any]:
+                    gateways[0].current_instance = "another"
+                    return {"type": "response", "id": req["id"], "ok": True, "result": {}}
+
+                worker.responder = responder
+                await worker.start()
+                await worker.ready.wait()
+
+                @asynccontextmanager
+                async def lifespan(server: Any) -> AsyncIterator[GatewayContext]:
+                    async with _build_test_lifespan()(server) as context:
+                        gateways.append(context)
+                        yield context
+
+                async with sdk_client(build_gateway(lifespan=lifespan)) as client:
+                    started = await client.call_tool("qgis_record_start", {"name": "t"})
+                    await client.call_tool("qgis_use_instance", {"selector": "a"})
+                    await client.call_tool("qgis_list_layers", {})
+                    await client.call_tool("qgis_record_stop", {})
+                    return json.loads(_extract_text(started))["path"]
+
+        with open(_run(run()), encoding="utf-8") as fh:
+            line = json.loads(fh.read().splitlines()[-1])
+        assert (line["command"], line["instance"]) == ("qgis_list_layers", "worker-a-1")
+
     def test_exploration_is_recorded_in_actions_jsonl_shape(
         self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:

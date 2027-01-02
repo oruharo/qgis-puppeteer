@@ -471,7 +471,7 @@
   {
     "name": "qgis_close_widget",
     "title": "窓を閉じる",
-    "description": "selector の widget の窓を、人が × を押したときと同じく閉じる。\n\ncloseEvent が走る（QDialog なら reject 相当）。closeEvent で閉じるのを断った窓は\nclosed: false（失敗ではない）。閉じるときに確認を exec() で出す窓は wait=false\nにし、確認には qgis_register_dialog_handler で答える。QGIS のメインウィンドウは\n閉じない（widget_not_closable）。",
+    "description": "selector の widget の窓を、人が × を押したときと同じく閉じる。\n\ncloseEvent が走る（QDialog なら reject 相当）。closeEvent で閉じるのを断った窓は\nclosed: false（失敗ではない）。閉じるときに確認を exec() で出す窓は wait=false\nにし、確認には qgis_register_dialog_handler で答える。ドッキングしたパネル\n（QDockWidget）と MDI の中の窓は、それ自身を閉じる。QGIS のメインウィンドウと、\n× の無いパネルは閉じない（widget_not_closable）。",
     "input_schema": {
       "type": "object",
       "title": "qgis_close_widgetArguments",
@@ -821,7 +821,7 @@
   {
     "name": "qgis_get_recent_exceptions",
     "title": "未捕捉の例外を取得",
-    "description": "QGIS 内で誰にも捕まらなかった Python 例外（Qt の slot 内のもの等）を古い順に返す。\n\n画面には出ず stderr に流れるだけの失敗。操作の後に確かめる。各要素は\nts / type / message / traceback / thread。",
+    "description": "QGIS 内で誰にも捕まらなかった Python 例外（Qt の slot 内のもの等）を古い順に返す。\n\n画面には出ず stderr に流れるだけの失敗。操作の後に確かめる。各要素は\nseq / ts / type / message / traceback / thread。200 件を超えると古いものから捨て、結果の\ndropped が true になる。",
     "input_schema": {
       "type": "object",
       "title": "qgis_get_recent_exceptionsArguments",
@@ -865,7 +865,7 @@
   {
     "name": "qgis_get_recent_messages",
     "title": "ログメッセージを取得",
-    "description": "QGIS の QgsMessageLog（ログメッセージパネル）に流れたメッセージを古い順に返す。\n\n例外を捕まえてログに書くプラグインの失敗は、画面にも例外にも出ずここにだけ\n残る。メッセージバーに出たものも source='message_bar' で入る。各要素は\nseq / ts / level / tag / message / source / thread、結果の last_seq は\n最後の通し番号。QGIS の起動直後、このプラグインより先に読まれた\nプラグインの初期化中のメッセージは入らない。",
+    "description": "QGIS の QgsMessageLog（ログメッセージパネル）に流れたメッセージを古い順に返す。\n\n例外を捕まえてログに書くプラグインの失敗は、画面にも例外にも出ずここにだけ\n残る。メッセージバーに出たものも source='message_bar' で入る。各要素は\nseq / ts / level / tag / message / source / thread、結果の last_seq は\n最後の通し番号。1000 件を超えると古いものから捨て、頼んだ範囲のものを捨てていれば\ndropped が true になる。QGIS の起動直後、このプラグインより先に読まれた\nプラグインの初期化中のメッセージは入らない。",
     "input_schema": {
       "type": "object",
       "title": "qgis_get_recent_messagesArguments",
@@ -1193,7 +1193,7 @@
   {
     "name": "qgis_press_key",
     "title": "キーを押す",
-    "description": "キーを送る（既定は地図のキャンバスへ。マップツールの keyPressEvent が受ける）。\n\nkey は Qt のキーの名前（\"Escape\" / \"Backspace\" / \"Delete\" / \"Return\" / \"Tab\" /\n\"Space\" / \"Left\" / \"F2\" など）か 1 文字。text は打つ文字で、1 文字ずつ送る\n（回転のツールの角度の欄に \"90\" を打つ、など）。key と text はどちらか一方。\naction=\"press\" / \"release\" で押しっぱなしにできる（QGIS のスペースキーを\n押している間のパンなど）。target は \"canvas\"（既定）/ \"focus\"（フォーカスの\nある widget。無ければ no_focus_widget で、キャンバスへは回さない。qgis_fill の\nあとはフォーカスが無い）/ selector（人と同じく、その部品を押してフォーカスを\n移してから打つ。qgis_fill(commit=false) のあとの Enter などはこれ。フォーカスは\nそこに残る）。\ntext の途中で送れなくなると失敗になり、details.keys_sent に送り終えた数が入る\n（そこまでは打たれている）。canvas へ送るときは、QGIS が後ろにあっても Ctrl+Z\nなどのショートカットが効くように、その窓を Qt の中でアクティブにする。できなければ\n結果の warning に出る。",
+    "description": "キーを送る（既定は地図のキャンバスへ。マップツールの keyPressEvent が受ける）。\n\nkey は Qt のキーの名前（\"Escape\" / \"Backspace\" / \"Delete\" / \"Return\" / \"Tab\" /\n\"Space\" / \"Left\" / \"F2\" など）か 1 文字。text は打つ文字で、1 文字ずつ送る\n（回転のツールの角度の欄に \"90\" を打つ、など）。key と text はどちらか一方。\naction=\"press\" / \"release\" で押しっぱなしにできる（QGIS のスペースキーを\n押している間のパンなど）。target は \"canvas\"（既定）/ \"focus\"（フォーカスの\nある widget。無ければ no_focus_widget で、キャンバスへは回さない。qgis_fill の\nあとはフォーカスが無い）/ selector（人と同じく、その部品を押してフォーカスを\n移してから打つ。qgis_fill(commit=false) のあとの Enter などはこれ。フォーカスは\nそこに残る。中に入力欄が 1 つある複合部品なら、その欄に打つ）。\ntext の途中で送れなくなると失敗になり、details.keys_sent に送り終えた数が入る\n（そこまでは打たれている）。canvas へ送るときは、QGIS が後ろにあっても Ctrl+Z\nなどのショートカットが効くように、その窓を Qt の中でアクティブにする。できなければ\n結果の warning に出る。",
     "input_schema": {
       "type": "object",
       "title": "qgis_press_keyArguments",
@@ -1314,7 +1314,7 @@
   {
     "name": "qgis_read_rows",
     "title": "表の行を読む",
-    "description": "表・ツリー・リストの行を読む（snapshot の 100 行の上限なし）。\n\n1 回に 1000 行まで。残りは start を進めて読む（row_count が全体の行数）。path は\nツリーの段（[\"グループ\", \"レイヤ\"] など）で、その段の子の行を読む。role は読む値で、\ndisplay（既定）/ edit / user（行に持たせた ID など）/ check（checked / unchecked /\npartial）/ tooltip、または Qt のロールの番号。\n\ncell は 1 つのセルだけ読む（qgis_click_widget の cell と同じ形。start / max_rows /\npath とは一緒に使わない）。{\"cell\": {\"row\", \"column\", \"path\"}, \"value\": 値} を返す。\nツリーの行のチェックを確かめるなら role=\"check\"。",
+    "description": "表・ツリー・リストの行を読む（snapshot の 100 行の上限なし）。\n\n1 回に 1000 行まで。残りは start を進めて読む（row_count が全体の行数。more_rows が\ntrue なら、まだ読んでいない行があり、もう一度呼ぶと続きを読む）。path は\nツリーの段（[\"グループ\", \"レイヤ\"] など）で、その段の子の行を読む。role は読む値で、\ndisplay（既定）/ edit / user（行に持たせた ID など）/ check（checked / unchecked /\npartial）/ tooltip、または Qt のロールの番号。\n\ncell は 1 つのセルだけ読む（qgis_click_widget の cell と同じ形。start / max_rows /\npath とは一緒に使わない）。{\"cell\": {\"row\", \"column\", \"path\"}, \"value\": 値} を返す。\nツリーの行のチェックを確かめるなら role=\"check\"。",
     "input_schema": {
       "type": "object",
       "title": "qgis_read_rowsArguments",
@@ -1421,7 +1421,7 @@
   {
     "name": "qgis_record_start",
     "title": "操作の記録を始める",
-    "description": "これ以降のツール呼び出しを JSONL に記録し始める。\n\n探索した手順を pytest の E2E テストに書き起こすときの元資料にする。形式は\npytest の診断バンドルの actions.jsonl と同じ（command / params / result /\nerror / instance / duration_ms / step_path）。結果の path が保存先。\n記録中に呼ぶと、前の記録を閉じて新しく始める。",
+    "description": "これ以降のツール呼び出しを JSONL に記録し始める。\n\n探索した手順を pytest の E2E テストに書き起こすときの元資料にする。形式は\npytest の診断バンドルの actions.jsonl と同じ（command / params / result /\nerror / instance / duration_ms / step_path）。結果の path が保存先。\n記録中に呼ぶと、前の記録を閉じて新しく始める（始められなければ、前の記録を続ける）。",
     "input_schema": {
       "type": "object",
       "title": "qgis_record_startArguments",
@@ -1473,7 +1473,7 @@
   {
     "name": "qgis_record_stop",
     "title": "操作の記録を止める",
-    "description": "記録を止め、保存先の path と記録した件数（actions）を返す。",
+    "description": "記録を止め、保存先の path と記録した件数（actions）を返す。\n\n書けなかった呼び出しがあれば not_written に件数が入る。",
     "input_schema": {
       "type": "object",
       "title": "qgis_record_stopArguments",

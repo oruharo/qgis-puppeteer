@@ -23,6 +23,7 @@ stderr に出るだけで「テストの pass/fail」には反映されない（
 
 ```python
 {
+    "seq": 7,                            # 記録順の通し番号（clear しても戻らない）
     "ts": "2026-05-01T12:34:56.789012",  # ISO 8601 (local time)
     "type": "ValueError",                # exc_type.__name__
     "message": "negative value",         # str(exc_value)
@@ -65,6 +66,17 @@ _MAXLEN = 200
 _LOCK = threading.RLock()
 _BUF: deque[dict[str, Any]] = deque(maxlen=_MAXLEN)
 _INSTALLED = False
+_DROPPED = False
+_SEQ = 0
+
+
+def _append(item: dict[str, Any]) -> None:
+    global _DROPPED, _SEQ
+    with _LOCK:
+        _SEQ += 1
+        item["seq"] = _SEQ  # 粗い時計では、続けて出た同じ例外を時刻で見分けられない
+        _DROPPED = _DROPPED or len(_BUF) == _MAXLEN
+        _BUF.append(item)
 
 
 class _Hook:
@@ -96,8 +108,7 @@ class _Hook:
                     "<recorder_error>", "exception_recorder failed to format the record", ""
                 )
             if item is not None:
-                with _LOCK:
-                    _BUF.append(item)
+                _append(item)
         # previous hook に chain（stderr 出力 / KeyboardInterrupt 標準処理を壊さない）
         if self.previous is not None:
             with contextlib.suppress(Exception):
@@ -183,9 +194,7 @@ def record(type_name: str, message: str, traceback_text: str = "") -> None:
     返せない。そこで握った例外や ``success: false`` を未捕捉例外と同じ場所に残し、
     テストの判定（``qgis_fail_on_uncaught_exception``）に乗せるために使う。
     """
-    item = _make_record(type_name, message, traceback_text)
-    with _LOCK:
-        _BUF.append(item)
+    _append(_make_record(type_name, message, traceback_text))
 
 
 def _make_record(type_name: str, message: str, traceback_text: str) -> dict[str, Any]:
@@ -210,14 +219,21 @@ def get_recent(limit: int | None = None) -> list[dict[str, Any]]:
     with _LOCK:
         items = list(_BUF.copy())  # copy は途中で GC を起こさない
     if limit is not None and limit >= 0:
-        items = items[-limit:]
+        items = items[-limit:] if limit else []
     return items
+
+
+def dropped() -> bool:
+    """前に空にしてから、上限を超えて古いレコードを捨てたか。"""
+    return _DROPPED
 
 
 def clear() -> None:
     """バッファを空にする（test 開始時にリセットする想定）。"""
+    global _DROPPED
     with _LOCK:
         _BUF.clear()
+        _DROPPED = False
 
 
 def size_limit() -> int:

@@ -150,3 +150,15 @@ def test_an_info_flood_does_not_push_out_an_earlier_error() -> None:
     assert all(m["level"] == "info" for m in mr.get_recent())
     mr.clear()
     assert mr.get_recent(min_level="critical") == []
+
+
+def test_dropped_is_about_the_range_that_was_asked_for() -> None:
+    for i in range(mr.size_limit() + 2):
+        mr.record(f"m{i}", "T", _Level.Info)
+    assert mr.read().dropped is True  # 1 と 2 を捨てた
+    assert mr.read(after_seq=1).dropped is True
+    found = mr.read(after_seq=2)
+    assert (found.dropped, len(found.items), found.last_seq) == (False, 1000, 1002)
+    assert mr.read(min_level="warning").dropped is False
+    mr.clear()
+    assert mr.read().dropped is False

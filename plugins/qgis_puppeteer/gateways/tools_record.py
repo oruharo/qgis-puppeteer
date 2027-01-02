@@ -33,13 +33,16 @@ def register(tool: ToolDecorator) -> None:
         探索した手順を pytest の E2E テストに書き起こすときの元資料にする。形式は
         pytest の診断バンドルの actions.jsonl と同じ（command / params / result /
         error / instance / duration_ms / step_path）。結果の path が保存先。
-        記録中に呼ぶと、前の記録を閉じて新しく始める。
+        記録中に呼ぶと、前の記録を閉じて新しく始める（始められなければ、前の記録を続ける）。
         """
         gateway = gateway_of(ctx)
         try:
             return format_result(gateway.recorder.start(name))
         except OSError as e:
-            return error_result({"error": {"code": "record_failed", "message": str(e)}})
+            message = str(e)
+            if gateway.recorder.active:
+                message += " (the recording that was running goes on)"
+            return error_result({"error": {"code": "record_failed", "message": message}})
 
     @tool(title="記録に区切りを付ける", annotations=_RECORDING)
     async def qgis_record_step(
@@ -55,6 +58,9 @@ def register(tool: ToolDecorator) -> None:
 
     @tool(title="操作の記録を止める", annotations=_RECORDING)
     async def qgis_record_stop(ctx: Context) -> ToolResult:
-        """記録を止め、保存先の path と記録した件数（actions）を返す。"""
+        """記録を止め、保存先の path と記録した件数（actions）を返す。
+
+        書けなかった呼び出しがあれば not_written に件数が入る。
+        """
         gateway = gateway_of(ctx)
         return format_result(gateway.recorder.stop())

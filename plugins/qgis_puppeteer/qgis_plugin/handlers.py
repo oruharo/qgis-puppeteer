@@ -303,6 +303,7 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
         return {
             "exceptions": exception_recorder.get_recent(limit=limit),
             "max_buffer_size": exception_recorder.size_limit(),
+            "dropped": exception_recorder.dropped(),
         }
 
     def _clear_recent_exceptions(_params: dict[str, Any]) -> dict[str, Any]:
@@ -326,7 +327,7 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
     def _get_recent_messages(params: dict[str, Any]) -> dict[str, Any]:
         p = params if isinstance(params, dict) else {}
         try:
-            messages = message_recorder.get_recent(
+            found = message_recorder.read(
                 min_level=p.get("min_level"),
                 tags=_str_list(p.get("tags"), "tags"),
                 sources=_str_list(p.get("sources"), "sources"),
@@ -336,9 +337,10 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
         except ValueError as e:
             return failure("invalid_argument", str(e))
         return {
-            "messages": messages,
-            "last_seq": message_recorder.last_seq(),
+            "messages": found.items,
+            "last_seq": found.last_seq,
             "max_buffer_size": message_recorder.size_limit(),
+            "dropped": found.dropped,
         }
 
     def _clear_recent_messages(_params: dict[str, Any]) -> dict[str, Any]:

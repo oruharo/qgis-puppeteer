@@ -42,6 +42,8 @@ _INTERNAL_ERROR = -32603
 
 # クライアントが stdin を閉じたあと、受け取り済みの要求に答え終わるのを待つ時間
 _DRAIN_TIMEOUT_SECONDS = 2.0
+# 頼まれた要求に、まだ動いていると知らせる間隔
+_PROGRESS_SECONDS = 10.0
 
 
 # ============================================================
@@ -598,8 +600,13 @@ class _Session:
 
     async def _answer(self, request_id: str | int, method: str, params: dict[str, Any]) -> None:
         # 取り消された要求には答えない（CancelledError はそのまま抜ける）
+        progress = self._start_progress(params) if method == "tools/call" else None
         try:
-            result = await self._server.handle(method, params, self._context)
+            try:
+                result = await self._server.handle(method, params, self._context)
+            finally:
+                if progress is not None:
+                    progress.cancel()  # 答えたあとの要求に progress を送らない
         except _RequestError as e:
             self._send_error(request_id, e.code, e.message)
         except Exception as e:  # noqa: BLE001 - 答えないとクライアントが待ち続ける
@@ -607,6 +614,27 @@ class _Session:
             self._send_error(request_id, _INTERNAL_ERROR, f"{type(e).__name__}: {e}")
         else:
             self._send({"jsonrpc": "2.0", "id": request_id, "result": result})
+
+    def _start_progress(self, params: dict[str, Any]) -> asyncio.Task[None] | None:
+        """頼まれていれば、まだ動いていることを知らせ続ける。
+
+        長く待つツール（``qgis_wait_for`` など）を、クライアントが自分の時間切れ
+        （60 秒のものがある）で先に切らないように。
+        """
+        meta = params.get("_meta")
+        token = meta.get("progressToken") if isinstance(meta, dict) else None
+        if isinstance(token, bool) or not isinstance(token, (str, int)):
+            return None
+
+        async def tick() -> None:
+            elapsed = 0.0
+            while True:
+                await asyncio.sleep(_PROGRESS_SECONDS)
+                elapsed += _PROGRESS_SECONDS
+                body = {"progressToken": token, "progress": elapsed}
+                self._send({"jsonrpc": "2.0", "method": "notifications/progress", "params": body})
+
+        return asyncio.create_task(tick())
 
     def _send_error(self, request_id: str | int | None, code: int, message: str) -> None:
         error = {"code": code, "message": message}

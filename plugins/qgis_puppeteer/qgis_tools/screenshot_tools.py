@@ -79,9 +79,7 @@ def take_screenshot(
         drawn, as in ``qgis_render_map``); headless also ``render_errors``.
     """
     try:
-        refused = image_output.check_output_path(
-            output_path, overwrite, world_file=iface is not None
-        )
+        refused = image_output.check_output_path(output_path, overwrite)
         if refused is not None:
             return refused
         if output_path is None:
@@ -120,7 +118,7 @@ def take_screenshot(
                     "image_not_saved", f"the canvas image was not written to {output_path}"
                 )
             # 待っている間にできたファイルも上書きしない
-            refused = image_output.check_output_path(output_path, overwrite, world_file=True)
+            refused = image_output.check_output_path(output_path, overwrite)
             if refused is not None:
                 return refused
             image_output.put_in_place(scratch, output_path)

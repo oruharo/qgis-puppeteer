@@ -121,11 +121,14 @@ def _install_fake_tools() -> dict[str, Any]:
     # 実装の既定値（200）とは別の値にして、size_limit() を呼ばず直書きしても
     # 通ってしまう偶然の一致を防ぐ
     exception_recorder.size_limit = _CallRecorder(7)
+    exception_recorder.dropped = _CallRecorder(True)
     exception_recorder.clear = _CallRecorder(None)
 
     message_recorder = types.ModuleType("qgis_puppeteer.qgis_tools.message_recorder")
     message_recorder.install = _CallRecorder(True)
-    message_recorder.get_recent = _CallRecorder([{"seq": 3, "level": "critical"}])
+    message_recorder.read = _CallRecorder(
+        types.SimpleNamespace(items=[{"seq": 3, "level": "critical"}], last_seq=3, dropped=True)
+    )
     message_recorder.last_seq = _CallRecorder(3)
     message_recorder.size_limit = _CallRecorder(9)
     message_recorder.clear = _CallRecorder(None)
@@ -546,6 +549,7 @@ class TestExceptionRecorderHandlers:
         assert result["exceptions"] == [{"type": "ValueError", "message": "boom"}]
         assert fake_tools["exc"].size_limit.calls == [((), {})]
         assert result["max_buffer_size"] == 7
+        assert result["dropped"] is True
 
     def test_get_recent_exceptions_ignores_non_int_limit(self, fake_tools: dict[str, Any]) -> None:
         """limit が int でなければ None（＝全件）に落とす。"""
@@ -595,7 +599,7 @@ class TestMessageRecorderHandlers:
                 "limit": 10,
             }
         )
-        _, kwargs = fake_tools["msg"].get_recent.calls[0]
+        _, kwargs = fake_tools["msg"].read.calls[0]
         assert kwargs == {
             "min_level": "critical",
             "tags": ["MyPlugin"],
@@ -607,6 +611,7 @@ class TestMessageRecorderHandlers:
             "messages": [{"seq": 3, "level": "critical"}],
             "last_seq": 3,
             "max_buffer_size": 9,
+            "dropped": True,
         }
 
     @pytest.mark.parametrize(
@@ -619,7 +624,7 @@ class TestMessageRecorderHandlers:
         handlers = _import_build_handlers()(None)
         result = handlers["qgis_get_recent_messages"](params)
         assert result["success"] is False
-        assert fake_tools["msg"].get_recent.calls == []
+        assert fake_tools["msg"].read.calls == []
 
     def test_unknown_min_level_from_the_recorder_is_reported(
         self, fake_tools: dict[str, Any]
@@ -627,7 +632,7 @@ class TestMessageRecorderHandlers:
         def reject(**_kwargs: Any) -> Any:
             raise ValueError("min_level must be one of ...")
 
-        fake_tools["msg"].get_recent = reject
+        fake_tools["msg"].read = reject
         handlers = _import_build_handlers()(None)
         result = handlers["qgis_get_recent_messages"]({"min_level": "error"})
         assert result == failure("invalid_argument", "min_level must be one of ...")

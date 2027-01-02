@@ -27,7 +27,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from qgis_puppeteer._version import __version__
-from qgis_puppeteer.hub_file import _replace_with_retry
+from qgis_puppeteer.hub_file import replace_with_retry
 
 from .plugin_helpers import _QGIS_PUPPETEER_ROOT, _resolve_hub_python
 
@@ -200,7 +200,7 @@ def update_launcher(path: Path, mine: LauncherTarget, *, take_over: bool = True)
         with os.fdopen(fd, "wb") as f:
             f.write(data)
         os.chmod(tmp, 0o700)
-        _replace_with_retry(Path(tmp), path)
+        replace_with_retry(Path(tmp), path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)

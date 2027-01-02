@@ -203,43 +203,67 @@ def _guard_tool(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[An
     @functools.wraps(fn)
     async def guarded(*args: Any, **kwargs: Any) -> Any:
         started = time.perf_counter()
+        # 宛先は始めに読む。終わるまでに、並行の qgis_use_instance が変えることがある
+        instance = _target_of(args, kwargs)
+
+        def record(result: Any) -> None:
+            duration_ms = (time.perf_counter() - started) * 1000.0
+            _record_call(name, args, kwargs, result, duration_ms, instance)
+
         try:
             result = await fn(*args, **kwargs)
         except asyncio.CancelledError:
-            _record_call(
-                name, args, kwargs, cancelled_result(), (time.perf_counter() - started) * 1000.0
-            )
+            record(cancelled_result())
             raise
         except Exception as e:  # noqa: BLE001 - 最後の砦
             result = internal_error_result(e)
-        _record_call(name, args, kwargs, result, (time.perf_counter() - started) * 1000.0)
+        record(result)
         return result
 
     return guarded
 
 
+def _context_in(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Context | None:
+    return next((v for v in (*args, *kwargs.values()) if isinstance(v, Context)), None)
+
+
+def _target_of(args: tuple[Any, ...], kwargs: dict[str, Any]) -> str | None:
+    """今の呼び出しの宛先。分からなければ None（ツールの結果は変えない）。"""
+    explicit = kwargs.get("instance")
+    if isinstance(explicit, str):
+        return explicit
+    ctx = _context_in(args, kwargs)
+    try:
+        return gateway_of(ctx).current_instance if ctx is not None else None
+    except Exception:  # noqa: BLE001 - 記録のための情報
+        return None
+
+
 def _record_call(
-    name: str, args: tuple[Any, ...], kwargs: dict[str, Any], result: Any, duration_ms: float
+    name: str,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    result: Any,
+    duration_ms: float,
+    instance: str | None,
 ) -> None:
     """操作記録に 1 行足す。記録していなければ何もしない。記録の失敗は握る。"""
     if name.startswith("qgis_record_"):
         return
-    ctx = next((v for v in (*args, *kwargs.values()) if isinstance(v, Context)), None)
+    ctx = _context_in(args, kwargs)
     if ctx is None:
         return
     try:
-        gateway = gateway_of(ctx)
-        recorder = gateway.recorder
+        recorder = gateway_of(ctx).recorder
         if not recorder.active:
             return
         params = {k: v for k, v in kwargs.items() if not isinstance(v, Context)}
-        explicit = params.get("instance")
         recorder.record(
             command=name,
             params=params,
             result=result,
             is_error=bool(getattr(result, "is_error", False)),
-            instance=explicit if isinstance(explicit, str) else gateway.current_instance,
+            instance=instance,
             duration_ms=duration_ms,
         )
     except Exception:  # noqa: BLE001 - 記録の失敗でツールの結果を変えない

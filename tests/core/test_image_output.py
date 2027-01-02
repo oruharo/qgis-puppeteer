@@ -49,9 +49,18 @@ class TestCheck:
     def test_the_world_file_next_to_it_counts_too(self, tmp_path: Path) -> None:
         (tmp_path / "shot.pgw").write_text("old")
         path = str(tmp_path / "shot.png")
-        assert image_output.check_output_path(path, False) is None
-        refused = image_output.check_output_path(path, False, world_file=True)
+        refused = image_output.check_output_path(path, False)
         assert refused is not None and refused["details"]["path"].endswith("shot.pgw")
+        assert image_output.check_output_path(path, True) is None
+
+    def test_an_image_without_a_position_removes_the_old_one(self, tmp_path: Path) -> None:
+        """前の画像の位置のファイルが残ると、新しい画像が前の場所に出る。"""
+        (tmp_path / "shot.pgw").write_text("old")
+        path = str(tmp_path / "shot.png")
+        with image_output.scratch_image(path) as scratch:
+            Path(scratch).write_bytes(b"new")
+            image_output.put_in_place(scratch, path)
+        assert os.listdir(tmp_path) == ["shot.png"]
 
     def test_overwrite_must_be_a_bool(self, tmp_path: Path) -> None:
         refused = image_output.check_output_path(str(tmp_path / "a.png"), "false")

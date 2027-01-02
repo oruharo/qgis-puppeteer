@@ -1493,8 +1493,14 @@ def main(argv: list[str] | None = None) -> int:
         remote_dir = Path(args.remote_dir) if args.remote_dir else default_remote_dir()
         try:
             identity = load_or_create_remote_identity(remote_dir, rotate=args.rotate)
-        except OSError as e:
-            logger.error("Could not keep the network token and TLS key in %s: %s", remote_dir, e)
+        except (OSError, ValueError) as e:
+            logger.error(
+                "Could not use the network token and TLS key in %s: %s. If this stays, start "
+                "the Hub with --rotate to make new ones, and copy %s to the other machines again",
+                remote_dir,
+                e,
+                REMOTE_HUB_FILE,
+            )
             return HUB_EXIT_HUB_FILE_FAILED
         host, port = args.listen
         remote = RemoteListen(

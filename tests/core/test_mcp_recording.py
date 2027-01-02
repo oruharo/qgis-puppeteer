@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from qgis_puppeteer.gateways import recording as rec
@@ -73,6 +74,39 @@ class TestRecorder:
         assert second["previous"] == {"path": first["path"], "actions": 0}
         assert second["path"] != first["path"]
         r.stop()
+
+    def test_lines_that_could_not_be_written_are_counted(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        r = rec.McpRecorder(tmp_path)
+        path = r.start("a")["path"]
+
+        def add(name: str) -> None:
+            r.record(
+                command=name, params={}, result="{}", is_error=False, instance=None, duration_ms=1
+            )
+
+        add("qgis_a")
+        with monkeypatch.context() as m:
+            full = MagicMock()
+            full.flush.side_effect = OSError("disk full")
+            m.setattr(r, "_file", full)
+            add("qgis_b")
+        assert r.stop() == {"recording": False, "path": path, "actions": 1, "not_written": 1}
+        r.start("b")
+        assert "not_written" not in r.stop()
+
+    def test_a_start_that_fails_keeps_the_running_one(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        r = rec.McpRecorder(tmp_path / "a")
+        first = r.start("a")
+        (tmp_path / "file").write_text("")
+        monkeypatch.setattr(r, "_directory", tmp_path / "file")
+        with pytest.raises(OSError):
+            r.start("b")
+        assert r.active
+        assert r.stop()["path"] == first["path"]
 
     def test_name_cannot_escape_the_directory(self, tmp_path: Path) -> None:
         r = rec.McpRecorder(tmp_path)
