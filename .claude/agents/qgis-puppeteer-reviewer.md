@@ -63,7 +63,7 @@ ruff・pyright・`scripts/scan_plugin.py` が見つけるもの（書式、型�
 Hub は先に起動した QGIS の版で動き、プロファイルごとにプラグインの版が違いうる（ADR-0006 D3）。
 
 - 新しい引数は、**指定されたときだけ送る**。いつも送ると、古いプラグインではそのコマンドが
-  全部断られる。Worker の側は `qgis_plugin/handlers.py` の `PARAMETERS` にも足す
+  全部断られる。引数は `commands.py` の表に足す
 - 相手が新しい項目やエラーコードを足しても読めるか。無いときの既定は、古い動きと同じか
 - メッセージの形を変えたら、1 つ前のプロトコルも話せるか
 
@@ -90,7 +90,7 @@ Worker は QGIS の GUI スレッドで動く。
 ### 5. 二重の実行
 
 - 届いたかもしれない要求を送り直していないか。送り直してよいのは `RequestNotSentError` だけ
-- `_with_client` の `op` で 2 つ以上送るなら、前のものがもう 1 度走っても困らないか
+- `with_client` の `op` で 2 つ以上送るなら、前のものがもう 1 度走っても困らないか
 
 ### 6. 秘密と許可
 
@@ -110,7 +110,7 @@ Worker は QGIS の GUI スレッドで動く。
 
 ### 8. 片側だけの変更
 
-同じ機能が、Worker（`qgis_tools/`、`handlers.py`）、MCP（`gateways/mcp.py`）、pytest
+同じ機能が、Worker（`qgis_tools/`、`handlers.py`）、MCP（`commands.py` の表と `gateways/`）、pytest
 （`for_python/pytest_qgis_puppeteer/` の client と Locator）にある。
 
 - 1 つに足した引数・エラー・確かめが、ほかに要らないか。片側で落ちて、断られるべき呼び出しが

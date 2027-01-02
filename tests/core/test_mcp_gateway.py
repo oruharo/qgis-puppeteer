@@ -24,12 +24,9 @@ import pytest
 from mcp.types import CallToolResult
 from qgis_puppeteer._version import __version__
 from qgis_puppeteer.client import AutomationClient, RegisterError
-from qgis_puppeteer.gateways.mcp import (
-    DEFAULT_ORIGIN,
-    GatewayContext,
-    _instance_info_to_dict,
-    build_gateway,
-)
+from qgis_puppeteer.gateways.connection import DEFAULT_ORIGIN, GatewayContext
+from qgis_puppeteer.gateways.mcp import build_gateway
+from qgis_puppeteer.gateways.tools_instance import _instance_info_to_dict
 from qgis_puppeteer.hub_file import ENV_HUB_FILE, HubFileInfo, write_hub_file
 from qgis_puppeteer.protocol import InstanceInfo
 
@@ -305,13 +302,13 @@ class TestMcpGatewayListInstances:
 
     def test_a_timed_out_command_is_not_sent_again(self, monkeypatch: Any) -> None:
         """応答待ちの時間切れは送り直さない（クリックが 2 回走る）。"""
-        from qgis_puppeteer.gateways import mcp as gw
+        from qgis_puppeteer.gateways import connection
 
         class _QuickClient(AutomationClient):
             def __init__(self, **kw: Any) -> None:
                 super().__init__(request_timeout=0.3, **kw)
 
-        monkeypatch.setattr(gw, "AutomationClient", _QuickClient)
+        monkeypatch.setattr(connection, "AutomationClient", _QuickClient)
 
         async def run() -> tuple[dict[str, Any], list[str]]:
             async with fake_hub_server() as (hub, hub_url):
@@ -357,12 +354,12 @@ class TestMcpGatewayListInstances:
         _resolve_target は _with_client の手前で呼ばれる。ここが投げても
         gateway_internal_error の JSON で返る（SDK の "Error executing tool" にしない）。
         """
-        from qgis_puppeteer.gateways import mcp as gw
+        from qgis_puppeteer.gateways import calls
 
         def boom(*_a: Any, **_k: Any) -> str | None:
             raise RuntimeError("outside the client path")
 
-        monkeypatch.setattr(gw, "_resolve_target", boom)
+        monkeypatch.setattr(calls, "resolve_target", boom)
 
         async def run() -> tuple[bool, dict[str, Any]]:
             async with fake_hub_server() as (_, hub_url):
@@ -393,13 +390,13 @@ class TestMcpGatewayListInstances:
             assert sv == version
 
     def test_gateway_log_path_honours_env(self, monkeypatch: Any) -> None:
-        from qgis_puppeteer.gateways.mcp import _gateway_log_path
+        from qgis_puppeteer.gateways.results import gateway_log_path
 
         monkeypatch.delenv("QPUPPETEER_GATEWAY_LOG", raising=False)
-        assert _gateway_log_path().name == "gateway.log"
-        assert _gateway_log_path().parent.name == "qgis_puppeteer"
+        assert gateway_log_path().name == "gateway.log"
+        assert gateway_log_path().parent.name == "qgis_puppeteer"
         monkeypatch.setenv("QPUPPETEER_GATEWAY_LOG", "D:/tmp/gw.log")
-        assert str(_gateway_log_path()).replace("\\", "/") == "D:/tmp/gw.log"
+        assert str(gateway_log_path()).replace("\\", "/") == "D:/tmp/gw.log"
 
     def test_register_rejected_on_reconnect_is_hub_unreachable_not_a_crash(
         self, monkeypatch: Any
@@ -848,13 +845,7 @@ class TestMcpGatewayRenderMap:
             height=1,
         )
         assert not result.is_error
-        assert seen == {
-            "antialiasing": True,
-            "draw_labels": True,
-            "draw_selection": True,
-            "width": 2,
-            "height": 1,
-        }
+        assert seen == {"width": 2, "height": 1}  # 既定値は送らない
         assert json.loads(_extract_text(result))["path"] == str(png)
         image = result.content[1]
         assert image.type == "image"
@@ -1132,9 +1123,9 @@ class TestMcpGatewayWaitFor:
 
     @pytest.fixture(autouse=True)
     def _fast_polling(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from qgis_puppeteer.gateways import mcp as gateway_mod
+        from qgis_puppeteer.gateways import tools_wait
 
-        monkeypatch.setattr(gateway_mod, "WAIT_FOR_POLL_INTERVAL_S", 0.01)
+        monkeypatch.setattr(tools_wait, "WAIT_FOR_POLL_INTERVAL_S", 0.01)
 
     @staticmethod
     def _call(

@@ -16,9 +16,10 @@ from tests.surface import check_surface
 
 
 def test_commands_and_their_parameters() -> None:
-    from qgis_puppeteer.qgis_plugin.handlers import PARAMETERS
+    from qgis_puppeteer.commands import COMMANDS
 
-    check_surface("commands", {name: sorted(PARAMETERS[name]) for name in sorted(PARAMETERS)})
+    parameters = {name: sorted(param.name for param in COMMANDS[name].params) for name in COMMANDS}
+    check_surface("commands", parameters)
 
 
 def test_public_names() -> None:
@@ -37,6 +38,7 @@ def test_mcp_tools() -> None:
     async def tools() -> list[dict[str, Any]]:
         async with sdk_client(build_gateway()) as client:
             listed = (await client.list_tools()).tools
-            return [tool.model_dump(mode="json", exclude_none=True) for tool in listed]
+            tools = {tool.name: tool.model_dump(mode="json", exclude_none=True) for tool in listed}
+            return [tools[name] for name in sorted(tools)]
 
     check_surface("mcp_tools", asyncio.run(tools()))

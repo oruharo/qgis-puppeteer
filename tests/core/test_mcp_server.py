@@ -140,6 +140,8 @@ def test_the_tool_list_is_what_the_sdk_would_send(monkeypatch: pytest.MonkeyPatc
         # 頼まれたのと違う動きをしたのに「成功」と返してしまう
         assert mine["inputSchema"].pop("additionalProperties") is False
         assert "additionalProperties" not in reference["inputSchema"]
+        # SDK は、docstring の字下げを残す
+        reference["description"] = inspect.cleandoc(reference["description"])
         assert mine == reference, mine["name"]
 
 

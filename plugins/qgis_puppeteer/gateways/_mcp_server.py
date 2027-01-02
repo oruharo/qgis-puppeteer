@@ -352,7 +352,7 @@ class _Tool:
         self.description: dict[str, Any] = {
             "name": self.name,
             "title": title,
-            "description": fn.__doc__ or "",
+            "description": inspect.cleandoc(fn.__doc__ or ""),
             "inputSchema": self._input_schema(),
             "annotations": annotations.to_json(),
         }

@@ -28,64 +28,13 @@ from collections.abc import Callable
 from typing import Any
 
 from qgis_puppeteer._version import __version__
+from qgis_puppeteer.commands import COMMANDS
 
 # Handler の型エイリアス（`qgis_puppeteer.worker_state.Handler` と同じ）。
 # 循環依存を避けるためここでは自前定義。
 Handler = Callable[[dict[str, Any]], Any]
 
 logger = logging.getLogger(__name__)
-
-# 各コマンドが受け付ける引数。ここに無い引数が来たら、実行せずに断る
-# （`_refuse_unknown_params`）。引数を足すときは、ここにも足す。
-PARAMETERS: dict[str, frozenset[str]] = {
-    command: frozenset(names.split())
-    for command, names in {
-        "qgis_list_layers": "",
-        "qgis_get_layer_info": "layer_name",
-        "qgis_select_features": "layer_name expression wait",
-        "qgis_get_selected_features": "layer_name limit",
-        "qgis_execute_python": "code",
-        "qgis_execute_with_permission": "code permission",
-        "qgis_get_whitelist": "",
-        "qgis_clear_session_permissions": "",
-        "qgis_screenshot": "output_path width height overwrite",
-        "qgis_render_map": (
-            "output_path extent crs width height dpi layers background_color "
-            "antialiasing draw_labels draw_selection overwrite"
-        ),
-        "qgis_get_canvas_extent": "",
-        "qgis_set_canvas_extent": "xmin ymin xmax ymax wait",
-        "qgis_get_leftover_state": "items",
-        "qgis_canvas_mouse": (
-            "action point points button modifiers crs pixel steps delta canvas wait"
-        ),
-        "qgis_press_key": "key text action modifiers target canvas wait",
-        "qgis_snapshot_ui": "max_depth include_invisible include_main_window",
-        "qgis_click_widget": "selector wait kind cell",
-        "qgis_fill": "selector value wait verify commit",
-        "qgis_blur": "selector",
-        "qgis_select": "selector value wait verify",
-        "qgis_check": "selector wait verify cell",
-        "qgis_uncheck": "selector wait verify cell",
-        "qgis_set_value": "selector value wait verify cell",
-        "qgis_read_rows": "selector start max_rows role cell path",
-        "qgis_close_widget": "selector wait",
-        "qgis_check_actionability": "selector operation",
-        "qgis_register_dialog_handler": "name predicate action once button",
-        "qgis_unregister_dialog_handler": "name",
-        "qgis_list_dialog_handlers": "",
-        "qgis_clear_dialog_handlers": "",
-        "qgis_get_recent_exceptions": "limit",
-        "qgis_clear_recent_exceptions": "",
-        "qgis_get_recent_messages": "min_level tags sources after_seq limit",
-        "qgis_clear_recent_messages": "",
-        "test.signal_spy_start": "selector signal max_emissions",
-        "test.signal_spy_get_emissions": "spy_id since_index",
-        "test.signal_spy_count": "spy_id",
-        "test.signal_spy_stop": "spy_id",
-        "test.wait_for_signal": "selector signal timeout_ms",
-    }.items()
-}
 
 
 def _refuse_unknown_params(command: str, handler: Handler) -> Handler:
@@ -94,7 +43,7 @@ def _refuse_unknown_params(command: str, handler: Handler) -> Handler:
     呼ぶ側のほうが新しい版だと、この版に無い引数が来うる。無視して実行すると、
     頼まれたのと違う動きをしたのに「成功」と返してしまう。
     """
-    known = PARAMETERS[command]
+    known = {param.name for param in COMMANDS[command].params}
 
     def checked(params: dict[str, Any]) -> Any:
         unknown = sorted(set(params or ()) - known)

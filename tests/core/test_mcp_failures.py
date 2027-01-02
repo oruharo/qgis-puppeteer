@@ -17,8 +17,9 @@ import pytest
 from mcp.types import CallToolResult
 from qgis_puppeteer import waiting
 from qgis_puppeteer.client import RequestError
-from qgis_puppeteer.gateways import mcp as gateway_mod
-from qgis_puppeteer.gateways.mcp import GatewayContext, build_gateway
+from qgis_puppeteer.gateways import images
+from qgis_puppeteer.gateways.connection import GatewayContext
+from qgis_puppeteer.gateways.mcp import build_gateway
 from qgis_puppeteer.gateways.recording import McpRecorder
 from qgis_puppeteer.protocol import Error
 
@@ -300,7 +301,7 @@ def test_a_relative_path_is_left_for_qgis_to_refuse() -> None:
 def test_an_image_that_would_lose_the_result_is_not_attached(tmp_path: Path, over: int) -> None:
     png = tmp_path / "map.png"
     header = b"\x89PNG\r\n\x1a\n"
-    png.write_bytes(header.ljust(gateway_mod.MAX_INLINE_IMAGE_BYTES + over, b"x"))
+    png.write_bytes(header.ljust(images.MAX_INLINE_IMAGE_BYTES + over, b"x"))
     result, _ = _call("qgis_render_map", {"success": True, "path": str(png)})
     assert not result.is_error
     assert [c.type for c in result.content] == (["text"] if over else ["text", "image"])

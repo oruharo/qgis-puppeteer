@@ -19,6 +19,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from qgis_puppeteer.commands import COMMANDS
 
 # ==============================================================
 # テスト前準備：フェイク qgis_puppeteer.qgis_tools モジュールを sys.modules に注入
@@ -649,20 +650,34 @@ class TestUnknownParameters:
         assert fake_tools["layer"].get_layer_info.calls == []
 
     def test_every_command_lists_its_parameters(self, fake_tools: dict[str, Any]) -> None:
-        from qgis_puppeteer.qgis_plugin.handlers import PARAMETERS
-
-        core = {name for name in PARAMETERS if name.startswith("qgis_")}
+        core = {name for name in COMMANDS if name.startswith("qgis_")}
         assert set(_import_build_handlers()(None)) == core
 
     def test_the_list_matches_what_the_handlers_read(self) -> None:
-        """`PARAMETERS` と、コードが `params` から読む名前が同じ（足し忘れを見つける）。"""
-        from qgis_puppeteer.qgis_plugin.handlers import PARAMETERS
+        """命令の表と、コードが `params` から読む名前が同じ（足し忘れを見つける）。"""
+        read = {name: {key for key, _ in found} for name, found in _read_by_handlers().items()}
+        assert read == {name: {p.name for p in c.params} for name, c in COMMANDS.items()}
 
-        assert _parameters_read_by_handlers() == {k: set(v) for k, v in PARAMETERS.items()}
+    def test_the_defaults_match_what_the_handlers_use(self) -> None:
+        """省いたときの値が、表と Worker で同じ（表の値は、MCP のクライアントに見せている）。"""
+        # 表には null と書き、実際の数は Worker が決める。operation は、無ければ click と同じ
+        decided_by_the_worker = {
+            ("qgis_canvas_mouse", "steps"),
+            ("qgis_canvas_mouse", "delta"),
+            ("qgis_read_rows", "max_rows"),
+            ("qgis_check_actionability", "operation"),
+        }
+        used = _read_by_handlers()
+        for name, command in COMMANDS.items():
+            for param in command.params:
+                found = {default for key, default in used[name] if key == param.name}
+                if param.required or (name, param.name) in decided_by_the_worker:
+                    continue
+                assert found == {repr(param.default)}, (name, param.name)
 
 
-def _parameters_read_by_handlers() -> dict[str, set[str]]:
-    """handlers.py を読み、コマンドごとに、引数の dict から読む名前を集める。
+def _read_by_handlers() -> dict[str, set[tuple[str, str]]]:
+    """handlers.py を読み、コマンドごとに、引数の dict から読む名前と、無いときの値を集める。
 
     dict を丸ごと渡しているコマンドは、渡した先の関数（qgis_tools）の中も見る。
     """
@@ -670,10 +685,11 @@ def _parameters_read_by_handlers() -> dict[str, set[str]]:
     tree = ast.parse((plugin / "qgis_plugin" / "handlers.py").read_text("utf-8"))
     functions = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
 
-    def names_read(node: ast.AST) -> set[str]:
-        names: set[str] = set()
+    def names_read(node: ast.AST) -> set[tuple[str, str]]:
+        names: set[tuple[str, str]] = set()
         for n in ast.walk(node):
             key: ast.expr | None = None
+            default = "None"
             if isinstance(n, ast.Subscript) and ast.unparse(n.value) in ("params", "p"):
                 key = n.slice
             elif (
@@ -682,6 +698,7 @@ def _parameters_read_by_handlers() -> dict[str, set[str]]:
                 and n.args
             ):
                 key = n.args[0]
+                default = ast.unparse(n.args[1]) if len(n.args) > 1 else default
             elif (
                 isinstance(n, ast.Call)
                 and isinstance(n.func, ast.Attribute)
@@ -700,10 +717,10 @@ def _parameters_read_by_handlers() -> dict[str, set[str]]:
                 for f in called:
                     names |= names_read(f)
             if isinstance(key, ast.Constant):
-                names.add(str(key.value))
+                names.add((str(key.value), default))
         return names
 
-    found: dict[str, set[str]] = {}
+    found: dict[str, set[tuple[str, str]]] = {}
     for n in ast.walk(tree):
         if not (isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Subscript)):
             continue

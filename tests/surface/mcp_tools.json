@@ -1,32 +1,30 @@
 [
   {
-    "name": "qgis_list_instances",
-    "title": "QGIS インスタンス一覧",
-    "description": "QGIS インスタンス一覧を返す（切断直後のものも含む）。\n\n        各要素の state は \"active\" / \"unresponsive\" / \"disconnected\"。\n        unresponsive は QGIS は生きているが GUI スレッドが塞がっていて（プロジェクト\n        読み込み中、長いスクリプト実行中など）Hub のハートビートに 20 秒以上応答して\n        いない状態。起動直後のプロジェクト読み込み中は普通にこうなる。呼び出しは\n        受け付けられ、GUI スレッドが空き次第処理される。呼び出しが遅いときは、selector を\n        疑う前に last_seen_ago を見る。disconnected は接続が切れて\n        Hub が再接続を待っている状態で、grace_expires_in 秒後に登録が消える。\n        last_seen_ago は最後に応答を確認してからの秒数。package_version はその QGIS の\n        プラグインの版。この MCP サーバと版が違うときだけ version_note が付く。\n        ",
+    "name": "qgis_blur",
+    "title": "欄を離れる",
+    "description": "欄を離れる（qgis_fill(commit=false) のあと。Locator の blur）。\n\nqgis_fill の確定と同じく、補完の一覧を閉じてから離れ、editingFinished が出る。\nフォーカスがその部品の中に無ければ何もしない（left: false）。途中の入力なら\ninput_not_acceptable。",
     "input_schema": {
       "type": "object",
-      "title": "qgis_list_instancesArguments",
-      "properties": {},
-      "additionalProperties": false
-    },
-    "annotations": {
-      "read_only_hint": true,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_use_instance",
-    "title": "使用する QGIS インスタンスを選ぶ",
-    "description": "以後のツール呼び出しで使う instance を sticky に設定する。\n\n        selector は launch_token > @label > label > instance_id > プロジェクト名\n        の順に解決する。以後 instance を省略した呼び出しは、ここで選んだ\n        インスタンスに送られる。該当が無い場合と複数一致した場合は\n        instance_not_found、該当はあるが接続が切れて再接続待ちなら\n        instance_disconnected を返す（QGIS は、できれば自分でつなぎ直す。Hub はあと\n        grace_expires_in 秒待つ）。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_use_instanceArguments",
+      "title": "qgis_blurArguments",
       "properties": {
         "selector": {
-          "type": "string",
+          "additionalProperties": true,
+          "type": "object",
+          "description": "対象ウィジェットの指定。照合キーは object_name（最も確実）/ object_name_re / text / class / title / title_contains / label / placeholder / role / text_contains / text_re / attr / window（true でトップレベルの窓だけ）/ class_inherits（Qt の型の系譜。class では QDialog に見える C++ の QgsAttributeDialog などにも当たる）。絞り込みは scope（既定 'modal'、ほかに 'active_window' / 'popup' / 'any' / 'modal_stack[N]'）/ root_object_name / index。qgis_snapshot_ui の出力から組み立てる。scope='popup' は開いているメニュー（QMenu.exec() など）で、項目は {'class': 'QAction', 'text': ...} で指し、click すると選ばれる。scope='modal_stack[N]' は開いているモーダルを外側から並べた N 番目の中（0 が一番外、-1 が最前面）で、モーダルの上に別のモーダルが開いているとき、外側のモーダルの中を探すのに使う。",
           "title": "Selector"
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
         }
       },
       "additionalProperties": false,
@@ -36,804 +34,15 @@
     },
     "annotations": {
       "read_only_hint": false,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_wait_ready",
-    "title": "QGIS が使えるまで待つ",
-    "description": "QGIS インスタンスが呼び出しを処理できる状態になるまで待つ。\n\n        QGIS を起動した直後や、重いプロジェクトを開いた直後に使う。起動直後は\n        Hub 自体がまだ listen していないことがあるが、それも timeout_s の内で待つ\n        （他のツールと違い hub_unreachable で即座には返らない）。「一覧に載っている」\n        だけでは足りない — 登録直後は GUI スレッドが読み込みで塞がっていて、その間の\n        呼び出しは待たされる。ここでは state が active で、かつ軽い read-only の往復\n        （qgis_get_canvas_extent）が返るまで待つ。\n\n        ready はプロジェクト読み込み完了と同じではない。QGIS は起動直後、読み込みを\n        始める前に一瞬 GUI が空くので、実測では ready が 11 秒、レイヤが出そろうのが\n        31 秒だった。レイヤを触るなら require_project=true を付ける（読み込み完了後に\n        project が届いてから往復を確認する）。\n\n        成功すると instance と待った秒数を返す。timeout_s 以内に使えなければ\n        isError と code=not_ready、その時点の一覧（Hub に繋がらなかった場合はその理由）\n        を返す。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_wait_readyArguments",
-      "properties": {
-        "timeout_s": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "maximum": 600,
-          "description": "待つ上限秒。重いプロジェクトの読み込みは数分かかることがある。",
-          "title": "Timeout S",
-          "default": 60.0
-        },
-        "require_project": {
-          "type": "boolean",
-          "description": "true にすると、プロジェクトの読み込みが完了して project が入るまで待つ。レイヤを扱うなら true。プロジェクトを開かない QGIS では満たされないので、その場合は false のまま。",
-          "title": "Require Project",
-          "default": false
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false
-    },
-    "annotations": {
-      "read_only_hint": true,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_list_layers",
-    "title": "レイヤ一覧",
-    "description": "QGIS プロジェクトのレイヤ一覧を返す。",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_list_layersArguments",
-      "properties": {
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false
-    },
-    "annotations": {
-      "read_only_hint": true,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_get_layer_info",
-    "title": "レイヤ情報",
-    "description": "指定レイヤのメタデータを返す。",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_get_layer_infoArguments",
-      "properties": {
-        "layer_name": {
-          "type": "string",
-          "description": "レイヤの名前か ID。同じ名前のレイヤが複数あれば layer_ambiguous で断るので、details.candidates の ID で指し直す。",
-          "title": "Layer Name"
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "layer_name"
-      ]
-    },
-    "annotations": {
-      "read_only_hint": true,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_select_features",
-    "title": "フィーチャを選択",
-    "description": "式に一致するフィーチャを選択する（QGIS の式構文）。\n\n        例: \"population\" > 1000\n\n        wait は qgis_click_widget と同じ。wait=false では selected_count は返らない。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_select_featuresArguments",
-      "properties": {
-        "layer_name": {
-          "type": "string",
-          "description": "レイヤの名前か ID。同じ名前のレイヤが複数あれば layer_ambiguous で断るので、details.candidates の ID で指し直す。",
-          "title": "Layer Name"
-        },
-        "expression": {
-          "type": "string",
-          "title": "Expression"
-        },
-        "wait": {
-          "type": "boolean",
-          "title": "Wait",
-          "default": true
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "layer_name",
-        "expression"
-      ]
-    },
-    "annotations": {
-      "read_only_hint": false,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_get_selected_features",
-    "title": "選択中フィーチャを取得",
-    "description": "選択中フィーチャの属性を最大 limit 件返す。",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_get_selected_featuresArguments",
-      "properties": {
-        "layer_name": {
-          "type": "string",
-          "description": "レイヤの名前か ID。同じ名前のレイヤが複数あれば layer_ambiguous で断るので、details.candidates の ID で指し直す。",
-          "title": "Layer Name"
-        },
-        "limit": {
-          "type": "integer",
-          "title": "Limit",
-          "default": 100
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "layer_name"
-      ]
-    },
-    "annotations": {
-      "read_only_hint": true,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_execute_python",
-    "title": "Python を実行",
-    "description": "ホワイトリストで許可された Python コードを QGIS 内で実行する。\n\n        値を受け取るには、コード内で `_result` に代入する。最終式の自動評価は\n        行わないので、代入しなければ result_set=false で返る。ホワイトリストに\n        無いコードは qgis_execute_with_permission を使う。コードの例外は\n        code=python_error（details.traceback）。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_execute_pythonArguments",
-      "properties": {
-        "code": {
-          "type": "string",
-          "title": "Code"
-        },
-        "timeout_s": {
-          "anyOf": [
-            {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 300.0
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "QGIS の応答を待つ上限秒（省略時は 30）。30 秒を超えそうな処理では 延ばす。足りないと instance_timeout になり、処理は QGIS で続いているかもしれないのに、結果は受け取れない。",
-          "title": "Timeout S",
-          "default": null
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "code"
-      ]
-    },
-    "annotations": {
-      "read_only_hint": false,
       "destructive_hint": true,
-      "idempotent_hint": false,
+      "idempotent_hint": true,
       "open_world_hint": true
-    }
-  },
-  {
-    "name": "qgis_execute_with_permission",
-    "title": "許可付きで Python を実行",
-    "description": "ユーザー許可付きで Python コードを実行する。\n\n        permission は \"once\"（この 1 回だけ）/ \"session\"（この QGIS が動いている\n        間）/ \"cancel\"（実行しない）。この引数はユーザーの判断を代弁するものなので、\n        先に本人へ内容を示して確認すること。値の受け取り方は qgis_execute_python と\n        同じで、`_result` に代入する。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_execute_with_permissionArguments",
-      "properties": {
-        "code": {
-          "type": "string",
-          "title": "Code"
-        },
-        "permission": {
-          "enum": [
-            "once",
-            "session",
-            "cancel"
-          ],
-          "type": "string",
-          "description": "ユーザーの判断。once=この 1 回だけ、session=この QGIS が動いている間、cancel=実行しない。ホワイトリストへ永続追加する always は MCP からは選べない（永続的に許可を広げるのは人間の操作に限る）。",
-          "title": "Permission"
-        },
-        "timeout_s": {
-          "anyOf": [
-            {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 300.0
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "QGIS の応答を待つ上限秒（省略時は 30）。30 秒を超えそうな処理では 延ばす。足りないと instance_timeout になり、処理は QGIS で続いているかもしれないのに、結果は受け取れない。",
-          "title": "Timeout S",
-          "default": null
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "code",
-        "permission"
-      ]
-    },
-    "annotations": {
-      "read_only_hint": false,
-      "destructive_hint": true,
-      "idempotent_hint": false,
-      "open_world_hint": true
-    }
-  },
-  {
-    "name": "qgis_get_whitelist",
-    "title": "ホワイトリストを取得",
-    "description": "現在のホワイトリスト内容を返す。",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_get_whitelistArguments",
-      "properties": {
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false
-    },
-    "annotations": {
-      "read_only_hint": true,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_clear_session_permissions",
-    "title": "セッション許可をクリア",
-    "description": "セッション中に付与された実行許可をクリアする。",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_clear_session_permissionsArguments",
-      "properties": {
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false
-    },
-    "annotations": {
-      "read_only_hint": false,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_screenshot",
-    "title": "キャンバスを撮影",
-    "description": "マップキャンバスに今映っている画像を保存し、保存先のパスを返す。\n\n        写るのはキャンバスだけ（メインウィンドウやダイアログは写らない）。サイズは\n        キャンバス次第で、width / height はキャンバスの無い headless のときだけ効く。\n        結果の width / height は保存した画像の実サイズ。範囲・サイズ・DPI を固定\n        したいときは qgis_render_map を使う。地図が描き終わるまで最大 10 秒待ってから撮る。\n        終わらなければ途中の画像を保存し、complete=false と warning を返すので、あとで\n        撮り直す。まだ何も描いていないキャンバスは背景色だけの画像になる。\n        プロジェクトもレイヤも開いていない QGIS はキャンバスの代わりにようこそ画面を\n        出しているので、そのあいだは失敗する。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_screenshotArguments",
-      "properties": {
-        "output_path": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "保存先。.png で終わる絶対パス（QGIS が書くので、QGIS から見たパス）。省略すると一時ファイル。",
-          "title": "Output Path",
-          "default": null
-        },
-        "width": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Width",
-          "default": null
-        },
-        "height": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Height",
-          "default": null
-        },
-        "overwrite": {
-          "type": "boolean",
-          "description": "output_path に既にあるファイルを上書きする。false（既定）なら file_exists で断る。",
-          "title": "Overwrite",
-          "default": false
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false
-    },
-    "annotations": {
-      "read_only_hint": false,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_render_map",
-    "title": "地図を画像に描画",
-    "description": "範囲・CRS・サイズ・DPI・レイヤを指定して地図を PNG に描画する。\n\n        qgis_screenshot と違い、キャンバスの大きさや画面の表示スケールに左右され\n        ない。省略時は 800 x 600、96 dpi、今のキャンバスの範囲・CRS・表示中レイヤ。\n        結果の render_errors はレイヤごとの描画エラー（画像には出ない失敗）。\n        skipped_layers は描かれなかったレイヤと理由（壊れている invalid_layer、縮尺の\n        範囲外 out_of_scale_range、範囲に無い outside_extent など）。空でなければ、\n        画像にそのレイヤは写っていない。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_render_mapArguments",
-      "properties": {
-        "output_path": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "保存先。.png で終わる絶対パス（QGIS が書くので、QGIS から見たパス）。省略すると一時ファイル。",
-          "title": "Output Path",
-          "default": null
-        },
-        "extent": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "number"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "[xmin, ymin, xmax, ymax]（crs の座標）。省略時は今のキャンバスの範囲。出力の縦横比に合わせて広げられ、実際に描いた範囲が結果の extent に入る。",
-          "title": "Extent",
-          "default": null
-        },
-        "crs": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "出力 CRS（例 'EPSG:3857'）。省略時はキャンバスの CRS。",
-          "title": "Crs",
-          "default": null
-        },
-        "width": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Width",
-          "default": null
-        },
-        "height": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Height",
-          "default": null
-        },
-        "dpi": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Dpi",
-          "default": null
-        },
-        "layers": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "描画するレイヤ ID（先頭が最前面）。省略時はキャンバスに表示中のレイヤ。ID は qgis_list_layers で分かる。",
-          "title": "Layers",
-          "default": null
-        },
-        "background_color": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "'#RRGGBB' / '#AARRGGBB' / 色名。",
-          "title": "Background Color",
-          "default": null
-        },
-        "antialiasing": {
-          "type": "boolean",
-          "title": "Antialiasing",
-          "default": true
-        },
-        "draw_labels": {
-          "type": "boolean",
-          "title": "Draw Labels",
-          "default": true
-        },
-        "draw_selection": {
-          "type": "boolean",
-          "title": "Draw Selection",
-          "default": true
-        },
-        "include_image": {
-          "type": "boolean",
-          "description": "描画した PNG を結果に画像として添える。大きすぎる画像（675 KB 超）と、別の機械の QGIS が描いた画像は添えず、inline_image に理由を返す（保存先は path。QGIS の機械のパス）。",
-          "title": "Include Image",
-          "default": true
-        },
-        "overwrite": {
-          "type": "boolean",
-          "description": "output_path に既にあるファイルを上書きする。false（既定）なら file_exists で断る。",
-          "title": "Overwrite",
-          "default": false
-        },
-        "timeout_s": {
-          "anyOf": [
-            {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 300.0
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "QGIS の応答を待つ上限秒（省略時は 30）。30 秒を超えそうな処理では 延ばす。足りないと instance_timeout になり、処理は QGIS で続いているかもしれないのに、結果は受け取れない。",
-          "title": "Timeout S",
-          "default": null
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false
-    },
-    "annotations": {
-      "read_only_hint": false,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_get_canvas_extent",
-    "title": "キャンバス範囲を取得",
-    "description": "現在のキャンバス範囲を返す。座標は地図の CRS（結果の crs）。",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_get_canvas_extentArguments",
-      "properties": {
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false
-    },
-    "annotations": {
-      "read_only_hint": true,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_set_canvas_extent",
-    "title": "キャンバス範囲を設定",
-    "description": "キャンバス範囲を指定する。wait は qgis_click_widget と同じ。\n\n        座標は地図の CRS（結果の crs。qgis_get_canvas_extent でも分かる）。キャンバスの\n        縦横比に合わせて広がるので、結果の extent は変えたあとに読み直した範囲、\n        requested_extent は頼んだ範囲。wait=false では extent は無い。幅か高さが 0 の\n        範囲は invalid_argument。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_set_canvas_extentArguments",
-      "properties": {
-        "xmin": {
-          "type": "number",
-          "title": "Xmin"
-        },
-        "ymin": {
-          "type": "number",
-          "title": "Ymin"
-        },
-        "xmax": {
-          "type": "number",
-          "title": "Xmax"
-        },
-        "ymax": {
-          "type": "number",
-          "title": "Ymax"
-        },
-        "wait": {
-          "type": "boolean",
-          "title": "Wait",
-          "default": true
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "xmin",
-        "ymin",
-        "xmax",
-        "ymax"
-      ]
-    },
-    "annotations": {
-      "read_only_hint": false,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_get_leftover_state",
-    "title": "残った状態を読む",
-    "description": "作業のあとに確かめたい QGIS の状態を 1 回で読む（既定は全部）。\n\n        見えているダイアログ（dialogs）、ポップアップ（popup）、編集中のレイヤと未保存の\n        変更・取り消しの数（editing）、マップツール（map_tool）、レイヤごとの選択の数\n        （selection）、レイヤツリーと凡例のチェック（layer_tree）、レイヤとグループ\n        （layers）、アクティブレイヤ（active_layer）、プロジェクトの未保存（project_dirty）、\n        メッセージバーの帯（message_bar。duration は自動で消えるまでの秒数で、0 は閉じる\n        まで残る）。作業の前と後で読み比べると、閉じ忘れや戻し忘れが分かる。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_get_leftover_stateArguments",
-      "properties": {
-        "items": {
-          "anyOf": [
-            {
-              "items": {
-                "enum": [
-                  "dialogs",
-                  "popup",
-                  "editing",
-                  "editing_modified",
-                  "map_tool",
-                  "selection",
-                  "layer_tree",
-                  "layers",
-                  "active_layer",
-                  "project_dirty",
-                  "message_bar"
-                ],
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Items",
-          "default": null
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false
-    },
-    "annotations": {
-      "read_only_hint": true,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
     }
   },
   {
     "name": "qgis_canvas_mouse",
     "title": "キャンバスをマウスで操作",
-    "description": "地図のキャンバスにマウスの操作を送る（マップツールが受け取る、人の操作と同じ形）。\n\n        point は地図の座標 [x, y]（既定はキャンバスの CRS。crs を付ければその CRS、\n        pixel=true なら viewport の画素）。範囲は qgis_get_canvas_extent で見てから決める。\n        click はその位置へ動かしてから押して離す。double / press / release / move も\n        同じ point を取る。drag は points（2 点以上）で、間を steps 回（既定 5）動かす。\n        wheel は delta ノッチ（正で拡大）。地図の外の点は point_outside_canvas、\n        ほかの widget（メッセージバーの帯など）が重なっている点は point_covered\n        （covered_by に重なっている widget）。\n        戻り値の map_point は、マップツールが受け取る地図の点（画素に丸めるので、\n        頼んだ点から map_units_per_pixel の半分までずれる）。map_tool は今のマップ\n        ツール。右クリックで作図を終えると属性のフォームを exec() で出すツールが\n        あるので、そのときは wait=false にし、qgis_register_dialog_handler で答える。\n        canvas はメイン以外のキャンバスの selector。\n        ",
+    "description": "地図のキャンバスにマウスの操作を送る（マップツールが受け取る、人の操作と同じ形）。\n\npoint は地図の座標 [x, y]（既定はキャンバスの CRS。crs を付ければその CRS、\npixel=true なら viewport の画素）。範囲は qgis_get_canvas_extent で見てから決める。\nclick はその位置へ動かしてから押して離す。double / press / release / move も\n同じ point を取る。drag は points（2 点以上）で、間を steps 回（既定 5）動かす。\nwheel は delta ノッチ（正で拡大）。地図の外の点は point_outside_canvas、\nほかの widget（メッセージバーの帯など）が重なっている点は point_covered\n（covered_by に重なっている widget）。\n戻り値の map_point は、マップツールが受け取る地図の点（画素に丸めるので、\n頼んだ点から map_units_per_pixel の半分までずれる）。map_tool は今のマップ\nツール。右クリックで作図を終えると属性のフォームを exec() で出すツールが\nあるので、そのときは wait=false にし、qgis_register_dialog_handler で答える。\ncanvas はメイン以外のキャンバスの selector。",
     "input_schema": {
       "type": "object",
       "title": "qgis_canvas_mouseArguments",
@@ -999,9 +208,985 @@
     }
   },
   {
+    "name": "qgis_check",
+    "title": "チェックを付ける",
+    "description": "チェックボックス・ラジオボタン・チェックの付く QGroupBox のチェックを付ける。\n\ncell 付きなら、表・ツリー・リストのその行のチェックを付ける（cell の形は\nqgis_click_widget と同じ。ツリーの子の行は {\"path\": [...]}、QGIS のレイヤツリーの\n凡例の分類もこれで指す）。人がチェックを押せる行だけで、押せなければ\ncell_not_checkable / cell_disabled / column_hidden。値は \"checked\" /\n\"unchecked\" / \"partial\" で返る。チェックできない部品は wrong_method。\n人と同じく押す（clicked が出る。行はチェックの印の位置）。すでに付いていれば何もしない。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_checkArguments",
+      "properties": {
+        "selector": {
+          "additionalProperties": true,
+          "type": "object",
+          "description": "対象ウィジェットの指定。照合キーは object_name（最も確実）/ object_name_re / text / class / title / title_contains / label / placeholder / role / text_contains / text_re / attr / window（true でトップレベルの窓だけ）/ class_inherits（Qt の型の系譜。class では QDialog に見える C++ の QgsAttributeDialog などにも当たる）。絞り込みは scope（既定 'modal'、ほかに 'active_window' / 'popup' / 'any' / 'modal_stack[N]'）/ root_object_name / index。qgis_snapshot_ui の出力から組み立てる。scope='popup' は開いているメニュー（QMenu.exec() など）で、項目は {'class': 'QAction', 'text': ...} で指し、click すると選ばれる。scope='modal_stack[N]' は開いているモーダルを外側から並べた N 番目の中（0 が一番外、-1 が最前面）で、モーダルの上に別のモーダルが開いているとき、外側のモーダルの中を探すのに使う。",
+          "title": "Selector"
+        },
+        "wait": {
+          "type": "boolean",
+          "title": "Wait",
+          "default": true
+        },
+        "verify": {
+          "type": "boolean",
+          "title": "Verify",
+          "default": true
+        },
+        "cell": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Cell",
+          "default": null
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "selector"
+      ]
+    },
+    "annotations": {
+      "read_only_hint": false,
+      "destructive_hint": true,
+      "idempotent_hint": false,
+      "open_world_hint": true
+    }
+  },
+  {
+    "name": "qgis_check_actionability",
+    "title": "操作できるかを読む",
+    "description": "selector の widget が今、操作できる状態かを 1 回だけ読む（待たない）。\n\nexists（在るか）/ visible / enabled / not_covered（モーダルに隠れていないか）/\neditable（値を入れられるか。読み取り専用でないか）/ actionable（operation の\nツールが今それを受け付けるか。click は visible と enabled と not_covered、値の操作は\neditable も、set_value は visible と not_covered を要らない）を返す。widget は\n当たった widget の要約、diagnostics は探し方の結果で、当たった数（match_count）や、複数に\n当たったときの候補（candidates）が入る。押せない・入れられない理由を\n調べるのに使う。状態が変わるのを待つなら qgis_wait_for。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_check_actionabilityArguments",
+      "properties": {
+        "selector": {
+          "additionalProperties": true,
+          "type": "object",
+          "description": "対象ウィジェットの指定。照合キーは object_name（最も確実）/ object_name_re / text / class / title / title_contains / label / placeholder / role / text_contains / text_re / attr / window（true でトップレベルの窓だけ）/ class_inherits（Qt の型の系譜。class では QDialog に見える C++ の QgsAttributeDialog などにも当たる）。絞り込みは scope（既定 'modal'、ほかに 'active_window' / 'popup' / 'any' / 'modal_stack[N]'）/ root_object_name / index。qgis_snapshot_ui の出力から組み立てる。scope='popup' は開いているメニュー（QMenu.exec() など）で、項目は {'class': 'QAction', 'text': ...} で指し、click すると選ばれる。scope='modal_stack[N]' は開いているモーダルを外側から並べた N 番目の中（0 が一番外、-1 が最前面）で、モーダルの上に別のモーダルが開いているとき、外側のモーダルの中を探すのに使う。",
+          "title": "Selector"
+        },
+        "operation": {
+          "enum": [
+            "click",
+            "close",
+            "fill",
+            "select",
+            "check",
+            "uncheck",
+            "set_value",
+            "blur",
+            "press"
+          ],
+          "type": "string",
+          "title": "Operation",
+          "default": "click"
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "selector"
+      ]
+    },
+    "annotations": {
+      "read_only_hint": true,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_clear_dialog_handlers",
+    "title": "ダイアログ自動処理を全解除",
+    "description": "登録済みのダイアログ自動処理をすべて解除する（teardown 用）。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_clear_dialog_handlersArguments",
+      "properties": {
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "read_only_hint": false,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_clear_recent_exceptions",
+    "title": "未捕捉の例外の記録を消去",
+    "description": "未捕捉の例外の記録を空にする。確かめたい操作の前に呼ぶ。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_clear_recent_exceptionsArguments",
+      "properties": {
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "read_only_hint": false,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_clear_recent_messages",
+    "title": "ログメッセージの記録を消去",
+    "description": "ログメッセージの記録を空にする（通し番号は戻らない）。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_clear_recent_messagesArguments",
+      "properties": {
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "read_only_hint": false,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_clear_session_permissions",
+    "title": "セッション許可をクリア",
+    "description": "セッション中に付与された実行許可をクリアする。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_clear_session_permissionsArguments",
+      "properties": {
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "read_only_hint": false,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_click_widget",
+    "title": "ウィジェットをクリック",
+    "description": "UI ウィジェットをクリックする。\n\n見つからない・複数一致・無効などは tool error で返る\n（code は widget_not_found / selector_ambiguous / widget_disabled）。\nQt のマウスのイベントで押すとき（cell 付き、kind が左以外、click() を持たない\n独自の部品の中心）、その点にほかの widget（メッセージバーの帯、別の窓など）が\n重なっていれば、人と同じく押せないので押さずに code=point_covered を返す\n（covered_by に重なっている widget）。コンボの左クリックは一覧を開くだけ\n（項目を選ぶのは qgis_select）。人のクリックと同じく、窓がアクティブになり、\nフォーカスはその部品に残る（scope='active_window' はその窓を指す。人が打ちかけて\nいた欄は確定される）。\n\nマウスで押すときは、その点の一番内側の部品に送る（pressed_widget）。どの部品も\n受け取らなければ accepted: false と hint が付く。メニューを持つ QAction は\nメニューバーの位置を押して開く（続けて scope='popup' で項目を選ぶ）。開けなければ\nmenu_not_opened、中心に項目の無いメニューバーやタブの並びは no_item_at_point。\n\nkind は left（既定）/ double / right。cell は表・ツリー・リストの行で、\n{\"row\": N} か {\"text\": セルの文字, \"column\": 見出しの名前か番号}（column を\n省くと全列から探す）。ツリーの子の行は {\"path\": [\"グループ\", \"レイヤ\"]}（各段は\n文字か番号。畳まれた段は開いてから押す）。cell 付きならそのセルの位置に、kind\nが左以外なら Qt のマウスのイベントで押す。right は customContextMenuRequested\nも出す。右クリックで開くメニューは exec() で止まるので wait=false にし、\nscope='popup' で項目を選ぶ。\n\nwait=false は処理を QGIS 側に積んですぐ返す（queued: true）。押すと確認\n（QMessageBox.question など）を exec() で出す操作は、確認が閉じるまで\n返らず時間切れになるので、wait=false にして確認には\nqgis_register_dialog_handler（action=\"button\"）で答える。積んだ処理の\n失敗は qgis_get_recent_exceptions に残る。\n\nWindows の OS のファイルダイアログ（QFileDialog.getOpenFileName などの既定）は\nQt のウィジェットではないので、ファイルを選ぶことも、ボタンを押すこともできない。\nqgis_snapshot_ui には中身の無い QFileDialog として出る。\nqgis_close_widget（{\"class\": \"QFileDialog\"}）で閉じる（キャンセルと同じ）。パスの欄が\nQgsFileWidget なら、ダイアログを開かずに qgis_fill でパスを入れる。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_click_widgetArguments",
+      "properties": {
+        "selector": {
+          "additionalProperties": true,
+          "type": "object",
+          "description": "対象ウィジェットの指定。照合キーは object_name（最も確実）/ object_name_re / text / class / title / title_contains / label / placeholder / role / text_contains / text_re / attr / window（true でトップレベルの窓だけ）/ class_inherits（Qt の型の系譜。class では QDialog に見える C++ の QgsAttributeDialog などにも当たる）。絞り込みは scope（既定 'modal'、ほかに 'active_window' / 'popup' / 'any' / 'modal_stack[N]'）/ root_object_name / index。qgis_snapshot_ui の出力から組み立てる。scope='popup' は開いているメニュー（QMenu.exec() など）で、項目は {'class': 'QAction', 'text': ...} で指し、click すると選ばれる。scope='modal_stack[N]' は開いているモーダルを外側から並べた N 番目の中（0 が一番外、-1 が最前面）で、モーダルの上に別のモーダルが開いているとき、外側のモーダルの中を探すのに使う。",
+          "title": "Selector"
+        },
+        "wait": {
+          "type": "boolean",
+          "title": "Wait",
+          "default": true
+        },
+        "kind": {
+          "enum": [
+            "left",
+            "double",
+            "right"
+          ],
+          "type": "string",
+          "title": "Kind",
+          "default": "left"
+        },
+        "cell": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Cell",
+          "default": null
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "selector"
+      ]
+    },
+    "annotations": {
+      "read_only_hint": false,
+      "destructive_hint": true,
+      "idempotent_hint": false,
+      "open_world_hint": true
+    }
+  },
+  {
+    "name": "qgis_close_widget",
+    "title": "窓を閉じる",
+    "description": "selector の widget の窓を、人が × を押したときと同じく閉じる。\n\ncloseEvent が走る（QDialog なら reject 相当）。closeEvent で閉じるのを断った窓は\nclosed: false（失敗ではない）。閉じるときに確認を exec() で出す窓は wait=false\nにし、確認には qgis_register_dialog_handler で答える。QGIS のメインウィンドウは\n閉じない（widget_not_closable）。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_close_widgetArguments",
+      "properties": {
+        "selector": {
+          "additionalProperties": true,
+          "type": "object",
+          "description": "対象ウィジェットの指定。照合キーは object_name（最も確実）/ object_name_re / text / class / title / title_contains / label / placeholder / role / text_contains / text_re / attr / window（true でトップレベルの窓だけ）/ class_inherits（Qt の型の系譜。class では QDialog に見える C++ の QgsAttributeDialog などにも当たる）。絞り込みは scope（既定 'modal'、ほかに 'active_window' / 'popup' / 'any' / 'modal_stack[N]'）/ root_object_name / index。qgis_snapshot_ui の出力から組み立てる。scope='popup' は開いているメニュー（QMenu.exec() など）で、項目は {'class': 'QAction', 'text': ...} で指し、click すると選ばれる。scope='modal_stack[N]' は開いているモーダルを外側から並べた N 番目の中（0 が一番外、-1 が最前面）で、モーダルの上に別のモーダルが開いているとき、外側のモーダルの中を探すのに使う。",
+          "title": "Selector"
+        },
+        "wait": {
+          "type": "boolean",
+          "title": "Wait",
+          "default": true
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "selector"
+      ]
+    },
+    "annotations": {
+      "read_only_hint": false,
+      "destructive_hint": true,
+      "idempotent_hint": false,
+      "open_world_hint": true
+    }
+  },
+  {
+    "name": "qgis_execute_python",
+    "title": "Python を実行",
+    "description": "ホワイトリストで許可された Python コードを QGIS 内で実行する。\n\n値を受け取るには、コード内で `_result` に代入する。最終式の自動評価は\n行わないので、代入しなければ result_set=false で返る。ホワイトリストに\n無いコードは qgis_execute_with_permission を使う。コードの例外は\ncode=python_error（details.traceback）。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_execute_pythonArguments",
+      "properties": {
+        "code": {
+          "type": "string",
+          "title": "Code"
+        },
+        "timeout_s": {
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 300.0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "QGIS の応答を待つ上限秒（省略時は 30）。30 秒を超えそうな処理では 延ばす。足りないと instance_timeout になり、処理は QGIS で続いているかもしれないのに、結果は受け取れない。",
+          "title": "Timeout S",
+          "default": null
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code"
+      ]
+    },
+    "annotations": {
+      "read_only_hint": false,
+      "destructive_hint": true,
+      "idempotent_hint": false,
+      "open_world_hint": true
+    }
+  },
+  {
+    "name": "qgis_execute_with_permission",
+    "title": "許可付きで Python を実行",
+    "description": "ユーザー許可付きで Python コードを実行する。\n\npermission は \"once\"（この 1 回だけ）/ \"session\"（この QGIS が動いている\n間）/ \"cancel\"（実行しない）。この引数はユーザーの判断を代弁するものなので、\n先に本人へ内容を示して確認すること。値の受け取り方は qgis_execute_python と\n同じで、`_result` に代入する。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_execute_with_permissionArguments",
+      "properties": {
+        "code": {
+          "type": "string",
+          "title": "Code"
+        },
+        "permission": {
+          "enum": [
+            "once",
+            "session",
+            "cancel"
+          ],
+          "type": "string",
+          "description": "ユーザーの判断。once=この 1 回だけ、session=この QGIS が動いている間、cancel=実行しない。ホワイトリストへ永続追加する always は MCP からは選べない（永続的に許可を広げるのは人間の操作に限る）。",
+          "title": "Permission"
+        },
+        "timeout_s": {
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 300.0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "QGIS の応答を待つ上限秒（省略時は 30）。30 秒を超えそうな処理では 延ばす。足りないと instance_timeout になり、処理は QGIS で続いているかもしれないのに、結果は受け取れない。",
+          "title": "Timeout S",
+          "default": null
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "permission"
+      ]
+    },
+    "annotations": {
+      "read_only_hint": false,
+      "destructive_hint": true,
+      "idempotent_hint": false,
+      "open_world_hint": true
+    }
+  },
+  {
+    "name": "qgis_fill",
+    "title": "入力欄に値を入れる",
+    "description": "入力欄に人と同じく打ち、欄を離れる。人の代わりに打つときはこれ（Locator の fill）。\n\n入力欄（LineEdit / TextEdit）・スピンボックス・日付（\"yyyy-MM-dd\"）・時刻\n（\"HH:mm:ss\"）・日時（\"yyyy-MM-ddTHH:mm:ss\"）・QGIS のファイル・フォルダ選択の部品\n（QgsFileWidget。パスの文字列で、ダイアログを開かずに入る）が相手。ほかの部品は\nwrong_method（hint に合うツール）。見えない部品は widget_not_visible、モーダルの裏は\nwidget_covered（タブを開く・モーダルを閉じる・qgis_wait_for(until=\"actionable\") で\n待つ）、読み取り専用は widget_readonly。入れたあとの値を value_after に返し、頼んだ値と\n違えば value_not_applied（verify=false で比べない）。\n\n人が欄を押して打ち、欄を離れたのと同じ合図が出る（確定の editingFinished も）。\n途中の入力（validator が受け付けない形）は input_not_acceptable、表示の書式で\n打てない日付は no_user_path。commit=false は欄に残る（補完の候補を見る、\nqgis_press_key で Enter を押すなど）。離れるには qgis_blur。操作のあと、元の\nアクティブな窓とフォーカスへ戻す（人が QGIS で打っていた欄へ打鍵が戻る）。\n\nwait=false は値を入れる処理を積んですぐ返す（値の変更で確認が出る場合。\nqgis_click_widget と同じ）。積んだ処理の失敗は qgis_get_recent_exceptions に残る。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_fillArguments",
+      "properties": {
+        "selector": {
+          "additionalProperties": true,
+          "type": "object",
+          "description": "対象ウィジェットの指定。照合キーは object_name（最も確実）/ object_name_re / text / class / title / title_contains / label / placeholder / role / text_contains / text_re / attr / window（true でトップレベルの窓だけ）/ class_inherits（Qt の型の系譜。class では QDialog に見える C++ の QgsAttributeDialog などにも当たる）。絞り込みは scope（既定 'modal'、ほかに 'active_window' / 'popup' / 'any' / 'modal_stack[N]'）/ root_object_name / index。qgis_snapshot_ui の出力から組み立てる。scope='popup' は開いているメニュー（QMenu.exec() など）で、項目は {'class': 'QAction', 'text': ...} で指し、click すると選ばれる。scope='modal_stack[N]' は開いているモーダルを外側から並べた N 番目の中（0 が一番外、-1 が最前面）で、モーダルの上に別のモーダルが開いているとき、外側のモーダルの中を探すのに使う。",
+          "title": "Selector"
+        },
+        "value": {
+          "title": "Value"
+        },
+        "wait": {
+          "type": "boolean",
+          "title": "Wait",
+          "default": true
+        },
+        "verify": {
+          "type": "boolean",
+          "title": "Verify",
+          "default": true
+        },
+        "commit": {
+          "type": "boolean",
+          "title": "Commit",
+          "default": true
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "selector",
+        "value"
+      ]
+    },
+    "annotations": {
+      "read_only_hint": false,
+      "destructive_hint": true,
+      "idempotent_hint": false,
+      "open_world_hint": true
+    }
+  },
+  {
+    "name": "qgis_get_canvas_extent",
+    "title": "キャンバス範囲を取得",
+    "description": "現在のキャンバス範囲を返す。座標は地図の CRS（結果の crs）。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_get_canvas_extentArguments",
+      "properties": {
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "read_only_hint": true,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_get_layer_info",
+    "title": "レイヤ情報",
+    "description": "指定レイヤのメタデータを返す。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_get_layer_infoArguments",
+      "properties": {
+        "layer_name": {
+          "type": "string",
+          "description": "レイヤの名前か ID。同じ名前のレイヤが複数あれば layer_ambiguous で断るので、details.candidates の ID で指し直す。",
+          "title": "Layer Name"
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_name"
+      ]
+    },
+    "annotations": {
+      "read_only_hint": true,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_get_leftover_state",
+    "title": "残った状態を読む",
+    "description": "作業のあとに確かめたい QGIS の状態を 1 回で読む（既定は全部）。\n\n見えているダイアログ（dialogs）、ポップアップ（popup）、編集中のレイヤと未保存の\n変更・取り消しの数（editing）、マップツール（map_tool）、レイヤごとの選択の数\n（selection）、レイヤツリーと凡例のチェック（layer_tree）、レイヤとグループ\n（layers）、アクティブレイヤ（active_layer）、プロジェクトの未保存（project_dirty）、\nメッセージバーの帯（message_bar。duration は自動で消えるまでの秒数で、0 は閉じる\nまで残る）。作業の前と後で読み比べると、閉じ忘れや戻し忘れが分かる。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_get_leftover_stateArguments",
+      "properties": {
+        "items": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "dialogs",
+                  "popup",
+                  "editing",
+                  "editing_modified",
+                  "map_tool",
+                  "selection",
+                  "layer_tree",
+                  "layers",
+                  "active_layer",
+                  "project_dirty",
+                  "message_bar"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Items",
+          "default": null
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "read_only_hint": true,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_get_recent_exceptions",
+    "title": "未捕捉の例外を取得",
+    "description": "QGIS 内で誰にも捕まらなかった Python 例外（Qt の slot 内のもの等）を古い順に返す。\n\n画面には出ず stderr に流れるだけの失敗。操作の後に確かめる。各要素は\nts / type / message / traceback / thread。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_get_recent_exceptionsArguments",
+      "properties": {
+        "limit": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "末尾 N 件だけ返す。",
+          "title": "Limit",
+          "default": null
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "read_only_hint": true,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_get_recent_messages",
+    "title": "ログメッセージを取得",
+    "description": "QGIS の QgsMessageLog（ログメッセージパネル）に流れたメッセージを古い順に返す。\n\n例外を捕まえてログに書くプラグインの失敗は、画面にも例外にも出ずここにだけ\n残る。メッセージバーに出たものも source='message_bar' で入る。各要素は\nseq / ts / level / tag / message / source / thread、結果の last_seq は\n最後の通し番号。QGIS の起動直後、このプラグインより先に読まれた\nプラグインの初期化中のメッセージは入らない。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_get_recent_messagesArguments",
+      "properties": {
+        "min_level": {
+          "anyOf": [
+            {
+              "enum": [
+                "info",
+                "warning",
+                "critical"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "これ以上の重さだけ。裏のエラーを見るなら 'critical'。",
+          "title": "Min Level",
+          "default": null
+        },
+        "tags": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "このタグ（ログのタブ名）のどれかに一致するもの。",
+          "title": "Tags",
+          "default": null
+        },
+        "sources": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "log",
+                  "message_bar"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "'message_bar' でメッセージバーに出たものだけに絞る。",
+          "title": "Sources",
+          "default": null
+        },
+        "after_seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "この通し番号より後のものだけ。前回の結果の last_seq を渡すと、それ以降に増えた分だけが返る。",
+          "title": "After Seq",
+          "default": null
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "絞り込んだ後の末尾 N 件。",
+          "title": "Limit",
+          "default": null
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "read_only_hint": true,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_get_selected_features",
+    "title": "選択中フィーチャを取得",
+    "description": "選択中フィーチャの属性を最大 limit 件返す。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_get_selected_featuresArguments",
+      "properties": {
+        "layer_name": {
+          "type": "string",
+          "description": "レイヤの名前か ID。同じ名前のレイヤが複数あれば layer_ambiguous で断るので、details.candidates の ID で指し直す。",
+          "title": "Layer Name"
+        },
+        "limit": {
+          "type": "integer",
+          "title": "Limit",
+          "default": 100
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_name"
+      ]
+    },
+    "annotations": {
+      "read_only_hint": true,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_get_whitelist",
+    "title": "ホワイトリストを取得",
+    "description": "現在のホワイトリスト内容を返す。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_get_whitelistArguments",
+      "properties": {
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "read_only_hint": true,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_list_dialog_handlers",
+    "title": "ダイアログ自動処理の一覧",
+    "description": "登録済みのダイアログ自動処理を一覧する。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_list_dialog_handlersArguments",
+      "properties": {
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "read_only_hint": true,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_list_instances",
+    "title": "QGIS インスタンス一覧",
+    "description": "QGIS インスタンス一覧を返す（切断直後のものも含む）。\n\n各要素の state は \"active\" / \"unresponsive\" / \"disconnected\"。\nunresponsive は QGIS は生きているが GUI スレッドが塞がっていて（プロジェクト\n読み込み中、長いスクリプト実行中など）Hub のハートビートに 20 秒以上応答して\nいない状態。起動直後のプロジェクト読み込み中は普通にこうなる。呼び出しは\n受け付けられ、GUI スレッドが空き次第処理される。呼び出しが遅いときは、selector を\n疑う前に last_seen_ago を見る。disconnected は接続が切れて\nHub が再接続を待っている状態で、grace_expires_in 秒後に登録が消える。\nlast_seen_ago は最後に応答を確認してからの秒数。package_version はその QGIS の\nプラグインの版。この MCP サーバと版が違うときだけ version_note が付く。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_list_instancesArguments",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "read_only_hint": true,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_list_layers",
+    "title": "レイヤ一覧",
+    "description": "QGIS プロジェクトのレイヤ一覧を返す。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_list_layersArguments",
+      "properties": {
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "read_only_hint": true,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
     "name": "qgis_press_key",
     "title": "キーを押す",
-    "description": "キーを送る（既定は地図のキャンバスへ。マップツールの keyPressEvent が受ける）。\n\n        key は Qt のキーの名前（\"Escape\" / \"Backspace\" / \"Delete\" / \"Return\" / \"Tab\" /\n        \"Space\" / \"Left\" / \"F2\" など）か 1 文字。text は打つ文字で、1 文字ずつ送る\n        （回転のツールの角度の欄に \"90\" を打つ、など）。key と text はどちらか一方。\n        action=\"press\" / \"release\" で押しっぱなしにできる（QGIS のスペースキーを\n        押している間のパンなど）。target は \"canvas\"（既定）/ \"focus\"（フォーカスの\n        ある widget。無ければ no_focus_widget で、キャンバスへは回さない。qgis_fill の\n        あとはフォーカスが無い）/ selector（人と同じく、その部品を押してフォーカスを\n        移してから打つ。qgis_fill(commit=false) のあとの Enter などはこれ。フォーカスは\n        そこに残る）。\n        text の途中で送れなくなると失敗になり、details.keys_sent に送り終えた数が入る\n        （そこまでは打たれている）。canvas へ送るときは、QGIS が後ろにあっても Ctrl+Z\n        などのショートカットが効くように、その窓を Qt の中でアクティブにする。できなければ\n        結果の warning に出る。\n        ",
+    "description": "キーを送る（既定は地図のキャンバスへ。マップツールの keyPressEvent が受ける）。\n\nkey は Qt のキーの名前（\"Escape\" / \"Backspace\" / \"Delete\" / \"Return\" / \"Tab\" /\n\"Space\" / \"Left\" / \"F2\" など）か 1 文字。text は打つ文字で、1 文字ずつ送る\n（回転のツールの角度の欄に \"90\" を打つ、など）。key と text はどちらか一方。\naction=\"press\" / \"release\" で押しっぱなしにできる（QGIS のスペースキーを\n押している間のパンなど）。target は \"canvas\"（既定）/ \"focus\"（フォーカスの\nある widget。無ければ no_focus_widget で、キャンバスへは回さない。qgis_fill の\nあとはフォーカスが無い）/ selector（人と同じく、その部品を押してフォーカスを\n移してから打つ。qgis_fill(commit=false) のあとの Enter などはこれ。フォーカスは\nそこに残る）。\ntext の途中で送れなくなると失敗になり、details.keys_sent に送り終えた数が入る\n（そこまでは打たれている）。canvas へ送るときは、QGIS が後ろにあっても Ctrl+Z\nなどのショートカットが効くように、その窓を Qt の中でアクティブにする。できなければ\n結果の warning に出る。",
     "input_schema": {
       "type": "object",
       "title": "qgis_press_keyArguments",
@@ -1120,280 +1305,9 @@
     }
   },
   {
-    "name": "qgis_snapshot_ui",
-    "title": "UI スナップショット",
-    "description": "UI ウィジェットツリーの JSON スナップショットを返す。\n\n        既定ではモーダルと可視ダイアログ、開いているポップアップ（active_popup。\n        メニューなら menu_items に項目の文言・有効か・チェックを返す）のみ。QGIS 本体の\n        ツリーは巨大なので、include_main_window=true のときだけ含む。selector を\n        組み立てる材料にする。\n        リスト・表・ツリーは中身も返す（items / columns / rows、先頭 100 行・50 列まで、\n        超えたら truncated）。パスワード欄は文字を返さない（masked）。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_snapshot_uiArguments",
-      "properties": {
-        "max_depth": {
-          "type": "integer",
-          "title": "Max Depth",
-          "default": 8
-        },
-        "include_invisible": {
-          "type": "boolean",
-          "title": "Include Invisible",
-          "default": false
-        },
-        "include_main_window": {
-          "type": "boolean",
-          "title": "Include Main Window",
-          "default": false
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false
-    },
-    "annotations": {
-      "read_only_hint": true,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_check_actionability",
-    "title": "操作できるかを読む",
-    "description": "selector の widget が今、操作できる状態かを 1 回だけ読む（待たない）。\n\n        exists（在るか）/ visible / enabled / not_covered（モーダルに隠れていないか）/\n        editable（値を入れられるか。読み取り専用でないか）/ actionable（operation の\n        ツールが今それを受け付けるか。click は visible と enabled と not_covered、値の操作は\n        editable も、set_value は visible と not_covered を要らない）を返す。widget は\n        当たった widget の要約、diagnostics は探し方の結果で、当たった数（match_count）や、複数に\n        当たったときの候補（candidates）が入る。押せない・入れられない理由を\n        調べるのに使う。状態が変わるのを待つなら qgis_wait_for。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_check_actionabilityArguments",
-      "properties": {
-        "selector": {
-          "additionalProperties": true,
-          "type": "object",
-          "description": "対象ウィジェットの指定。照合キーは object_name（最も確実）/ object_name_re / text / class / title / title_contains / label / placeholder / role / text_contains / text_re / attr / window（true でトップレベルの窓だけ）/ class_inherits（Qt の型の系譜。class では QDialog に見える C++ の QgsAttributeDialog などにも当たる）。絞り込みは scope（既定 'modal'、ほかに 'active_window' / 'popup' / 'any' / 'modal_stack[N]'）/ root_object_name / index。qgis_snapshot_ui の出力から組み立てる。scope='popup' は開いているメニュー（QMenu.exec() など）で、項目は {'class': 'QAction', 'text': ...} で指し、click すると選ばれる。scope='modal_stack[N]' は開いているモーダルを外側から並べた N 番目の中（0 が一番外、-1 が最前面）で、モーダルの上に別のモーダルが開いているとき、外側のモーダルの中を探すのに使う。",
-          "title": "Selector"
-        },
-        "operation": {
-          "enum": [
-            "click",
-            "close",
-            "fill",
-            "select",
-            "check",
-            "uncheck",
-            "set_value",
-            "blur",
-            "press"
-          ],
-          "type": "string",
-          "title": "Operation",
-          "default": "click"
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "selector"
-      ]
-    },
-    "annotations": {
-      "read_only_hint": true,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_wait_for",
-    "title": "状態が変わるまで待つ",
-    "description": "QGIS の UI が条件を満たすまで待つ。\n\n        qgis_snapshot_ui を呼び直して確かめる代わりに使う。条件は 0.25 秒ごとに\n        確かめ、満たせば ok と待った秒数、最後に見たもの（observed）を返す。\n        timeout_s までに満たさなければ isError と code=wait_timeout で、最後に\n        見たものを details.observed に返す。selector が複数の widget に当たって\n        1 つに決まらないと、待たずに code=selector_ambiguous（count を除く）。\n\n        wait=false で押したボタンが窓を開く・閉じるのを待つ、処理が終わって\n        ボタンが押せるようになるのを待つ、といった使い方をする。条件の意味は\n        pytest の expect(locator).to_*() と同じなので、記録（qgis_record_*）\n        から pytest に書き起こすときはそちらに置き換えられる。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_wait_forArguments",
-      "properties": {
-        "until": {
-          "enum": [
-            "visible",
-            "hidden",
-            "enabled",
-            "disabled",
-            "actionable",
-            "editable",
-            "count",
-            "text",
-            "text_contains",
-            "value",
-            "checked",
-            "unchecked",
-            "row_count",
-            "modal",
-            "modal_closed",
-            "popup",
-            "popup_closed"
-          ],
-          "type": "string",
-          "description": "待つ条件。selector の widget が visible / hidden（見えない・無い）/ enabled / disabled（あって無効。無ければ満たさない）/ actionable（押せる）/ editable（値を入れられる）になる。count は見えている widget の数が expected になる（0 で全部閉じた。複数に当たる selector でよい）。text / text_contains は文字が expected と一致する / を含む。value は値が expected になる。checked / unchecked（チェックの状態が無い部品はどちらも満たさない）。row_count は表・ツリー・リストの行数が expected。text から row_count までは widget が無ければ満たさない（observed.found=false）。modal / modal_closed、popup / popup_closed はモーダルの窓・ポップアップのメニューが出る / 閉じる（selector は付けない）。",
-          "title": "Until"
-        },
-        "selector": {
-          "anyOf": [
-            {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象ウィジェットの指定（qgis_click_widget と同じ形）。modal / modal_closed / popup / popup_closed 以外では必須。text / text_contains / value / checked / unchecked / row_count は snapshot で探すので window / class_inherits は使えない。",
-          "title": "Selector",
-          "default": null
-        },
-        "expected": {
-          "description": "比べる値。count と row_count は数、text と text_contains は文字、value は qgis_fill / qgis_select に入れるのと同じ形の値。ほかの条件では付けない。",
-          "title": "Expected",
-          "default": null
-        },
-        "title_contains": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "modal / popup で、題名にこれを含む窓・メニューだけを待つ。省くとどれでもよい。",
-          "title": "Title Contains",
-          "default": null
-        },
-        "timeout_s": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "maximum": 120.0,
-          "description": "待つ上限秒。",
-          "title": "Timeout S",
-          "default": 5.0
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "until"
-      ]
-    },
-    "annotations": {
-      "read_only_hint": true,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_click_widget",
-    "title": "ウィジェットをクリック",
-    "description": "UI ウィジェットをクリックする。\n\n        見つからない・複数一致・無効などは tool error で返る\n        （code は widget_not_found / selector_ambiguous / widget_disabled）。\n        Qt のマウスのイベントで押すとき（cell 付き、kind が左以外、click() を持たない\n        独自の部品の中心）、その点にほかの widget（メッセージバーの帯、別の窓など）が\n        重なっていれば、人と同じく押せないので押さずに code=point_covered を返す\n        （covered_by に重なっている widget）。コンボの左クリックは一覧を開くだけ\n        （項目を選ぶのは qgis_select）。人のクリックと同じく、窓がアクティブになり、\n        フォーカスはその部品に残る（scope='active_window' はその窓を指す。人が打ちかけて\n        いた欄は確定される）。\n\n        マウスで押すときは、その点の一番内側の部品に送る（pressed_widget）。どの部品も\n        受け取らなければ accepted: false と hint が付く。メニューを持つ QAction は\n        メニューバーの位置を押して開く（続けて scope='popup' で項目を選ぶ）。開けなければ\n        menu_not_opened、中心に項目の無いメニューバーやタブの並びは no_item_at_point。\n\n        kind は left（既定）/ double / right。cell は表・ツリー・リストの行で、\n        {\"row\": N} か {\"text\": セルの文字, \"column\": 見出しの名前か番号}（column を\n        省くと全列から探す）。ツリーの子の行は {\"path\": [\"グループ\", \"レイヤ\"]}（各段は\n        文字か番号。畳まれた段は開いてから押す）。cell 付きならそのセルの位置に、kind\n        が左以外なら Qt のマウスのイベントで押す。right は customContextMenuRequested\n        も出す。右クリックで開くメニューは exec() で止まるので wait=false にし、\n        scope='popup' で項目を選ぶ。\n\n        wait=false は処理を QGIS 側に積んですぐ返す（queued: true）。押すと確認\n        （QMessageBox.question など）を exec() で出す操作は、確認が閉じるまで\n        返らず時間切れになるので、wait=false にして確認には\n        qgis_register_dialog_handler（action=\"button\"）で答える。積んだ処理の\n        失敗は qgis_get_recent_exceptions に残る。\n\n        Windows の OS のファイルダイアログ（QFileDialog.getOpenFileName などの既定）は\n        Qt のウィジェットではないので、ファイルを選ぶことも、ボタンを押すこともできない。\n        qgis_snapshot_ui には中身の無い QFileDialog として出る。\n        qgis_close_widget（{\"class\": \"QFileDialog\"}）で閉じる（キャンセルと同じ）。パスの欄が\n        QgsFileWidget なら、ダイアログを開かずに qgis_fill でパスを入れる。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_click_widgetArguments",
-      "properties": {
-        "selector": {
-          "additionalProperties": true,
-          "type": "object",
-          "description": "対象ウィジェットの指定。照合キーは object_name（最も確実）/ object_name_re / text / class / title / title_contains / label / placeholder / role / text_contains / text_re / attr / window（true でトップレベルの窓だけ）/ class_inherits（Qt の型の系譜。class では QDialog に見える C++ の QgsAttributeDialog などにも当たる）。絞り込みは scope（既定 'modal'、ほかに 'active_window' / 'popup' / 'any' / 'modal_stack[N]'）/ root_object_name / index。qgis_snapshot_ui の出力から組み立てる。scope='popup' は開いているメニュー（QMenu.exec() など）で、項目は {'class': 'QAction', 'text': ...} で指し、click すると選ばれる。scope='modal_stack[N]' は開いているモーダルを外側から並べた N 番目の中（0 が一番外、-1 が最前面）で、モーダルの上に別のモーダルが開いているとき、外側のモーダルの中を探すのに使う。",
-          "title": "Selector"
-        },
-        "wait": {
-          "type": "boolean",
-          "title": "Wait",
-          "default": true
-        },
-        "kind": {
-          "enum": [
-            "left",
-            "double",
-            "right"
-          ],
-          "type": "string",
-          "title": "Kind",
-          "default": "left"
-        },
-        "cell": {
-          "anyOf": [
-            {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Cell",
-          "default": null
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "selector"
-      ]
-    },
-    "annotations": {
-      "read_only_hint": false,
-      "destructive_hint": true,
-      "idempotent_hint": false,
-      "open_world_hint": true
-    }
-  },
-  {
     "name": "qgis_read_rows",
     "title": "表の行を読む",
-    "description": "表・ツリー・リストの行を読む（snapshot の 100 行の上限なし）。\n\n        1 回に 1000 行まで。残りは start を進めて読む（row_count が全体の行数）。path は\n        ツリーの段（[\"グループ\", \"レイヤ\"] など）で、その段の子の行を読む。role は読む値で、\n        display（既定）/ edit / user（行に持たせた ID など）/ check（checked / unchecked /\n        partial）/ tooltip、または Qt のロールの番号。\n\n        cell は 1 つのセルだけ読む（qgis_click_widget の cell と同じ形。start / max_rows /\n        path とは一緒に使わない）。{\"cell\": {\"row\", \"column\", \"path\"}, \"value\": 値} を返す。\n        ツリーの行のチェックを確かめるなら role=\"check\"。\n        ",
+    "description": "表・ツリー・リストの行を読む（snapshot の 100 行の上限なし）。\n\n1 回に 1000 行まで。残りは start を進めて読む（row_count が全体の行数）。path は\nツリーの段（[\"グループ\", \"レイヤ\"] など）で、その段の子の行を読む。role は読む値で、\ndisplay（既定）/ edit / user（行に持たせた ID など）/ check（checked / unchecked /\npartial）/ tooltip、または Qt のロールの番号。\n\ncell は 1 つのセルだけ読む（qgis_click_widget の cell と同じ形。start / max_rows /\npath とは一緒に使わない）。{\"cell\": {\"row\", \"column\", \"path\"}, \"value\": 値} を返す。\nツリーの行のチェックを確かめるなら role=\"check\"。",
     "input_schema": {
       "type": "object",
       "title": "qgis_read_rowsArguments",
@@ -1498,409 +1412,78 @@
     }
   },
   {
-    "name": "qgis_close_widget",
-    "title": "窓を閉じる",
-    "description": "selector の widget の窓を、人が × を押したときと同じく閉じる。\n\n        closeEvent が走る（QDialog なら reject 相当）。closeEvent で閉じるのを断った窓は\n        closed: false（失敗ではない）。閉じるときに確認を exec() で出す窓は wait=false\n        にし、確認には qgis_register_dialog_handler で答える。QGIS のメインウィンドウは\n        閉じない（widget_not_closable）。\n        ",
+    "name": "qgis_record_start",
+    "title": "操作の記録を始める",
+    "description": "これ以降のツール呼び出しを JSONL に記録し始める。\n\n探索した手順を pytest の E2E テストに書き起こすときの元資料にする。形式は\npytest の診断バンドルの actions.jsonl と同じ（command / params / result /\nerror / instance / duration_ms / step_path）。結果の path が保存先。\n記録中に呼ぶと、前の記録を閉じて新しく始める。",
     "input_schema": {
       "type": "object",
-      "title": "qgis_close_widgetArguments",
+      "title": "qgis_record_startArguments",
       "properties": {
-        "selector": {
-          "additionalProperties": true,
-          "type": "object",
-          "description": "対象ウィジェットの指定。照合キーは object_name（最も確実）/ object_name_re / text / class / title / title_contains / label / placeholder / role / text_contains / text_re / attr / window（true でトップレベルの窓だけ）/ class_inherits（Qt の型の系譜。class では QDialog に見える C++ の QgsAttributeDialog などにも当たる）。絞り込みは scope（既定 'modal'、ほかに 'active_window' / 'popup' / 'any' / 'modal_stack[N]'）/ root_object_name / index。qgis_snapshot_ui の出力から組み立てる。scope='popup' は開いているメニュー（QMenu.exec() など）で、項目は {'class': 'QAction', 'text': ...} で指し、click すると選ばれる。scope='modal_stack[N]' は開いているモーダルを外側から並べた N 番目の中（0 が一番外、-1 が最前面）で、モーダルの上に別のモーダルが開いているとき、外側のモーダルの中を探すのに使う。",
-          "title": "Selector"
-        },
-        "wait": {
-          "type": "boolean",
-          "title": "Wait",
-          "default": true
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
+        "name": {
+          "type": "string",
+          "description": "記録の名前（ファイル名に入る。英数・'-'・'_' 以外は '_' になる）。保存先はこちらでは選べない。",
+          "title": "Name"
         }
       },
       "additionalProperties": false,
       "required": [
-        "selector"
+        "name"
       ]
     },
     "annotations": {
       "read_only_hint": false,
-      "destructive_hint": true,
+      "destructive_hint": false,
       "idempotent_hint": false,
-      "open_world_hint": true
+      "open_world_hint": false
     }
   },
   {
-    "name": "qgis_fill",
-    "title": "入力欄に値を入れる",
-    "description": "入力欄に人と同じく打ち、欄を離れる。人の代わりに打つときはこれ（Locator の fill）。\n\n        入力欄（LineEdit / TextEdit）・スピンボックス・日付（\"yyyy-MM-dd\"）・時刻\n        （\"HH:mm:ss\"）・日時（\"yyyy-MM-ddTHH:mm:ss\"）・QGIS のファイル・フォルダ選択の部品\n        （QgsFileWidget。パスの文字列で、ダイアログを開かずに入る）が相手。ほかの部品は\n        wrong_method（hint に合うツール）。見えない部品は widget_not_visible、モーダルの裏は\n        widget_covered（タブを開く・モーダルを閉じる・qgis_wait_for(until=\"actionable\") で\n        待つ）、読み取り専用は widget_readonly。入れたあとの値を value_after に返し、頼んだ値と\n        違えば value_not_applied（verify=false で比べない）。\n\n        人が欄を押して打ち、欄を離れたのと同じ合図が出る（確定の editingFinished も）。\n        途中の入力（validator が受け付けない形）は input_not_acceptable、表示の書式で\n        打てない日付は no_user_path。commit=false は欄に残る（補完の候補を見る、\n        qgis_press_key で Enter を押すなど）。離れるには qgis_blur。操作のあと、元の\n        アクティブな窓とフォーカスへ戻す（人が QGIS で打っていた欄へ打鍵が戻る）。\n\n        wait=false は値を入れる処理を積んですぐ返す（値の変更で確認が出る場合。\n        qgis_click_widget と同じ）。積んだ処理の失敗は qgis_get_recent_exceptions に残る。\n        ",
+    "name": "qgis_record_step",
+    "title": "記録に区切りを付ける",
+    "description": "これ以降の記録をステップ name に属させる（例: 'レイヤを開く'）。",
     "input_schema": {
       "type": "object",
-      "title": "qgis_fillArguments",
+      "title": "qgis_record_stepArguments",
       "properties": {
-        "selector": {
-          "additionalProperties": true,
-          "type": "object",
-          "description": "対象ウィジェットの指定。照合キーは object_name（最も確実）/ object_name_re / text / class / title / title_contains / label / placeholder / role / text_contains / text_re / attr / window（true でトップレベルの窓だけ）/ class_inherits（Qt の型の系譜。class では QDialog に見える C++ の QgsAttributeDialog などにも当たる）。絞り込みは scope（既定 'modal'、ほかに 'active_window' / 'popup' / 'any' / 'modal_stack[N]'）/ root_object_name / index。qgis_snapshot_ui の出力から組み立てる。scope='popup' は開いているメニュー（QMenu.exec() など）で、項目は {'class': 'QAction', 'text': ...} で指し、click すると選ばれる。scope='modal_stack[N]' は開いているモーダルを外側から並べた N 番目の中（0 が一番外、-1 が最前面）で、モーダルの上に別のモーダルが開いているとき、外側のモーダルの中を探すのに使う。",
-          "title": "Selector"
-        },
-        "value": {
-          "title": "Value"
-        },
-        "wait": {
-          "type": "boolean",
-          "title": "Wait",
-          "default": true
-        },
-        "verify": {
-          "type": "boolean",
-          "title": "Verify",
-          "default": true
-        },
-        "commit": {
-          "type": "boolean",
-          "title": "Commit",
-          "default": true
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
+        "name": {
+          "type": "string",
+          "description": "これ以降の記録に付けるステップ名（step_path）。空文字で解除。",
+          "title": "Name"
         }
       },
       "additionalProperties": false,
       "required": [
-        "selector",
-        "value"
+        "name"
       ]
     },
     "annotations": {
       "read_only_hint": false,
-      "destructive_hint": true,
+      "destructive_hint": false,
       "idempotent_hint": false,
-      "open_world_hint": true
+      "open_world_hint": false
     }
   },
   {
-    "name": "qgis_blur",
-    "title": "欄を離れる",
-    "description": "欄を離れる（qgis_fill(commit=false) のあと。Locator の blur）。\n\n        qgis_fill の確定と同じく、補完の一覧を閉じてから離れ、editingFinished が出る。\n        フォーカスがその部品の中に無ければ何もしない（left: false）。途中の入力なら\n        input_not_acceptable。\n        ",
+    "name": "qgis_record_stop",
+    "title": "操作の記録を止める",
+    "description": "記録を止め、保存先の path と記録した件数（actions）を返す。",
     "input_schema": {
       "type": "object",
-      "title": "qgis_blurArguments",
-      "properties": {
-        "selector": {
-          "additionalProperties": true,
-          "type": "object",
-          "description": "対象ウィジェットの指定。照合キーは object_name（最も確実）/ object_name_re / text / class / title / title_contains / label / placeholder / role / text_contains / text_re / attr / window（true でトップレベルの窓だけ）/ class_inherits（Qt の型の系譜。class では QDialog に見える C++ の QgsAttributeDialog などにも当たる）。絞り込みは scope（既定 'modal'、ほかに 'active_window' / 'popup' / 'any' / 'modal_stack[N]'）/ root_object_name / index。qgis_snapshot_ui の出力から組み立てる。scope='popup' は開いているメニュー（QMenu.exec() など）で、項目は {'class': 'QAction', 'text': ...} で指し、click すると選ばれる。scope='modal_stack[N]' は開いているモーダルを外側から並べた N 番目の中（0 が一番外、-1 が最前面）で、モーダルの上に別のモーダルが開いているとき、外側のモーダルの中を探すのに使う。",
-          "title": "Selector"
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "selector"
-      ]
+      "title": "qgis_record_stopArguments",
+      "properties": {},
+      "additionalProperties": false
     },
     "annotations": {
       "read_only_hint": false,
-      "destructive_hint": true,
-      "idempotent_hint": true,
-      "open_world_hint": true
-    }
-  },
-  {
-    "name": "qgis_select",
-    "title": "項目・タブ・行を選ぶ",
-    "description": "コンボの項目・タブ・表やツリーやリストの行を選ぶ（Locator の select）。\n\n        value はコンボなら項目の文字か番号、タブなら名前か番号、行なら番号か\n        {\"text\": セルの文字, \"column\": 見出し}、ツリーの子の行は {\"path\": [段, ...]}\n        （畳まれた段は開く）。候補に無ければ combo_item_not_found / tab_not_found /\n        row_not_found など。ほかの部品は wrong_method。見えない・覆われている・\n        wait / verify は qgis_fill と同じ。\n\n        人と同じ道で選ぶ（コンボは一覧を開いて Return で activated、タブ・行はその位置に\n        マウスで clicked）。無効・隠れた項目やタブは item_disabled / item_hidden。\n        QgsCheckableComboBox は no_user_path。操作のあと元の窓とフォーカスへ戻す。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_selectArguments",
-      "properties": {
-        "selector": {
-          "additionalProperties": true,
-          "type": "object",
-          "description": "対象ウィジェットの指定。照合キーは object_name（最も確実）/ object_name_re / text / class / title / title_contains / label / placeholder / role / text_contains / text_re / attr / window（true でトップレベルの窓だけ）/ class_inherits（Qt の型の系譜。class では QDialog に見える C++ の QgsAttributeDialog などにも当たる）。絞り込みは scope（既定 'modal'、ほかに 'active_window' / 'popup' / 'any' / 'modal_stack[N]'）/ root_object_name / index。qgis_snapshot_ui の出力から組み立てる。scope='popup' は開いているメニュー（QMenu.exec() など）で、項目は {'class': 'QAction', 'text': ...} で指し、click すると選ばれる。scope='modal_stack[N]' は開いているモーダルを外側から並べた N 番目の中（0 が一番外、-1 が最前面）で、モーダルの上に別のモーダルが開いているとき、外側のモーダルの中を探すのに使う。",
-          "title": "Selector"
-        },
-        "value": {
-          "title": "Value"
-        },
-        "wait": {
-          "type": "boolean",
-          "title": "Wait",
-          "default": true
-        },
-        "verify": {
-          "type": "boolean",
-          "title": "Verify",
-          "default": true
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "selector",
-        "value"
-      ]
-    },
-    "annotations": {
-      "read_only_hint": false,
-      "destructive_hint": true,
+      "destructive_hint": false,
       "idempotent_hint": false,
-      "open_world_hint": true
-    }
-  },
-  {
-    "name": "qgis_check",
-    "title": "チェックを付ける",
-    "description": "チェックボックス・ラジオボタン・チェックの付く QGroupBox のチェックを付ける。\n\n        cell 付きなら、表・ツリー・リストのその行のチェックを付ける（cell の形は\n        qgis_click_widget と同じ。ツリーの子の行は {\"path\": [...]}、QGIS のレイヤツリーの\n        凡例の分類もこれで指す）。人がチェックを押せる行だけで、押せなければ\n        cell_not_checkable / cell_disabled / column_hidden。値は \"checked\" /\n        \"unchecked\" / \"partial\" で返る。チェックできない部品は wrong_method。\n        人と同じく押す（clicked が出る。行はチェックの印の位置）。すでに付いていれば何もしない。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_checkArguments",
-      "properties": {
-        "selector": {
-          "additionalProperties": true,
-          "type": "object",
-          "description": "対象ウィジェットの指定。照合キーは object_name（最も確実）/ object_name_re / text / class / title / title_contains / label / placeholder / role / text_contains / text_re / attr / window（true でトップレベルの窓だけ）/ class_inherits（Qt の型の系譜。class では QDialog に見える C++ の QgsAttributeDialog などにも当たる）。絞り込みは scope（既定 'modal'、ほかに 'active_window' / 'popup' / 'any' / 'modal_stack[N]'）/ root_object_name / index。qgis_snapshot_ui の出力から組み立てる。scope='popup' は開いているメニュー（QMenu.exec() など）で、項目は {'class': 'QAction', 'text': ...} で指し、click すると選ばれる。scope='modal_stack[N]' は開いているモーダルを外側から並べた N 番目の中（0 が一番外、-1 が最前面）で、モーダルの上に別のモーダルが開いているとき、外側のモーダルの中を探すのに使う。",
-          "title": "Selector"
-        },
-        "wait": {
-          "type": "boolean",
-          "title": "Wait",
-          "default": true
-        },
-        "verify": {
-          "type": "boolean",
-          "title": "Verify",
-          "default": true
-        },
-        "cell": {
-          "anyOf": [
-            {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Cell",
-          "default": null
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "selector"
-      ]
-    },
-    "annotations": {
-      "read_only_hint": false,
-      "destructive_hint": true,
-      "idempotent_hint": false,
-      "open_world_hint": true
-    }
-  },
-  {
-    "name": "qgis_uncheck",
-    "title": "チェックを外す",
-    "description": "チェックを外す（Locator の uncheck）。cell は qgis_check と同じ。\n\n        グループの中で排他のラジオボタンは外せない（value_not_applied）。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_uncheckArguments",
-      "properties": {
-        "selector": {
-          "additionalProperties": true,
-          "type": "object",
-          "description": "対象ウィジェットの指定。照合キーは object_name（最も確実）/ object_name_re / text / class / title / title_contains / label / placeholder / role / text_contains / text_re / attr / window（true でトップレベルの窓だけ）/ class_inherits（Qt の型の系譜。class では QDialog に見える C++ の QgsAttributeDialog などにも当たる）。絞り込みは scope（既定 'modal'、ほかに 'active_window' / 'popup' / 'any' / 'modal_stack[N]'）/ root_object_name / index。qgis_snapshot_ui の出力から組み立てる。scope='popup' は開いているメニュー（QMenu.exec() など）で、項目は {'class': 'QAction', 'text': ...} で指し、click すると選ばれる。scope='modal_stack[N]' は開いているモーダルを外側から並べた N 番目の中（0 が一番外、-1 が最前面）で、モーダルの上に別のモーダルが開いているとき、外側のモーダルの中を探すのに使う。",
-          "title": "Selector"
-        },
-        "wait": {
-          "type": "boolean",
-          "title": "Wait",
-          "default": true
-        },
-        "verify": {
-          "type": "boolean",
-          "title": "Verify",
-          "default": true
-        },
-        "cell": {
-          "anyOf": [
-            {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Cell",
-          "default": null
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "selector"
-      ]
-    },
-    "annotations": {
-      "read_only_hint": false,
-      "destructive_hint": true,
-      "idempotent_hint": false,
-      "open_world_hint": true
-    }
-  },
-  {
-    "name": "qgis_set_value",
-    "title": "プログラムから値を入れる（前提作り）",
-    "description": "プログラムから値を入れる。アプリは人の操作のようには反応しない（前提作り専用）。\n\n        人の操作の合図（activated・確定など）は出ない（Locator の set_value）。\n        AI が人の代わりに操作するときは使わない（qgis_fill / qgis_select / qgis_check /\n        qgis_uncheck を使う）。部品の setter を呼ぶので、入力欄の isModified() は false に\n        なり、元に戻す履歴は消える。見えるか・モーダルに覆われているかは確かめない\n        （見えていないタブの欄に前提を入れられる）。無効は widget_disabled、読み取り専用は\n        widget_readonly。\n\n        value は対象の種類から解釈する（qgis_fill / qgis_select と同じ形。CheckBox は\n        true / false）。cell 付きなら行のチェックを付け外す（value は true / false、cell は\n        qgis_check と同じ）。入れたあとの値を value_after に返し、頼んだ値と違えば\n        value_not_applied（verify=false で比べない）。wait は qgis_fill と同じ。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_set_valueArguments",
-      "properties": {
-        "selector": {
-          "additionalProperties": true,
-          "type": "object",
-          "description": "対象ウィジェットの指定。照合キーは object_name（最も確実）/ object_name_re / text / class / title / title_contains / label / placeholder / role / text_contains / text_re / attr / window（true でトップレベルの窓だけ）/ class_inherits（Qt の型の系譜。class では QDialog に見える C++ の QgsAttributeDialog などにも当たる）。絞り込みは scope（既定 'modal'、ほかに 'active_window' / 'popup' / 'any' / 'modal_stack[N]'）/ root_object_name / index。qgis_snapshot_ui の出力から組み立てる。scope='popup' は開いているメニュー（QMenu.exec() など）で、項目は {'class': 'QAction', 'text': ...} で指し、click すると選ばれる。scope='modal_stack[N]' は開いているモーダルを外側から並べた N 番目の中（0 が一番外、-1 が最前面）で、モーダルの上に別のモーダルが開いているとき、外側のモーダルの中を探すのに使う。",
-          "title": "Selector"
-        },
-        "value": {
-          "title": "Value"
-        },
-        "wait": {
-          "type": "boolean",
-          "title": "Wait",
-          "default": true
-        },
-        "verify": {
-          "type": "boolean",
-          "title": "Verify",
-          "default": true
-        },
-        "cell": {
-          "anyOf": [
-            {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Cell",
-          "default": null
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "selector",
-        "value"
-      ]
-    },
-    "annotations": {
-      "read_only_hint": false,
-      "destructive_hint": true,
-      "idempotent_hint": true,
-      "open_world_hint": true
+      "open_world_hint": false
     }
   },
   {
     "name": "qgis_register_dialog_handler",
     "title": "ダイアログ自動処理を登録",
-    "description": "モーダルダイアログが出たときの自動処理を登録する。\n\n        以後、predicate に一致する modal が現れるたびに action を適用する。\n        同じ name で登録し直すと上書きされる。once=true なら 1 度発火した\n        時点で自動的に解除される。wait=false の操作の確認に答えるなら、登録は操作の\n        前でも後でもよい。\n\n        action=\"button\" は button のボタンを押す。button は標準ボタン名\n        （\"Ok\" / \"Yes\" / \"No\" / \"Cancel\" / \"Save\" / \"Discard\" など）か、ボタンの\n        文言。QMessageBox の「OK で進む」処理には accept ではなくこれを使う\n        （accept では exec() が Ok を返さない）。ウィザードや進み具合の窓など、標準の\n        ボタン入れの無い窓は、見えているボタンを文言で探す。ボタンが無いか、同じ文言の\n        ボタンが 2 つ以上あれば何もせず、qgis_get_recent_exceptions に残る。\n\n        ポップアップ（QMenu.exec() のメニューなど）は predicate に \"popup\": true を\n        書いた handler だけが扱う。action は \"button\"（button に選ぶ項目の文言）か\n        \"close\"。\n        ",
+    "description": "モーダルダイアログが出たときの自動処理を登録する。\n\n以後、predicate に一致する modal が現れるたびに action を適用する。\n同じ name で登録し直すと上書きされる。once=true なら 1 度発火した\n時点で自動的に解除される。wait=false の操作の確認に答えるなら、登録は操作の\n前でも後でもよい。\n\naction=\"button\" は button のボタンを押す。button は標準ボタン名\n（\"Ok\" / \"Yes\" / \"No\" / \"Cancel\" / \"Save\" / \"Discard\" など）か、ボタンの\n文言。QMessageBox の「OK で進む」処理には accept ではなくこれを使う\n（accept では exec() が Ok を返さない）。ウィザードや進み具合の窓など、標準の\nボタン入れの無い窓は、見えているボタンを文言で探す。ボタンが無いか、同じ文言の\nボタンが 2 つ以上あれば何もせず、qgis_get_recent_exceptions に残る。\n\nポップアップ（QMenu.exec() のメニューなど）は predicate に \"popup\": true を\n書いた handler だけが扱う。action は \"button\"（button に選ぶ項目の文言）か\n\"close\"。",
     "input_schema": {
       "type": "object",
       "title": "qgis_register_dialog_handlerArguments",
@@ -1971,9 +1554,606 @@
     }
   },
   {
+    "name": "qgis_render_map",
+    "title": "地図を画像に描画",
+    "description": "範囲・CRS・サイズ・DPI・レイヤを指定して地図を PNG に描画する。\n\nqgis_screenshot と違い、キャンバスの大きさや画面の表示スケールに左右され\nない。省略時は 800 x 600、96 dpi、今のキャンバスの範囲・CRS・表示中レイヤ。\n結果の render_errors はレイヤごとの描画エラー（画像には出ない失敗）。\nskipped_layers は描かれなかったレイヤと理由（壊れている invalid_layer、縮尺の\n範囲外 out_of_scale_range、範囲に無い outside_extent など）。空でなければ、\n画像にそのレイヤは写っていない。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_render_mapArguments",
+      "properties": {
+        "output_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "保存先。.png で終わる絶対パス（QGIS が書くので、QGIS から見たパス）。省略すると一時ファイル。",
+          "title": "Output Path",
+          "default": null
+        },
+        "extent": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "[xmin, ymin, xmax, ymax]（crs の座標）。省略時は今のキャンバスの範囲。出力の縦横比に合わせて広げられ、実際に描いた範囲が結果の extent に入る。",
+          "title": "Extent",
+          "default": null
+        },
+        "crs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "出力 CRS（例 'EPSG:3857'）。省略時はキャンバスの CRS。",
+          "title": "Crs",
+          "default": null
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Width",
+          "default": null
+        },
+        "height": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Height",
+          "default": null
+        },
+        "dpi": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Dpi",
+          "default": null
+        },
+        "layers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "描画するレイヤ ID（先頭が最前面）。省略時はキャンバスに表示中のレイヤ。ID は qgis_list_layers で分かる。",
+          "title": "Layers",
+          "default": null
+        },
+        "background_color": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "'#RRGGBB' / '#AARRGGBB' / 色名。",
+          "title": "Background Color",
+          "default": null
+        },
+        "antialiasing": {
+          "type": "boolean",
+          "title": "Antialiasing",
+          "default": true
+        },
+        "draw_labels": {
+          "type": "boolean",
+          "title": "Draw Labels",
+          "default": true
+        },
+        "draw_selection": {
+          "type": "boolean",
+          "title": "Draw Selection",
+          "default": true
+        },
+        "overwrite": {
+          "type": "boolean",
+          "description": "output_path に既にあるファイルを上書きする。false（既定）なら file_exists で断る。",
+          "title": "Overwrite",
+          "default": false
+        },
+        "include_image": {
+          "type": "boolean",
+          "description": "描画した PNG を結果に画像として添える。大きすぎる画像（675 KB 超）と、別の機械の QGIS が描いた画像は添えず、inline_image に理由を返す（保存先は path。QGIS の機械のパス）。",
+          "title": "Include Image",
+          "default": true
+        },
+        "timeout_s": {
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 300.0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "QGIS の応答を待つ上限秒（省略時は 30）。30 秒を超えそうな処理では 延ばす。足りないと instance_timeout になり、処理は QGIS で続いているかもしれないのに、結果は受け取れない。",
+          "title": "Timeout S",
+          "default": null
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "read_only_hint": false,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_screenshot",
+    "title": "キャンバスを撮影",
+    "description": "マップキャンバスに今映っている画像を保存し、保存先のパスを返す。\n\n写るのはキャンバスだけ（メインウィンドウやダイアログは写らない）。サイズは\nキャンバス次第で、width / height はキャンバスの無い headless のときだけ効く。\n結果の width / height は保存した画像の実サイズ。範囲・サイズ・DPI を固定\nしたいときは qgis_render_map を使う。地図が描き終わるまで最大 10 秒待ってから撮る。\n終わらなければ途中の画像を保存し、complete=false と warning を返すので、あとで\n撮り直す。まだ何も描いていないキャンバスは背景色だけの画像になる。\nプロジェクトもレイヤも開いていない QGIS はキャンバスの代わりにようこそ画面を\n出しているので、そのあいだは失敗する。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_screenshotArguments",
+      "properties": {
+        "output_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "保存先。.png で終わる絶対パス（QGIS が書くので、QGIS から見たパス）。省略すると一時ファイル。",
+          "title": "Output Path",
+          "default": null
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Width",
+          "default": null
+        },
+        "height": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Height",
+          "default": null
+        },
+        "overwrite": {
+          "type": "boolean",
+          "description": "output_path に既にあるファイルを上書きする。false（既定）なら file_exists で断る。",
+          "title": "Overwrite",
+          "default": false
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "read_only_hint": false,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_select",
+    "title": "項目・タブ・行を選ぶ",
+    "description": "コンボの項目・タブ・表やツリーやリストの行を選ぶ（Locator の select）。\n\nvalue はコンボなら項目の文字か番号、タブなら名前か番号、行なら番号か\n{\"text\": セルの文字, \"column\": 見出し}、ツリーの子の行は {\"path\": [段, ...]}\n（畳まれた段は開く）。候補に無ければ combo_item_not_found / tab_not_found /\nrow_not_found など。ほかの部品は wrong_method。見えない・覆われている・\nwait / verify は qgis_fill と同じ。\n\n人と同じ道で選ぶ（コンボは一覧を開いて Return で activated、タブ・行はその位置に\nマウスで clicked）。無効・隠れた項目やタブは item_disabled / item_hidden。\nQgsCheckableComboBox は no_user_path。操作のあと元の窓とフォーカスへ戻す。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_selectArguments",
+      "properties": {
+        "selector": {
+          "additionalProperties": true,
+          "type": "object",
+          "description": "対象ウィジェットの指定。照合キーは object_name（最も確実）/ object_name_re / text / class / title / title_contains / label / placeholder / role / text_contains / text_re / attr / window（true でトップレベルの窓だけ）/ class_inherits（Qt の型の系譜。class では QDialog に見える C++ の QgsAttributeDialog などにも当たる）。絞り込みは scope（既定 'modal'、ほかに 'active_window' / 'popup' / 'any' / 'modal_stack[N]'）/ root_object_name / index。qgis_snapshot_ui の出力から組み立てる。scope='popup' は開いているメニュー（QMenu.exec() など）で、項目は {'class': 'QAction', 'text': ...} で指し、click すると選ばれる。scope='modal_stack[N]' は開いているモーダルを外側から並べた N 番目の中（0 が一番外、-1 が最前面）で、モーダルの上に別のモーダルが開いているとき、外側のモーダルの中を探すのに使う。",
+          "title": "Selector"
+        },
+        "value": {
+          "title": "Value"
+        },
+        "wait": {
+          "type": "boolean",
+          "title": "Wait",
+          "default": true
+        },
+        "verify": {
+          "type": "boolean",
+          "title": "Verify",
+          "default": true
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "selector",
+        "value"
+      ]
+    },
+    "annotations": {
+      "read_only_hint": false,
+      "destructive_hint": true,
+      "idempotent_hint": false,
+      "open_world_hint": true
+    }
+  },
+  {
+    "name": "qgis_select_features",
+    "title": "フィーチャを選択",
+    "description": "式に一致するフィーチャを選択する（QGIS の式構文）。\n\n例: \"population\" > 1000\n\nwait は qgis_click_widget と同じ。wait=false では selected_count は返らない。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_select_featuresArguments",
+      "properties": {
+        "layer_name": {
+          "type": "string",
+          "description": "レイヤの名前か ID。同じ名前のレイヤが複数あれば layer_ambiguous で断るので、details.candidates の ID で指し直す。",
+          "title": "Layer Name"
+        },
+        "expression": {
+          "type": "string",
+          "title": "Expression"
+        },
+        "wait": {
+          "type": "boolean",
+          "title": "Wait",
+          "default": true
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_name",
+        "expression"
+      ]
+    },
+    "annotations": {
+      "read_only_hint": false,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_set_canvas_extent",
+    "title": "キャンバス範囲を設定",
+    "description": "キャンバス範囲を指定する。wait は qgis_click_widget と同じ。\n\n座標は地図の CRS（結果の crs。qgis_get_canvas_extent でも分かる）。キャンバスの\n縦横比に合わせて広がるので、結果の extent は変えたあとに読み直した範囲、\nrequested_extent は頼んだ範囲。wait=false では extent は無い。幅か高さが 0 の\n範囲は invalid_argument。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_set_canvas_extentArguments",
+      "properties": {
+        "xmin": {
+          "type": "number",
+          "title": "Xmin"
+        },
+        "ymin": {
+          "type": "number",
+          "title": "Ymin"
+        },
+        "xmax": {
+          "type": "number",
+          "title": "Xmax"
+        },
+        "ymax": {
+          "type": "number",
+          "title": "Ymax"
+        },
+        "wait": {
+          "type": "boolean",
+          "title": "Wait",
+          "default": true
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "xmin",
+        "ymin",
+        "xmax",
+        "ymax"
+      ]
+    },
+    "annotations": {
+      "read_only_hint": false,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_set_value",
+    "title": "プログラムから値を入れる（前提作り）",
+    "description": "プログラムから値を入れる。アプリは人の操作のようには反応しない（前提作り専用）。\n\n人の操作の合図（activated・確定など）は出ない（Locator の set_value）。\nAI が人の代わりに操作するときは使わない（qgis_fill / qgis_select / qgis_check /\nqgis_uncheck を使う）。部品の setter を呼ぶので、入力欄の isModified() は false に\nなり、元に戻す履歴は消える。見えるか・モーダルに覆われているかは確かめない\n（見えていないタブの欄に前提を入れられる）。無効は widget_disabled、読み取り専用は\nwidget_readonly。\n\nvalue は対象の種類から解釈する（qgis_fill / qgis_select と同じ形。CheckBox は\ntrue / false）。cell 付きなら行のチェックを付け外す（value は true / false、cell は\nqgis_check と同じ）。入れたあとの値を value_after に返し、頼んだ値と違えば\nvalue_not_applied（verify=false で比べない）。wait は qgis_fill と同じ。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_set_valueArguments",
+      "properties": {
+        "selector": {
+          "additionalProperties": true,
+          "type": "object",
+          "description": "対象ウィジェットの指定。照合キーは object_name（最も確実）/ object_name_re / text / class / title / title_contains / label / placeholder / role / text_contains / text_re / attr / window（true でトップレベルの窓だけ）/ class_inherits（Qt の型の系譜。class では QDialog に見える C++ の QgsAttributeDialog などにも当たる）。絞り込みは scope（既定 'modal'、ほかに 'active_window' / 'popup' / 'any' / 'modal_stack[N]'）/ root_object_name / index。qgis_snapshot_ui の出力から組み立てる。scope='popup' は開いているメニュー（QMenu.exec() など）で、項目は {'class': 'QAction', 'text': ...} で指し、click すると選ばれる。scope='modal_stack[N]' は開いているモーダルを外側から並べた N 番目の中（0 が一番外、-1 が最前面）で、モーダルの上に別のモーダルが開いているとき、外側のモーダルの中を探すのに使う。",
+          "title": "Selector"
+        },
+        "value": {
+          "title": "Value"
+        },
+        "wait": {
+          "type": "boolean",
+          "title": "Wait",
+          "default": true
+        },
+        "verify": {
+          "type": "boolean",
+          "title": "Verify",
+          "default": true
+        },
+        "cell": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Cell",
+          "default": null
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "selector",
+        "value"
+      ]
+    },
+    "annotations": {
+      "read_only_hint": false,
+      "destructive_hint": true,
+      "idempotent_hint": true,
+      "open_world_hint": true
+    }
+  },
+  {
+    "name": "qgis_snapshot_ui",
+    "title": "UI スナップショット",
+    "description": "UI ウィジェットツリーの JSON スナップショットを返す。\n\n既定ではモーダルと可視ダイアログ、開いているポップアップ（active_popup。\nメニューなら menu_items に項目の文言・有効か・チェックを返す）のみ。QGIS 本体の\nツリーは巨大なので、include_main_window=true のときだけ含む。selector を\n組み立てる材料にする。\nリスト・表・ツリーは中身も返す（items / columns / rows、先頭 100 行・50 列まで、\n超えたら truncated）。パスワード欄は文字を返さない（masked）。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_snapshot_uiArguments",
+      "properties": {
+        "max_depth": {
+          "type": "integer",
+          "title": "Max Depth",
+          "default": 8
+        },
+        "include_invisible": {
+          "type": "boolean",
+          "title": "Include Invisible",
+          "default": false
+        },
+        "include_main_window": {
+          "type": "boolean",
+          "title": "Include Main Window",
+          "default": false
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "read_only_hint": true,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": false
+    }
+  },
+  {
+    "name": "qgis_uncheck",
+    "title": "チェックを外す",
+    "description": "チェックを外す（Locator の uncheck）。cell は qgis_check と同じ。\n\nグループの中で排他のラジオボタンは外せない（value_not_applied）。",
+    "input_schema": {
+      "type": "object",
+      "title": "qgis_uncheckArguments",
+      "properties": {
+        "selector": {
+          "additionalProperties": true,
+          "type": "object",
+          "description": "対象ウィジェットの指定。照合キーは object_name（最も確実）/ object_name_re / text / class / title / title_contains / label / placeholder / role / text_contains / text_re / attr / window（true でトップレベルの窓だけ）/ class_inherits（Qt の型の系譜。class では QDialog に見える C++ の QgsAttributeDialog などにも当たる）。絞り込みは scope（既定 'modal'、ほかに 'active_window' / 'popup' / 'any' / 'modal_stack[N]'）/ root_object_name / index。qgis_snapshot_ui の出力から組み立てる。scope='popup' は開いているメニュー（QMenu.exec() など）で、項目は {'class': 'QAction', 'text': ...} で指し、click すると選ばれる。scope='modal_stack[N]' は開いているモーダルを外側から並べた N 番目の中（0 が一番外、-1 が最前面）で、モーダルの上に別のモーダルが開いているとき、外側のモーダルの中を探すのに使う。",
+          "title": "Selector"
+        },
+        "wait": {
+          "type": "boolean",
+          "title": "Wait",
+          "default": true
+        },
+        "verify": {
+          "type": "boolean",
+          "title": "Verify",
+          "default": true
+        },
+        "cell": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Cell",
+          "default": null
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "selector"
+      ]
+    },
+    "annotations": {
+      "read_only_hint": false,
+      "destructive_hint": true,
+      "idempotent_hint": false,
+      "open_world_hint": true
+    }
+  },
+  {
     "name": "qgis_unregister_dialog_handler",
     "title": "ダイアログ自動処理を解除",
-    "description": "登録済みのダイアログ自動処理を name で解除する。\n\n        その name が無ければ（once で使い切ったときも）dialog_handler_not_found。\n        ",
+    "description": "登録済みのダイアログ自動処理を name で解除する。\n\nその name が無ければ（once で使い切ったときも）dialog_handler_not_found。",
     "input_schema": {
       "type": "object",
       "title": "qgis_unregister_dialog_handlerArguments",
@@ -2009,156 +2189,149 @@
     }
   },
   {
-    "name": "qgis_list_dialog_handlers",
-    "title": "ダイアログ自動処理の一覧",
-    "description": "登録済みのダイアログ自動処理を一覧する。",
+    "name": "qgis_use_instance",
+    "title": "使用する QGIS インスタンスを選ぶ",
+    "description": "以後のツール呼び出しで使う instance を sticky に設定する。\n\nselector は launch_token > @label > label > instance_id > プロジェクト名\nの順に解決する。以後 instance を省略した呼び出しは、ここで選んだ\nインスタンスに送られる。該当が無い場合と複数一致した場合は\ninstance_not_found、該当はあるが接続が切れて再接続待ちなら\ninstance_disconnected を返す（QGIS は、できれば自分でつなぎ直す。Hub はあと\ngrace_expires_in 秒待つ）。",
     "input_schema": {
       "type": "object",
-      "title": "qgis_list_dialog_handlersArguments",
+      "title": "qgis_use_instanceArguments",
       "properties": {
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false
-    },
-    "annotations": {
-      "read_only_hint": true,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_clear_dialog_handlers",
-    "title": "ダイアログ自動処理を全解除",
-    "description": "登録済みのダイアログ自動処理をすべて解除する（teardown 用）。",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_clear_dialog_handlersArguments",
-      "properties": {
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false
-    },
-    "annotations": {
-      "read_only_hint": false,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_record_start",
-    "title": "操作の記録を始める",
-    "description": "これ以降のツール呼び出しを JSONL に記録し始める。\n\n        探索した手順を pytest の E2E テストに書き起こすときの元資料にする。形式は\n        pytest の診断バンドルの actions.jsonl と同じ（command / params / result /\n        error / instance / duration_ms / step_path）。結果の path が保存先。\n        記録中に呼ぶと、前の記録を閉じて新しく始める。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_record_startArguments",
-      "properties": {
-        "name": {
+        "selector": {
           "type": "string",
-          "description": "記録の名前（ファイル名に入る。英数・'-'・'_' 以外は '_' になる）。保存先はこちらでは選べない。",
-          "title": "Name"
+          "title": "Selector"
         }
       },
       "additionalProperties": false,
       "required": [
-        "name"
+        "selector"
       ]
     },
     "annotations": {
       "read_only_hint": false,
       "destructive_hint": false,
-      "idempotent_hint": false,
+      "idempotent_hint": true,
       "open_world_hint": false
     }
   },
   {
-    "name": "qgis_record_step",
-    "title": "記録に区切りを付ける",
-    "description": "これ以降の記録をステップ name に属させる（例: 'レイヤを開く'）。",
+    "name": "qgis_wait_for",
+    "title": "状態が変わるまで待つ",
+    "description": "QGIS の UI が条件を満たすまで待つ。\n\nqgis_snapshot_ui を呼び直して確かめる代わりに使う。条件は 0.25 秒ごとに\n確かめ、満たせば ok と待った秒数、最後に見たもの（observed）を返す。\ntimeout_s までに満たさなければ isError と code=wait_timeout で、最後に\n見たものを details.observed に返す。selector が複数の widget に当たって\n1 つに決まらないと、待たずに code=selector_ambiguous（count を除く）。\n\nwait=false で押したボタンが窓を開く・閉じるのを待つ、処理が終わって\nボタンが押せるようになるのを待つ、といった使い方をする。条件の意味は\npytest の expect(locator).to_*() と同じなので、記録（qgis_record_*）\nから pytest に書き起こすときはそちらに置き換えられる。",
     "input_schema": {
       "type": "object",
-      "title": "qgis_record_stepArguments",
+      "title": "qgis_wait_forArguments",
       "properties": {
-        "name": {
+        "until": {
+          "enum": [
+            "visible",
+            "hidden",
+            "enabled",
+            "disabled",
+            "actionable",
+            "editable",
+            "count",
+            "text",
+            "text_contains",
+            "value",
+            "checked",
+            "unchecked",
+            "row_count",
+            "modal",
+            "modal_closed",
+            "popup",
+            "popup_closed"
+          ],
           "type": "string",
-          "description": "これ以降の記録に付けるステップ名（step_path）。空文字で解除。",
-          "title": "Name"
+          "description": "待つ条件。selector の widget が visible / hidden（見えない・無い）/ enabled / disabled（あって無効。無ければ満たさない）/ actionable（押せる）/ editable（値を入れられる）になる。count は見えている widget の数が expected になる（0 で全部閉じた。複数に当たる selector でよい）。text / text_contains は文字が expected と一致する / を含む。value は値が expected になる。checked / unchecked（チェックの状態が無い部品はどちらも満たさない）。row_count は表・ツリー・リストの行数が expected。text から row_count までは widget が無ければ満たさない（observed.found=false）。modal / modal_closed、popup / popup_closed はモーダルの窓・ポップアップのメニューが出る / 閉じる（selector は付けない）。",
+          "title": "Until"
+        },
+        "selector": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象ウィジェットの指定（qgis_click_widget と同じ形）。modal / modal_closed / popup / popup_closed 以外では必須。text / text_contains / value / checked / unchecked / row_count は snapshot で探すので window / class_inherits は使えない。",
+          "title": "Selector",
+          "default": null
+        },
+        "expected": {
+          "description": "比べる値。count と row_count は数、text と text_contains は文字、value は qgis_fill / qgis_select に入れるのと同じ形の値。ほかの条件では付けない。",
+          "title": "Expected",
+          "default": null
+        },
+        "title_contains": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "modal / popup で、題名にこれを含む窓・メニューだけを待つ。省くとどれでもよい。",
+          "title": "Title Contains",
+          "default": null
+        },
+        "timeout_s": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 120.0,
+          "description": "待つ上限秒。",
+          "title": "Timeout S",
+          "default": 5.0
+        },
+        "instance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
+          "title": "Instance",
+          "default": null
         }
       },
       "additionalProperties": false,
       "required": [
-        "name"
+        "until"
       ]
     },
     "annotations": {
-      "read_only_hint": false,
+      "read_only_hint": true,
       "destructive_hint": false,
-      "idempotent_hint": false,
+      "idempotent_hint": true,
       "open_world_hint": false
     }
   },
   {
-    "name": "qgis_record_stop",
-    "title": "操作の記録を止める",
-    "description": "記録を止め、保存先の path と記録した件数（actions）を返す。",
+    "name": "qgis_wait_ready",
+    "title": "QGIS が使えるまで待つ",
+    "description": "QGIS インスタンスが呼び出しを処理できる状態になるまで待つ。\n\nQGIS を起動した直後や、重いプロジェクトを開いた直後に使う。起動直後は\nHub 自体がまだ listen していないことがあるが、それも timeout_s の内で待つ\n（他のツールと違い hub_unreachable で即座には返らない）。「一覧に載っている」\nだけでは足りない — 登録直後は GUI スレッドが読み込みで塞がっていて、その間の\n呼び出しは待たされる。ここでは state が active で、かつ軽い read-only の往復\n（qgis_get_canvas_extent）が返るまで待つ。\n\nready はプロジェクト読み込み完了と同じではない。QGIS は起動直後、読み込みを\n始める前に一瞬 GUI が空くので、実測では ready が 11 秒、レイヤが出そろうのが\n31 秒だった。レイヤを触るなら require_project=true を付ける（読み込み完了後に\nproject が届いてから往復を確認する）。\n\n成功すると instance と待った秒数を返す。timeout_s 以内に使えなければ\nisError と code=not_ready、その時点の一覧（Hub に繋がらなかった場合はその理由）\nを返す。",
     "input_schema": {
       "type": "object",
-      "title": "qgis_record_stopArguments",
-      "properties": {},
-      "additionalProperties": false
-    },
-    "annotations": {
-      "read_only_hint": false,
-      "destructive_hint": false,
-      "idempotent_hint": false,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_get_recent_exceptions",
-    "title": "未捕捉の例外を取得",
-    "description": "QGIS 内で誰にも捕まらなかった Python 例外（Qt の slot 内のもの等）を古い順に返す。\n\n        画面には出ず stderr に流れるだけの失敗。操作の後に確かめる。各要素は\n        ts / type / message / traceback / thread。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_get_recent_exceptionsArguments",
+      "title": "qgis_wait_readyArguments",
       "properties": {
-        "limit": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "末尾 N 件だけ返す。",
-          "title": "Limit",
-          "default": null
+        "timeout_s": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 600,
+          "description": "待つ上限秒。重いプロジェクトの読み込みは数分かかることがある。",
+          "title": "Timeout S",
+          "default": 60.0
+        },
+        "require_project": {
+          "type": "boolean",
+          "description": "true にすると、プロジェクトの読み込みが完了して project が入るまで待つ。レイヤを扱うなら true。プロジェクトを開かない QGIS では満たされないので、その場合は false のまま。",
+          "title": "Require Project",
+          "default": false
         },
         "instance": {
           "anyOf": [
@@ -2178,179 +2351,6 @@
     },
     "annotations": {
       "read_only_hint": true,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_clear_recent_exceptions",
-    "title": "未捕捉の例外の記録を消去",
-    "description": "未捕捉の例外の記録を空にする。確かめたい操作の前に呼ぶ。",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_clear_recent_exceptionsArguments",
-      "properties": {
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false
-    },
-    "annotations": {
-      "read_only_hint": false,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_get_recent_messages",
-    "title": "ログメッセージを取得",
-    "description": "QGIS の QgsMessageLog（ログメッセージパネル）に流れたメッセージを古い順に返す。\n\n        例外を捕まえてログに書くプラグインの失敗は、画面にも例外にも出ずここにだけ\n        残る。メッセージバーに出たものも source='message_bar' で入る。各要素は\n        seq / ts / level / tag / message / source / thread、結果の last_seq は\n        最後の通し番号。QGIS の起動直後、このプラグインより先に読まれた\n        プラグインの初期化中のメッセージは入らない。\n        ",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_get_recent_messagesArguments",
-      "properties": {
-        "min_level": {
-          "anyOf": [
-            {
-              "enum": [
-                "info",
-                "warning",
-                "critical"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "これ以上の重さだけ。裏のエラーを見るなら 'critical'。",
-          "title": "Min Level",
-          "default": null
-        },
-        "tags": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "このタグ（ログのタブ名）のどれかに一致するもの。",
-          "title": "Tags",
-          "default": null
-        },
-        "sources": {
-          "anyOf": [
-            {
-              "items": {
-                "enum": [
-                  "log",
-                  "message_bar"
-                ],
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "'message_bar' でメッセージバーに出たものだけに絞る。",
-          "title": "Sources",
-          "default": null
-        },
-        "after_seq": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "この通し番号より後のものだけ。前回の結果の last_seq を渡すと、それ以降に増えた分だけが返る。",
-          "title": "After Seq",
-          "default": null
-        },
-        "limit": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "絞り込んだ後の末尾 N 件。",
-          "title": "Limit",
-          "default": null
-        },
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false
-    },
-    "annotations": {
-      "read_only_hint": true,
-      "destructive_hint": false,
-      "idempotent_hint": true,
-      "open_world_hint": false
-    }
-  },
-  {
-    "name": "qgis_clear_recent_messages",
-    "title": "ログメッセージの記録を消去",
-    "description": "ログメッセージの記録を空にする（通し番号は戻らない）。",
-    "input_schema": {
-      "type": "object",
-      "title": "qgis_clear_recent_messagesArguments",
-      "properties": {
-        "instance": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "対象の QGIS インスタンス（launch_token / @label / label / instance_id / プロジェクト名）。省略時は qgis_use_instance で選んだインスタンス。",
-          "title": "Instance",
-          "default": null
-        }
-      },
-      "additionalProperties": false
-    },
-    "annotations": {
-      "read_only_hint": false,
       "destructive_hint": false,
       "idempotent_hint": true,
       "open_world_hint": false

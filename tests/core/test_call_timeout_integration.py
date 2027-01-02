@@ -20,7 +20,8 @@ from typing import Any
 import pytest
 from pytest_qgis_puppeteer.automation_client import E2EAutomationClient
 from qgis_puppeteer.client import AutomationClient, RequestError
-from qgis_puppeteer.gateways.mcp import GatewayContext, build_gateway
+from qgis_puppeteer.gateways.connection import GatewayContext
+from qgis_puppeteer.gateways.mcp import build_gateway
 
 from tests.core import test_client
 from tests.core._handshake_helpers import register_raw

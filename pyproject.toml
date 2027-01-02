@@ -64,7 +64,8 @@ ignore = [
 "plugins/qgis_puppeteer/__init__.py" = ["N802"]
 "plugins/qgis_puppeteer/qgis_plugin/plugin.py" = ["N802"]
 # ツールの引数の注釈は動いているときに評価され、Python 3.9 では X | Y が使えない
-"plugins/qgis_puppeteer/gateways/mcp.py" = ["UP007", "UP045"]
+"plugins/qgis_puppeteer/commands.py" = ["UP007", "UP045"]
+"plugins/qgis_puppeteer/gateways/*.py" = ["UP007", "UP045"]
 # Bench script は数学的慣習で大文字 1 文字変数を使う
 "scripts/bench_rtt.py" = ["N806"]
 # Tests: pytest.raises(Exception) を許容（broad ok。具体例外型は別 lint で見る）

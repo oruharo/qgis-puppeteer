@@ -242,13 +242,13 @@ def test_env_switch_records_the_whole_session(
     """QPUPPETEER_MCP_RECORD=1 なら gateway の起動から終了まで記録する。"""
     import asyncio
 
-    from qgis_puppeteer.gateways.mcp import _default_lifespan
+    from qgis_puppeteer.gateways.connection import default_lifespan
 
     monkeypatch.setenv(rec.ENV_RECORD, "1")
     monkeypatch.setenv(rec.ENV_RECORD_DIR, str(tmp_path))
 
     async def run() -> bool:
-        async with _default_lifespan(None) as ctx:  # type: ignore[arg-type]
+        async with default_lifespan(None) as ctx:  # type: ignore[arg-type]
             return ctx.recorder.active
 
     assert asyncio.run(run()) is True
@@ -261,7 +261,7 @@ def test_unwritable_record_dir_does_not_stop_the_gateway(
 ) -> None:
     import asyncio
 
-    from qgis_puppeteer.gateways.mcp import _default_lifespan
+    from qgis_puppeteer.gateways.connection import default_lifespan
 
     not_a_dir = tmp_path / "file"
     not_a_dir.write_text("x")
@@ -269,7 +269,7 @@ def test_unwritable_record_dir_does_not_stop_the_gateway(
     monkeypatch.setenv(rec.ENV_RECORD_DIR, str(not_a_dir / "sub"))
 
     async def run() -> bool:
-        async with _default_lifespan(None) as ctx:  # type: ignore[arg-type]
+        async with default_lifespan(None) as ctx:  # type: ignore[arg-type]
             return ctx.recorder.active
 
     assert asyncio.run(run()) is False

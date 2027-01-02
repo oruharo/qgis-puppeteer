@@ -1,43 +1,16 @@
 {
-  "qgis_blur": [
-    "selector"
+  "qgis_list_layers": [],
+  "qgis_get_layer_info": [
+    "layer_name"
   ],
-  "qgis_canvas_mouse": [
-    "action",
-    "button",
-    "canvas",
-    "crs",
-    "delta",
-    "modifiers",
-    "pixel",
-    "point",
-    "points",
-    "steps",
+  "qgis_select_features": [
+    "expression",
+    "layer_name",
     "wait"
   ],
-  "qgis_check": [
-    "cell",
-    "selector",
-    "verify",
-    "wait"
-  ],
-  "qgis_check_actionability": [
-    "operation",
-    "selector"
-  ],
-  "qgis_clear_dialog_handlers": [],
-  "qgis_clear_recent_exceptions": [],
-  "qgis_clear_recent_messages": [],
-  "qgis_clear_session_permissions": [],
-  "qgis_click_widget": [
-    "cell",
-    "kind",
-    "selector",
-    "wait"
-  ],
-  "qgis_close_widget": [
-    "selector",
-    "wait"
+  "qgis_get_selected_features": [
+    "layer_name",
+    "limit"
   ],
   "qgis_execute_python": [
     "code"
@@ -46,60 +19,13 @@
     "code",
     "permission"
   ],
-  "qgis_fill": [
-    "commit",
-    "selector",
-    "value",
-    "verify",
-    "wait"
-  ],
-  "qgis_get_canvas_extent": [],
-  "qgis_get_layer_info": [
-    "layer_name"
-  ],
-  "qgis_get_leftover_state": [
-    "items"
-  ],
-  "qgis_get_recent_exceptions": [
-    "limit"
-  ],
-  "qgis_get_recent_messages": [
-    "after_seq",
-    "limit",
-    "min_level",
-    "sources",
-    "tags"
-  ],
-  "qgis_get_selected_features": [
-    "layer_name",
-    "limit"
-  ],
   "qgis_get_whitelist": [],
-  "qgis_list_dialog_handlers": [],
-  "qgis_list_layers": [],
-  "qgis_press_key": [
-    "action",
-    "canvas",
-    "key",
-    "modifiers",
-    "target",
-    "text",
-    "wait"
-  ],
-  "qgis_read_rows": [
-    "cell",
-    "max_rows",
-    "path",
-    "role",
-    "selector",
-    "start"
-  ],
-  "qgis_register_dialog_handler": [
-    "action",
-    "button",
-    "name",
-    "once",
-    "predicate"
+  "qgis_clear_session_permissions": [],
+  "qgis_screenshot": [
+    "height",
+    "output_path",
+    "overwrite",
+    "width"
   ],
   "qgis_render_map": [
     "antialiasing",
@@ -115,11 +41,75 @@
     "overwrite",
     "width"
   ],
-  "qgis_screenshot": [
-    "height",
-    "output_path",
-    "overwrite",
-    "width"
+  "qgis_get_canvas_extent": [],
+  "qgis_set_canvas_extent": [
+    "wait",
+    "xmax",
+    "xmin",
+    "ymax",
+    "ymin"
+  ],
+  "qgis_get_leftover_state": [
+    "items"
+  ],
+  "qgis_canvas_mouse": [
+    "action",
+    "button",
+    "canvas",
+    "crs",
+    "delta",
+    "modifiers",
+    "pixel",
+    "point",
+    "points",
+    "steps",
+    "wait"
+  ],
+  "qgis_press_key": [
+    "action",
+    "canvas",
+    "key",
+    "modifiers",
+    "target",
+    "text",
+    "wait"
+  ],
+  "qgis_snapshot_ui": [
+    "include_invisible",
+    "include_main_window",
+    "max_depth"
+  ],
+  "qgis_check_actionability": [
+    "operation",
+    "selector"
+  ],
+  "qgis_click_widget": [
+    "cell",
+    "kind",
+    "selector",
+    "wait"
+  ],
+  "qgis_read_rows": [
+    "cell",
+    "max_rows",
+    "path",
+    "role",
+    "selector",
+    "start"
+  ],
+  "qgis_close_widget": [
+    "selector",
+    "wait"
+  ],
+  "qgis_fill": [
+    "commit",
+    "selector",
+    "value",
+    "verify",
+    "wait"
+  ],
+  "qgis_blur": [
+    "selector"
   ],
   "qgis_select": [
     "selector",
@@ -127,17 +117,17 @@
     "verify",
     "wait"
   ],
-  "qgis_select_features": [
-    "expression",
-    "layer_name",
+  "qgis_check": [
+    "cell",
+    "selector",
+    "verify",
     "wait"
   ],
-  "qgis_set_canvas_extent": [
-    "wait",
-    "xmax",
-    "xmin",
-    "ymax",
-    "ymin"
+  "qgis_uncheck": [
+    "cell",
+    "selector",
+    "verify",
+    "wait"
   ],
   "qgis_set_value": [
     "cell",
@@ -146,31 +136,41 @@
     "verify",
     "wait"
   ],
-  "qgis_snapshot_ui": [
-    "include_invisible",
-    "include_main_window",
-    "max_depth"
-  ],
-  "qgis_uncheck": [
-    "cell",
-    "selector",
-    "verify",
-    "wait"
+  "qgis_register_dialog_handler": [
+    "action",
+    "button",
+    "name",
+    "once",
+    "predicate"
   ],
   "qgis_unregister_dialog_handler": [
     "name"
   ],
-  "test.signal_spy_count": [
-    "spy_id"
+  "qgis_list_dialog_handlers": [],
+  "qgis_clear_dialog_handlers": [],
+  "qgis_get_recent_exceptions": [
+    "limit"
+  ],
+  "qgis_clear_recent_exceptions": [],
+  "qgis_get_recent_messages": [
+    "after_seq",
+    "limit",
+    "min_level",
+    "sources",
+    "tags"
+  ],
+  "qgis_clear_recent_messages": [],
+  "test.signal_spy_start": [
+    "max_emissions",
+    "selector",
+    "signal"
   ],
   "test.signal_spy_get_emissions": [
     "since_index",
     "spy_id"
   ],
-  "test.signal_spy_start": [
-    "max_emissions",
-    "selector",
-    "signal"
+  "test.signal_spy_count": [
+    "spy_id"
   ],
   "test.signal_spy_stop": [
     "spy_id"

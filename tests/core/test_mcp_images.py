@@ -15,9 +15,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from qgis_puppeteer.gateways import mcp as gateway_mod
+from qgis_puppeteer.gateways import connection
 from qgis_puppeteer.gateways._mcp_server import Context
-from qgis_puppeteer.gateways.mcp import GatewayContext, build_gateway
+from qgis_puppeteer.gateways.connection import GatewayContext
+from qgis_puppeteer.gateways.mcp import build_gateway
 from qgis_puppeteer.hub_file import HubFileInfo, write_hub_file
 
 SERVER = build_gateway()
@@ -118,7 +119,7 @@ async def test_only_the_hub_of_this_machine_has_its_images_attached(
     hub_file = tmp_path / "hub.json"
     write_hub_file(hub_file, HubFileInfo(addresses=("127.0.0.1:1",), token="t", tls=tls))
     qgis = _Qgis(_writes(PNG + b"local"))
-    monkeypatch.setattr(gateway_mod, "AutomationClient", lambda **_kwargs: qgis)
+    monkeypatch.setattr(connection, "AutomationClient", lambda **_kwargs: qgis)
     path = str(tmp_path / "map.png")
     body, image = await _render(GatewayContext(hub_file=hub_file), output_path=path)
     assert body["path"] == path

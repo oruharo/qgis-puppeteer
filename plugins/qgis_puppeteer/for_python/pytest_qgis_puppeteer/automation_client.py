@@ -11,7 +11,7 @@ pytest fixture は sync で書くのが素直なので、非同期 API を薄く
 - 便利メソッド（ADR-0002 §2）: `execute_python` / `snapshot_ui` /
   `click_widget` / `fill` / `select` / `check` / `uncheck` / `set_value` /
   `screenshot` / canvas extent / 選択フィーチャ / `wait_for_*` の同期ラッパ。Worker 側のコマンド名は
-  `qgis_puppeteer.gateways.mcp` の `@mcp.tool()` 群と 1:1 対応する。
+  命令の表（`qgis_puppeteer.commands`）と対応する。
 
 `wait_for_*` は Worker 側に専用 handler が無いため、`snapshot_ui(
 include_main_window=True)` を `poll_interval_s` 間隔で繰り返し呼んで条件成立

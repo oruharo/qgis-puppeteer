@@ -14,9 +14,10 @@ from typing import Any
 
 import pytest
 from qgis_puppeteer.client import NotConnectedError, RequestNotSentError
-from qgis_puppeteer.gateways import mcp as gateway_mod
+from qgis_puppeteer.gateways import connection, recording
 from qgis_puppeteer.gateways._mcp_server import Context, _Session
-from qgis_puppeteer.gateways.mcp import GatewayContext, build_gateway
+from qgis_puppeteer.gateways.connection import GatewayContext
+from qgis_puppeteer.gateways.mcp import build_gateway
 
 SERVER = build_gateway()
 
@@ -79,7 +80,7 @@ class _Connection:
 @pytest.fixture
 def hub(monkeypatch: pytest.MonkeyPatch) -> _Hub:
     made = _Hub()
-    monkeypatch.setattr(gateway_mod, "AutomationClient", lambda **_kwargs: _Connection(made))
+    monkeypatch.setattr(connection, "AutomationClient", lambda **_kwargs: _Connection(made))
     return made
 
 
@@ -275,7 +276,7 @@ async def test_whole_emoji_are_sent(hub: _Hub) -> None:
 
 async def test_a_cancelled_call_is_recorded_and_not_answered(hub: _Hub, tmp_path: Path) -> None:
     ctx = _context()
-    ctx.recorder = gateway_mod.McpRecorder(tmp_path)
+    ctx.recorder = recording.McpRecorder(tmp_path)
     path = Path(ctx.recorder.start("r")["path"])
     received: asyncio.Queue[bytes | None] = asyncio.Queue()
     sent: list[bytes] = []
@@ -308,7 +309,7 @@ async def test_a_cancelled_call_is_recorded_and_not_answered(hub: _Hub, tmp_path
 
 
 def test_a_result_with_half_a_character_is_recorded(tmp_path: Path) -> None:
-    recorder = gateway_mod.McpRecorder(tmp_path)
+    recorder = recording.McpRecorder(tmp_path)
     path = Path(recorder.start("r")["path"])
     recorder.record(
         command="qgis_list_layers",

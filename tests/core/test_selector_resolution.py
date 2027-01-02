@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from qgis_puppeteer.client import _match_selector
-from qgis_puppeteer.gateways.mcp import _resolve_selector, _stable_sticky_selector
+from qgis_puppeteer.gateways.tools_instance import _resolve_selector, _stable_sticky_selector
 from qgis_puppeteer.protocol import InstanceInfo
 
 

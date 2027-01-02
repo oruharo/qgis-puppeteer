@@ -88,7 +88,7 @@ def _unevaluated(tree: ast.Module) -> set[ast.AST]:
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             # MCP のツールの注釈は、get_type_hints が評価する
-            if any(ast.unparse(d).startswith("mcp.tool(") for d in node.decorator_list):
+            if any(ast.unparse(d).startswith("tool(") for d in node.decorator_list):
                 continue
             a = node.args
             every = [*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg]
@@ -153,8 +153,8 @@ FUTURE = "from __future__ import annotations\n"
         "Message = Hello | Bye",
         FUTURE + "isinstance(x, int | str)",
         FUTURE + "Arg = Annotated[list[int] | None, 1]",
-        FUTURE + "@mcp.tool(title='t')\nasync def f(a: dict[str, Any] | int) -> str: ...",
-        FUTURE + "@mcp.tool(title='t')\nasync def f() -> str | Result: ...",
+        FUTURE + "@tool(title='t')\nasync def f(a: dict[str, Any] | int) -> str: ...",
+        FUTURE + "@tool(title='t')\nasync def f() -> str | Result: ...",
         "match x:\n    case 1: ...",
         "zip(a, b, strict=True)",
         "@dataclass(frozen=True, slots=True)\nclass A: ...",
