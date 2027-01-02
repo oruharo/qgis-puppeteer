@@ -753,7 +753,7 @@ class TestBundleQgisMessages:
 
     def test_messages_are_written_as_jsonl(self, tmp_path: Path) -> None:
         class _Client(_FakeAutomationClient):
-            def get_recent_messages(self) -> list[dict[str, Any]]:
+            def get_recent_messages(self, *, min_level: str | None = None) -> list[dict[str, Any]]:
                 return [
                     {"seq": 1, "level": "critical", "tag": "P", "message": "boom"},
                     {"seq": 2, "level": "info", "tag": "Messages", "message": "日本語"},

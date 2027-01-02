@@ -40,6 +40,7 @@ class _FakeConfig:
     ) -> None:
         self._options = options or {}
         self._ini = ini or {}
+        self.rootpath = Path.cwd()
 
     def getoption(self, name: str, *, default: Any = None) -> Any:
         return self._options.get(name, default)
@@ -217,11 +218,17 @@ class TestResolveDiagCaptureScreenshots:
 
     @pytest.mark.parametrize(
         "value",
-        ["false", "False", "0", "no", "off", "anything-else", "FALSE"],
+        ["false", "False", "0", "no", "off", "FALSE"],
     )
     def test_falsy_values(self, value: str) -> None:
         config = _FakeConfig(ini={"qgis_diag_capture_screenshots": value})
         assert _resolve_diag_capture_screenshots(config) is False  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("value", ["ture", "anything-else", "2", "none"])
+    def test_a_misspelled_value_is_refused(self, value: str) -> None:
+        config = _FakeConfig(ini={"qgis_diag_capture_screenshots": value})
+        with pytest.raises(pytest.UsageError, match="qgis_diag_capture_screenshots must be"):
+            _resolve_diag_capture_screenshots(config)  # type: ignore[arg-type]
 
 
 class TestPendingScreenshotDir:
@@ -280,10 +287,16 @@ class TestResolveAutoFreshAfterFailure:
         config = _FakeConfig(ini={"qgis_auto_fresh_after_failure": value})
         assert _resolve_auto_fresh_after_failure(config) == "session"  # type: ignore[arg-type]
 
-    @pytest.mark.parametrize("value", ["false", "0", "no", "off", "anything-else"])
+    @pytest.mark.parametrize("value", ["false", "0", "no", "off"])
     def test_falsy_values(self, value: str) -> None:
         config = _FakeConfig(ini={"qgis_auto_fresh_after_failure": value})
         assert _resolve_auto_fresh_after_failure(config) is None  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("value", ["ture", "anything-else", "2", "none"])
+    def test_a_misspelled_value_is_refused(self, value: str) -> None:
+        config = _FakeConfig(ini={"qgis_auto_fresh_after_failure": value})
+        with pytest.raises(pytest.UsageError, match="qgis_auto_fresh_after_failure must be"):
+            _resolve_auto_fresh_after_failure(config)  # type: ignore[arg-type]
 
 
 class TestPytestRuntestSetupAutoFresh:
@@ -365,10 +378,16 @@ class TestResolveFailOnUncaughtException:
         config = _FakeConfig(ini={"qgis_fail_on_uncaught_exception": value})
         assert _resolve_fail_on_uncaught_exception(config) is True  # type: ignore[arg-type]
 
-    @pytest.mark.parametrize("value", ["false", "0", "no", "off", "anything-else"])
+    @pytest.mark.parametrize("value", ["false", "0", "no", "off"])
     def test_falsy_values(self, value: str) -> None:
         config = _FakeConfig(ini={"qgis_fail_on_uncaught_exception": value})
         assert _resolve_fail_on_uncaught_exception(config) is False  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("value", ["ture", "anything-else", "2", "none"])
+    def test_a_misspelled_value_is_refused(self, value: str) -> None:
+        config = _FakeConfig(ini={"qgis_fail_on_uncaught_exception": value})
+        with pytest.raises(pytest.UsageError, match="qgis_fail_on_uncaught_exception must be"):
+            _resolve_fail_on_uncaught_exception(config)  # type: ignore[arg-type]
 
 
 class TestFormatUncaughtExceptions:

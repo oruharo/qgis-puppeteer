@@ -67,7 +67,8 @@ qgis_command = ["scripts/launcher.bat", "--config", "e2e", "--feature", "auth"]
 ```
 
 When `qgis_command` is set, it is used instead of `qgis_bin` / `qgis_args`,
-which are then ignored. The plugin
+which are then ignored. A relative path in `pyproject.toml` is looked up from
+pytest's rootdir. The plugin
 still injects `QPUPPETEER_HUB_FILE` / `QPUPPETEER_TRUSTED_MODE` /
 `QPUPPETEER_ALLOW_TEST_HANDLERS` into the spawn env — your wrapper just needs
 to inherit and forward them to QGIS. Any other `QPUPPETEER_HUB_*` variable
@@ -154,8 +155,11 @@ pytest --env=all                  # every env, one after another
 pytest --list-envs                # print the envs and exit
 ```
 
+A marker that names an environment missing from `environments.toml`, or an
+unknown key in that file, stops pytest with a usage error before any test runs.
+
 With several envs, pytest runs each env in its own child run and combines
-their exit codes. See the
+their exit codes. This is not tested together with pytest-xdist. See the
 [user guide](user-guide.md#3-test-environments複数-qgis-構成の宣言的切替)
 for the rules.
 
@@ -199,7 +203,8 @@ def test_clean_canvas_clears_layers(automation_client):
 Each `spawn_qgis(...)` block reuses the session's Hub but spawns a fresh
 Worker. Multiple `spawn_qgis()` calls (or coexistence with the
 `qgis_process` fixture) all register to the same Hub — switch between
-them with `automation_client.use_instance(worker.instance_id)`.
+them with `automation_client.use_instance(worker.instance_id)`. The choice
+ends with the test: the next test's `qgis` goes to the session QGIS again.
 
 ## Minimal example
 
@@ -244,6 +249,9 @@ Selectors:
 - `root_object_name`: top-level filter
 - `index`: pick N-th match (without it, multi-match raises `SelectorAmbiguousError`)
 
+An unknown key, a value of the wrong type, an unknown `scope` or a broken regular expression
+raises `InvalidSelectorError` (a `ValueError`) when the locator is created.
+
 See [User Guide §Selector reference](user-guide.md#selector-リファレンス) for examples.
 
 ## Diagnostic bundles
@@ -262,6 +270,7 @@ qgis_messages.jsonl       - the QGIS message log
 hub_stdout.log / hub_stderr.log  - the Hub's last 500 lines
 actions.jsonl             - every call the test sent to QGIS, one per line
 screenshots/              - a canvas image after each call (actions.jsonl points to it)
+qgis-<name>/              - the same QGIS files for every other connected QGIS
 ```
 
 When using `--env=<name>` (see "Test environments" above), bundles are

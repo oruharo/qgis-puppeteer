@@ -360,21 +360,10 @@ class TestMetaParentAll:
         assert result.ret == 1
 
     def test_meta_parent_no_tests_collected_returns_5(self, pytester: pytest.Pytester) -> None:
-        """全 env で「該当 marker のテストが無い」ときは 5（ADR ガード）。"""
+        """全 env で該当するテストが無いときは 5（ADR ガード）。"""
         _write_basic_envs_toml(pytester)
-        # marker 一致しないテストを 1 つだけ作る
-        pytester.makepyfile(
-            test_no_match=textwrap.dedent(
-                """
-                import pytest
-
-                @pytest.mark.qgis_env("offline")  # toml に存在しない env
-                def test_other():
-                    pass
-                """
-            )
-        )
-        result = pytester.runpytest_subprocess("--env=all")
+        pytester.makepyfile(test_no_match="def test_other(): pass")
+        result = pytester.runpytest_subprocess("--env=all", "-k", "nothing_matches")
         # smoke / auth どちらの child invocation も 0 件 (rc=5)
         # → aggregate も 5（CI 誤検知防止のガード）
         assert result.ret == 5

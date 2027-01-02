@@ -40,8 +40,10 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from qgis_puppeteer.selector_match import LiveOnlySelectorError
-from qgis_puppeteer.waiting import node_value
+from qgis_puppeteer.client import NotConnectedError, RequestError
+from qgis_puppeteer.protocol import error_code_value
+from qgis_puppeteer.selector_match import InvalidSelectorError
+from qgis_puppeteer.waiting import evaluate_check, node_checked, node_value
 
 from pytest_qgis_puppeteer.automation_client import WidgetOperationError
 from pytest_qgis_puppeteer.locator import (
@@ -57,6 +59,16 @@ logger = logging.getLogger("pytest_qgis_puppeteer.expect")
 # Locator と揃える（ADR-0002 §8.3 推奨値）
 _DEFAULT_TIMEOUT_S = 5.0
 _DEFAULT_POLL_INTERVAL_S = 0.25
+
+
+# QGIS の答えを待つ、最短の秒数。``timeout_s`` が短くても、忙しいだけの QGIS の答えは待つ
+_MIN_ANSWER_S = 5.0
+
+_QGIS_GONE = ("instance_lost", "instance_disconnected", "instance_not_found")
+
+
+def _error_code(exc: BaseException) -> str | None:
+    return error_code_value(exc.code) if isinstance(exc, RequestError) else None
 
 
 class _LocatorAssertions:
@@ -152,7 +164,10 @@ class _LocatorAssertions:
     def to_be_checked(
         self, *, timeout_s: float | None = None, cell: dict[str, Any] | int | None = None
     ) -> None:
-        """checkable widget が True 状態になるまで poll。
+        """widget のチェックが付くまで poll。``not_`` は外れるまで。
+
+        チェックの状態を持たない部品（ラベル、チェックできないボタンや枠など）は、
+        どちらの形も満たさない（別の部品に当たったときに、すぐ通らないように）。
 
         ``cell`` を渡すと、表・ツリー・リストのその行のチェックを見る（``cell`` の形は
         ``Locator.click`` と同じ）。``"checked"`` で満たし、``not_`` は ``"unchecked"`` /
@@ -163,11 +178,12 @@ class _LocatorAssertions:
             self._poll_cell_check(cell, timeout_s)
             return
         self._poll_value(
-            node_value,
-            lambda v: bool(v) is True,
+            node_checked,
+            lambda v: v,  # チェックの状態が無ければ None のまま
             "to_be_checked",
             True,
             timeout_s,
+            unknown_note="the widget has no check state",
         )
 
     def to_have_row_count(self, count: int, *, timeout_s: float | None = None) -> None:
@@ -196,14 +212,20 @@ class _LocatorAssertions:
         effective_timeout = self._timeout_s if timeout_s is None else float(timeout_s)
         deadline = time.monotonic() + effective_timeout
         last = -1
+
+        def fail(note: str | None) -> None:
+            self._raise_assertion(
+                "to_have_count", count, {"last_count": last}, effective_timeout, note=note
+            )
+
         while True:
-            last = self._locator.count()
+            last = self._ask(lambda wait: self._locator._count(timeout_s=wait), deadline, fail)
             if (last == count) != self._negated:
                 return
             if time.monotonic() >= deadline:
                 break
             time.sleep(self._poll_interval_s)
-        self._raise_assertion("to_have_count", count, {"last_count": last}, effective_timeout)
+        fail(None)
 
     # ------------------------------------------------------------
     # 内部: polling
@@ -222,7 +244,8 @@ class _LocatorAssertions:
         （``to_be_hidden`` / ``not_.to_be_visible``）は無くても満たすが、「無効」
         （``to_be_disabled`` / ``not_.to_be_enabled``）は widget があることも要る
         （Playwright の ``toBeDisabled`` と同じ）。でないと selector の書き間違いでも
-        すぐ通ってしまう。
+        すぐ通ってしまう。「見えない」も、探す場所（モーダル・アクティブな窓）が
+        無かっただけで、ほかの見えている窓に当たるなら満たさない。
         """
         effective_timeout = self._timeout_s if timeout_s is None else float(timeout_s)
         deadline = time.monotonic() + effective_timeout
@@ -231,11 +254,21 @@ class _LocatorAssertions:
         wanted = expected != self._negated
         needs_widget = not wanted and field != "visible"
 
+        def no_answer(note: str) -> None:
+            self._raise_assertion(name, expected, last_check, effective_timeout, note=note)
+
         while True:
-            last_check = self._locator._check_actionability()
+            last_check = self._ask(
+                lambda wait: self._locator._check_actionability(timeout_s=wait),
+                deadline,
+                no_answer,
+            )
             self._abort_if_ambiguous(last_check)
-            value = bool(last_check.get(field, False))
-            if value == wanted and (not needs_widget or last_check.get("exists")):
+            if field == "visible" and not wanted:
+                met = evaluate_check("hidden", last_check)
+            else:
+                met = bool(last_check.get(field, False)) == wanted
+            if met and (not needs_widget or last_check.get("exists")):
                 return
             if time.monotonic() >= deadline:
                 break
@@ -244,17 +277,27 @@ class _LocatorAssertions:
         note = None
         if needs_widget and not last_check.get("exists"):
             note = "no widget matched the selector, and this assertion needs one to exist"
+        elif not wanted and (last_check.get("diagnostics") or {}).get("matches_elsewhere"):
+            note = (
+                "only the front window is searched by default, and another visible window still "
+                "has a match (see diagnostics.elsewhere); add scope or root_object_name"
+            )
         self._raise_assertion(name, expected, last_check, effective_timeout, note=note)
 
     def _poll_value(
         self,
         read: Callable[[dict[str, Any]], Any],
-        condition: Callable[[Any], bool],
+        condition: Callable[[Any], bool | None],
         name: str,
         expected: Any,
         timeout_s: float | None,
+        *,
+        unknown_note: str | None = None,
     ) -> None:
         """snapshot の node から ``read`` で読んだ値を ``condition`` で poll する。
+
+        ``condition`` が None を返したら（値が無くて決められない）、否定形も含めて
+        満たさない。そのまま時間切れになったら ``unknown_note`` を理由に添える。
 
         widget が snapshot に見つからない間は、否定形（``not_.to_have_text`` など）も
         含めて満たさない（Playwright と同じ）。見つからないと値は None になり、
@@ -271,37 +314,57 @@ class _LocatorAssertions:
         last_value: Any = None
         last_check: dict[str, Any] = {}
         found = False
+        read_error: Exception | None = None
+
+        def fail(note: str | None) -> None:
+            self._raise_assertion(
+                name,
+                expected,
+                {"found": found, "last_value": last_value, "actionability": last_check},
+                effective_timeout,
+                note=note,
+            )
 
         while True:
             # ambiguous の早期検出
-            last_check = self._locator._check_actionability()
+            last_check = self._ask(
+                lambda wait: self._locator._check_actionability(timeout_s=wait), deadline, fail
+            )
             self._abort_if_ambiguous(last_check)
 
+            read_error = None
             try:
-                node = self._locator.snapshot()
-            except LiveOnlySelectorError:
-                # 待っても変わらない、selector の誤り（#38）
+                node = self._ask(
+                    lambda wait: self._locator._snapshot(timeout_s=wait), deadline, fail
+                )
+            except (InvalidSelectorError, AssertionError, NotConnectedError):
+                # 待っても変わらない：selector の誤り（#38 の LiveOnlySelectorError も）、
+                # QGIS が答えない、Hub と切れた
                 raise
             except Exception as exc:  # noqa: BLE001 — snapshot は client.snapshot_ui を通る
+                if _error_code(exc) in _QGIS_GONE:
+                    raise  # 「見つからない」ではなく、QGIS が居ない
                 logger.debug("snapshot raised in expect poll: %s", exc)
+                read_error = exc
                 node = None
             found = node is not None
             last_value = read(node) if node is not None else None
 
-            if found and condition(last_value) != self._negated:
+            met = condition(last_value) if found else None
+            if met is not None and met != self._negated:
                 return
             if time.monotonic() >= deadline:
                 break
             time.sleep(self._poll_interval_s)
 
-        # AssertionError に値の最終結果を埋めておく
-        self._raise_assertion(
-            name,
-            expected,
-            {"found": found, "last_value": last_value, "actionability": last_check},
-            effective_timeout,
-            note=None if found else "no widget matched the selector in the UI snapshot",
-        )
+        note = None
+        if read_error is not None:
+            note = f"the UI snapshot failed: {read_error}"
+        elif not found:
+            note = "no widget matched the selector in the UI snapshot"
+        elif met is None:
+            note = unknown_note
+        fail(note)
 
     def _poll_cell_check(self, cell: dict[str, Any] | int, timeout_s: float | None) -> None:
         """``cell`` の行のチェックの状態（``qgis_read_rows`` の ``cell``）を poll する。"""
@@ -309,16 +372,29 @@ class _LocatorAssertions:
         deadline = time.monotonic() + effective_timeout
         locator = self._locator
         last: dict[str, Any] = {}
+
+        def no_answer(note: str) -> None:
+            self._raise_assertion(
+                "to_be_checked", {"cell": cell}, {"last": last}, effective_timeout, note=note
+            )
+
         while True:
-            check = locator._check_actionability()
+            check = self._ask(
+                lambda wait: locator._check_actionability(timeout_s=wait), deadline, no_answer
+            )
             self._abort_if_ambiguous(check)
             if check.get("exists"):
                 try:
-                    last = locator._client.read_cell(
-                        locator._effective_selector(),
-                        cell,
-                        role="check",
-                        instance=locator._instance,
+                    last = self._ask(
+                        lambda wait: locator._client.read_cell(
+                            locator._effective_selector(),
+                            cell,
+                            role="check",
+                            instance=locator._instance,
+                            timeout_s=wait,
+                        ),
+                        deadline,
+                        no_answer,
                     )
                 except WidgetOperationError as exc:
                     last = exc.result  # 行がまだ無い・読めない間は待つ
@@ -338,6 +414,26 @@ class _LocatorAssertions:
         self._raise_assertion(
             "to_be_checked", {"cell": cell}, {"last": last}, effective_timeout, note=note
         )
+
+    def _ask(
+        self, call: Callable[[float], Any], deadline: float, no_answer: Callable[[str], None]
+    ) -> Any:
+        """``call`` を、残りの時間（少なくとも ``_MIN_ANSWER_S`` 秒）だけ待って呼ぶ。
+
+        client の既定の 30 秒で待つと、固まった QGIS では ``timeout_s`` が短くても長く
+        待つ。答えが無ければ ``no_answer`` を呼ぶ（``AssertionError`` を上げる）。
+        """
+        wait = max(deadline - time.monotonic(), _MIN_ANSWER_S)
+        try:
+            return call(wait)
+        except RequestError as exc:
+            if _error_code(exc) != "instance_timeout":
+                raise
+            no_answer(
+                f"QGIS did not answer within {wait:.1f}s, so it is busy or hung; "
+                "raise timeout_s if it only needs more time"
+            )
+            raise  # no_answer は必ず例外を上げる
 
     def _abort_if_ambiguous(self, check_result: dict[str, Any]) -> None:
         if _diagnostics_reason(check_result) != "selector_ambiguous":

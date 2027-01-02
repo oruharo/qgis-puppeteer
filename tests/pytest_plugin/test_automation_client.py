@@ -394,7 +394,7 @@ class TestCommandWiring:
     def test_screenshot_no_args(self) -> None:
         e2e, inner = _make_client()
         e2e.screenshot()
-        inner.call.assert_awaited_once_with("qgis_screenshot", {}, instance=None)
+        inner.call.assert_awaited_once_with("qgis_screenshot", {"overwrite": True}, instance=None)
 
     def test_render_map_sends_only_given_params_and_the_flags(self) -> None:
         e2e, inner = _make_client()
@@ -405,6 +405,7 @@ class TestCommandWiring:
                 "antialiasing": True,
                 "draw_labels": True,
                 "draw_selection": True,
+                "overwrite": True,
                 "extent": [0, 1, 2, 3],
                 "width": 320,
                 "height": 240,
@@ -418,7 +419,7 @@ class TestCommandWiring:
         e2e.screenshot(output_path="C:/tmp/x.png", width=800, height=600)
         inner.call.assert_awaited_once_with(
             "qgis_screenshot",
-            {"output_path": "C:/tmp/x.png", "width": 800, "height": 600},
+            {"overwrite": True, "output_path": "C:/tmp/x.png", "width": 800, "height": 600},
             instance=None,
         )
 

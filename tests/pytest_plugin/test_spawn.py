@@ -131,7 +131,9 @@ class _FakeAutomationClient:
     # QGIS 側で起きることの代役（閉じる、応答しない等）。None なら何もしない
     on_execute_python: Any = None
 
-    def execute_python(self, code: str, *, instance: str | None = None) -> Any:
+    def execute_python(
+        self, code: str, *, instance: str | None = None, timeout_s: float | None = None
+    ) -> Any:
         self.execute_python_calls.append({"code": code, "instance": instance})
         if self.on_execute_python is not None:
             self.on_execute_python(code, instance)

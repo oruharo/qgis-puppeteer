@@ -51,6 +51,8 @@ LEVELS = ("info", "warning", "critical")
 _SEVERITY = {"none": -1, "info": 0, "success": 0, "warning": 1, "critical": 2}
 # タグには出てこないはずの正規表現の記号（"<タグ>::<正規表現>" の取り違え検出用）
 _REGEX_CHARS = re.compile(r"[\^$.*+?()\[\]{}|]")
+_MARKER_ARGUMENTS = ("pattern", "tag", "source")
+_SOURCES = ("log", "message_bar")
 _OFF = ("", "none", "off", "false", "0", "no")
 
 
@@ -113,10 +115,30 @@ def rules_from_ini(lines: Iterable[str] | None) -> list[AllowRule]:
     return rules
 
 
+def _check_marker_arguments(item: Any, marker: Any) -> None:
+    """引数の書き間違いを断る。捨てると、思ったより広く許してしまう。"""
+    where = f"{item.nodeid}: qgis_allow_message"
+    unknown = [key for key in marker.kwargs if key not in _MARKER_ARGUMENTS]
+    if unknown:
+        raise ValueError(
+            f"{where}: unknown argument(s) {', '.join(unknown)} "
+            f"(allowed: {', '.join(_MARKER_ARGUMENTS)})"
+        )
+    if len(marker.args) + ("pattern" in marker.kwargs) > 1:
+        raise ValueError(f"{where} takes one pattern; use one mark for each pattern")
+    for name, value in [*(("pattern", arg) for arg in marker.args), *marker.kwargs.items()]:
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f"{where}: {name} must be a string, got {value!r}")
+    source = marker.kwargs.get("source")
+    if source is not None and source not in _SOURCES:
+        raise ValueError(f"{where}: source must be one of {', '.join(_SOURCES)}, got {source!r}")
+
+
 def rules_from_markers(item: Any) -> list[AllowRule]:
     """``@pytest.mark.qgis_allow_message(...)`` を読む。"""
     rules = []
     for marker in item.iter_markers("qgis_allow_message"):
+        _check_marker_arguments(item, marker)
         raw = marker.args[0] if marker.args else marker.kwargs.get("pattern")
         tag = marker.kwargs.get("tag")
         source = marker.kwargs.get("source")
@@ -157,7 +179,11 @@ def unexpected_messages(
 
         from pytest_qgis_puppeteer import unexpected_messages
 
-        bad = unexpected_messages(qgis.get_recent_messages(), request.config)
+        messages = qgis.get_recent_messages(min_level="warning")
+        bad = unexpected_messages(messages, request.config, min_level="warning")
+
+    ``get_recent_messages`` にも同じ ``min_level`` を渡すこと。渡さないと、大量の軽い
+    メッセージに押し出された警告が返らない。
 
     Raises:
         ValueError: ``min_level`` も ini のレベルも無い。レベルや許可リストの書き方の誤り。
@@ -188,6 +214,8 @@ def format_messages(
     ]
     for m in messages:
         source = " (message bar)" if m.get("source") == "message_bar" else ""
+        if m.get("instance"):
+            source += f" (QGIS {m['instance']})"
         lines.append(
             f"  [{m.get('level', '?')}] {m.get('tag') or '-'}{source} @ {m.get('ts', '?')}: "
             f"{m.get('message', '')}"

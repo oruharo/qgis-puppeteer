@@ -150,7 +150,9 @@ register される race を分離するため。`automation_client.wait_for_work
 
 - `automation_client.use_instance(instance_id)` を明示的に呼ぶ間、target はその Worker
 - 切替なしで `automation_client.execute_python(...)` を呼ぶと、Hub の **default target**
-  に行く（ADR-0001 の挙動）
+  に行く（ADR-0001 の挙動）。ただし `qgis` fixture は、session の Worker（または、テストが
+  引数に書いた fixture が `use_instance` した Worker）に向ける
+- 切替はテストごとに戻す。次のテストには残らない（2027-01-02 に追加）
 - helper の戻り値 `worker.instance_id` を使って明示切替するのが推奨パターン
 
 ```python

@@ -387,6 +387,16 @@ def test_multi_instance(qgis_a, qgis_b):
 > 足す案もあったが、見えない題名に当たること自体が selector の意図に合わないので、
 > 意味の方を直した。
 
+> **2027-01-02 注**: 書き間違い（知らないキー、値の型、`scope`、正規表現）は
+> `invalid_selector` で断る。黙って無視すると、条件が消えて別の widget に当たったり、
+> 「消えた」「0 件」の確認がすぐ通ったりする。キーの一覧と型は
+> `qgis_puppeteer/selector_match.py` の `selector_problem` が 1 か所で持つ。
+> 「今は無い」（モーダルが無い、`root_object_name` の窓が無いなど）は誤りにしない。
+> 既定の `scope` で前に出ている窓に見つからないとき（と、探す場所が無いとき）、
+> `check_actionability` はほかの見えている窓で当たった数を `diagnostics.matches_elsewhere` に
+> 添える。部品が消えたのと、別の窓が前に出ただけで部品はまだ見えているのとを分けるため。
+> `scope` / `root_object_name` を書いたら、その範囲だけで決める。
+
 既定 `scope="modal"` は `activeModalWidget()` を root にし、**なければ `activeWindow()` にフォールバック**する（Claude からの曖昧指定に寛容な挙動）。
 
 ##### Strict mode（複数マッチで fail）
@@ -912,10 +922,24 @@ outputs/diagnostics/test_login_20260430-093000/
 >   が、コンボボックスのドロップダウン（これもポップアップ）まで閉じないように。
 >   ポップアップの `action="button"` は、`button` の文言の項目を選ぶ。
 > - **ネイティブのファイルダイアログ**: Windows の OS のダイアログは Qt の
->   ウィジェットではなく、見えも答えもできない。pytest が起こした QGIS（launch token
+>   ウィジェットではなく、ファイルを選べない（中身の無い `QFileDialog` として見え、
+>   閉じることだけはできる）。pytest が起こした QGIS（launch token
 >   付き）で `QPUPPETEER_QT_DIALOGS=1` のときだけ、プラグインが
 >   `Qt.AA_DontUseNativeDialogs` を立てて Qt のダイアログにする。見た目と挙動が
 >   変わるのでオプトイン。
+
+> **2027-01-02 注**: 4 点変えた。
+>
+> - **答え終えた modal のキーを集合で持つ。** 最後の 1 つだけでは、答えても閉じなかった窓の
+>   上に別の確認が開いて閉じるたびに、下の窓へ答え直していた。閉じた窓のキーは見回りの
+>   たびに外す（ホストが使い回す窓は、開き直すたびに答える）。
+> - **キーの前に、読み込みごとに違う文字を付ける。** プラグインを読み込み直すと番号が 1 に
+>   戻り、前の印が残った窓と重なるため。
+> - **無効・見えないボタンは失敗にする。** `click()` は無効なボタンでは黙って何もしない。
+>   有効になるまでの見直しはしない。いつまでも有効にならないことがあり、見回りのたびに
+>   失敗を残すことになるため。
+> - **predicate は、窓に当てられるキーだけを受ける。** 書き間違えたキーが消えて、どの窓にも
+>   当たる `{}` と同じになっていた。
 
 #### 提供 Tier 1 ハンドラ
 
@@ -1545,6 +1569,8 @@ pytest の pass/fail には反映されない（C++ → Python boundary で握�
 1. **Worker 側** (`qgis_puppeteer.qgis_tools.exception_recorder`): `build_handlers()`
    が `install_excepthook()` を呼び、未捕捉例外を maxlen=200 のリングバッファに
    記録。previous hook を chain して保持するので stderr 出力は維持される。
+   Python のスレッド（`threading.excepthook`）と `__del__` など（`sys.unraisablehook`）の
+   例外も同じ場所に記録する。文の中の秘密は伏せる。
    `type` / `message` / `traceback` / `ts` / `thread` を辞書で保持。
 2. **公開ハンドラ**: `qgis_get_recent_exceptions(limit?)` /
    `qgis_clear_recent_exceptions()`
@@ -1554,7 +1580,10 @@ pytest の pass/fail には反映されない（C++ → Python boundary で握�
      で buffer を空にする（前テストの exceptions が混入しないように）
    - `pytest_runtest_makereport` hookwrapper: call 後に `get_recent_exceptions()`
      を query。1 件でも有れば、test が pass していたら `report.outcome="failed"`
-     に格上げ（longrepr に整形表示）、既に failed なら `report.sections` に追加
+     に格上げ（longrepr に整形表示）、既に failed なら `report.sections` に追加。
+     読めなければ warning と節で知らせる。テストの間に QGIS が急に切れていたら
+     （`instance_disconnected`）、同じように failed にする。pytest の側から止めた QGIS と、
+     別れの挨拶をして閉じた QGIS（`instance_not_found`）では落とさない
    - 失敗 test の diagnostic bundle に `uncaught_exceptions.json` を同梱
 4. **dev mode** (`QPUPPETEER_E2E_USE_RUNNING_QGIS=1`): check skip（既存 QGIS の
    蓄積例外を巻き込まない）
@@ -1602,6 +1631,15 @@ call フェーズが failed なら、`pytest_runtest_makereport` が config 上�
 > `SessionQgis` を yield するようになり、`restart()` で起こし直せる。失敗したテストが
 > `fresh_qgis` だった場合は、session の QGIS を使っていないので起こし直さない。
 > 既存の `true` は「次の 1 本だけ」の意味のまま。
+
+> **2027-01-02 注**: `qgis` fixture が済んだあとの準備（setup）の失敗も、call や teardown の
+> 失敗と同じく flag を立てる。QGIS の起動そのものの失敗では立てない。
+>
+> **2027-01-02 注（`xfail` との関係）**: `xfail` の印は「テスト本体の失敗は分かっている」
+> という意味なので、QGIS が落ちたこと、未捕捉例外、メッセージの判定は隠さない。印が
+> あっても、表示・終了コード・JUnit XML・`summary.json`・`-x` / `--maxfail` の全部で
+> 失敗にする。`raises=` の無い `xfail` で本体そのものが例外で落ちたときだけは、どの
+> 落ち方も許す印なので XFAIL のままにする（落ちた QGIS の起こし直しはする）。
 
 ### Flaky 検出の自動化（§17.5）
 

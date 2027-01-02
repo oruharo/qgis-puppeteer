@@ -11,6 +11,7 @@ ADR-0002 §10.4 / ADR-0003 §fresh_qgis 合成ルール の実装を検証する
 from __future__ import annotations
 
 import textwrap
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -36,6 +37,7 @@ class _FakeConfig:
     ) -> None:
         self._options = options or {}
         self._ini = ini or {}
+        self.rootpath = Path.cwd()
 
     def getoption(self, name: str, *, default: Any = None) -> Any:
         return self._options.get(name, default)

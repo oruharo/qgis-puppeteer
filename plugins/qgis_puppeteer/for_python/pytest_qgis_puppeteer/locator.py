@@ -36,6 +36,8 @@ Worker も操作の直前に同じ判断で確かめ、人にできない操作�
 待ち終えてから操作までの間に状態が変わって、待てば直る理由（見えない・覆われている・
 押す点が重なっている など。`qgis_puppeteer.waiting.RETRYABLE_ERRORS`）で断られたら、
 timeout まで待ち直して試す。時間切れなら最後の `WidgetOperationError` を上げる。
+途中まで実行してから断られた操作（打った文字の途中でモーダルが開いた など）は、試し直すと
+重なるので、時間が残っていてもすぐ上げる。
 """
 
 from __future__ import annotations
@@ -44,8 +46,14 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any
 
-from qgis_puppeteer.selector_match import find_in_snapshot
-from qgis_puppeteer.waiting import RETRYABLE_ERRORS, count_from_check, count_selector, node_value
+from qgis_puppeteer.selector_match import check_selector, find_in_snapshot
+from qgis_puppeteer.waiting import (
+    RETRYABLE_ERRORS,
+    count_from_check,
+    count_selector,
+    node_value,
+    raise_if_invalid,
+)
 
 from pytest_qgis_puppeteer.automation_client import WidgetOperationError
 
@@ -95,6 +103,27 @@ class SelectorAmbiguousError(RuntimeError):
         self.last_check = last_check
 
 
+def _answer_within(timeout_s: float | None) -> dict[str, Any]:
+    """client に渡す ``timeout_s``。省いたときは渡さず、client の既定に任せる。"""
+    return {} if timeout_s is None else {"timeout_s": timeout_s}
+
+
+def _partly_done(result: dict[str, Any]) -> bool:
+    """断られた操作が、その前に何かを実行していたか。試し直すと 2 回することになる。
+
+    - ``keys_sent``: 打ち終えたキーの数（``press`` / ``press_sequentially``）
+    - ``clicks_sent``: 押し終えた数（1 度で決まらないチェックなど）
+    - ``prior_value`` と ``value_after``: 値の操作が読み直した値。違えば、もう変わっている
+    """
+    if result.get("keys_sent") or result.get("clicks_sent"):
+        return True
+    return (
+        "prior_value" in result
+        and "value_after" in result
+        and result["prior_value"] != result["value_after"]
+    )
+
+
 def _diagnostics_reason(check_result: dict[str, Any]) -> str | None:
     """`check_actionability` 結果から `diagnostics.reason` を取り出す薄いアクセサ。
 
@@ -116,6 +145,9 @@ class Locator:
 
     state を持たないので同じ Locator を複数テストで使い回しても安全。
 
+    selector の書き間違い（知らないキー・``scope``・正規表現など）は、作るときに
+    ``InvalidSelectorError``（``ValueError``）にする。待っても直らないため。
+
     Locator chain (Playwright 流):
         ``form = qgis.locator({"object_name": "login_form"})`` のような親 Locator
         を作った後、``form.locator({"object_name": "username"})`` で子 Locator を
@@ -135,6 +167,7 @@ class Locator:
         stable: bool = False,
         _parent_chain: list[dict[str, Any]] | None = None,
     ) -> None:
+        check_selector(selector)
         self._client = client
         self._selector = dict(selector)  # 防御的コピー
         self._instance = instance
@@ -382,6 +415,9 @@ class Locator:
         押し方と待つ条件は :meth:`press` と同じ。キーのイベントでしか動かない処理
         （インラインの補完、打つたびに絞り込む一覧など）を試すとき用。値を入れるだけ
         なら :meth:`fill` の方が確か（欄を離れて確定もする）。
+
+        途中で打てなくなったら（モーダルが開いた など）、打ち直さずに
+        ``WidgetOperationError``。``result["keys_sent"]`` が打ち終えた数。
         """
         return self._act(
             lambda: self._client.press_key(
@@ -442,7 +478,7 @@ class Locator:
         verify: bool = True,
         cell: dict[str, Any] | int | None = None,
     ) -> dict[str, Any]:
-        """チェックボックス・ラジオボタンのチェックを付ける（人の操作の段）。
+        """チェックボックス・ラジオボタン・チェックの付く ``QGroupBox`` のチェックを付ける。
 
         ``cell`` を渡すと、表・ツリー・リストのその行のチェックを付ける（``cell`` の
         形は :meth:`click` と同じ）。QGIS のレイヤツリーの凡例の分類も指せる::
@@ -550,9 +586,16 @@ class Locator:
         数え方は ``expect(locator).to_have_count(n)`` と同じで、``index`` は無視し、
         見えていない widget は数えない（数えるなら ``attr={"visible": False}`` などで
         明示する）。``to_have_count`` はこれを数が合うまで繰り返し呼ぶ。
+        既定の ``scope`` で前に出ている窓に 1 つも無ければ、ほかの見えている窓から数える。
         """
+        return self._count()
+
+    def _count(self, *, timeout_s: float | None = None) -> int:
+        """:meth:`count` の中身。``timeout_s`` は QGIS の応答を待つ秒数（省くと 30 秒）。"""
         selector = count_selector(self._effective_selector())
-        check = self._client.check_actionability(selector, instance=self._instance)
+        check = self._client.check_actionability(
+            selector, instance=self._instance, **_answer_within(timeout_s)
+        )
         return count_from_check(check)
 
     # ------------------------------------------------------------
@@ -563,7 +606,13 @@ class Locator:
         """`snapshot_ui(include_main_window=True)` から selector に最初に
         マッチする node 辞書を返す。見つからなければ None。
         """
-        snap = self._client.snapshot_ui(include_main_window=True, instance=self._instance)
+        return self._snapshot()
+
+    def _snapshot(self, *, timeout_s: float | None = None) -> dict[str, Any] | None:
+        """:meth:`snapshot` の中身。``timeout_s`` は QGIS の応答を待つ秒数（省くと 30 秒）。"""
+        snap = self._client.snapshot_ui(
+            include_main_window=True, instance=self._instance, **_answer_within(timeout_s)
+        )
         return find_in_snapshot(snap, self._effective_selector())
 
     def get_text(self) -> str | None:
@@ -593,21 +642,25 @@ class Locator:
     # internal: auto-wait
     # ------------------------------------------------------------
 
-    def _check_actionability(self, operation: str | None = None) -> dict[str, Any]:
+    def _check_actionability(
+        self, operation: str | None = None, *, timeout_s: float | None = None
+    ) -> dict[str, Any]:
         """Worker 側 `qgis_check_actionability` を 1 回呼んで結果をそのまま返す。
 
         chain がある場合は ``_scope_chain`` 付きの effective selector を送る。
         Worker 側の `_find_widget` が chain を解決した後の widget に対する
         actionability を返す。``operation`` を渡すと、``actionable`` はその操作の
-        条件（Worker が操作の直前に確かめるのと同じ）で決まる。
+        条件（Worker が操作の直前に確かめるのと同じ）で決まる。``timeout_s`` は QGIS の
+        応答を待つ秒数（省くと 30 秒）。
         """
-        if operation is None:
-            return self._client.check_actionability(
-                self._effective_selector(), instance=self._instance
-            )
-        return self._client.check_actionability(
-            self._effective_selector(), operation=operation, instance=self._instance
+        options: dict[str, Any] = _answer_within(timeout_s)
+        if operation is not None:
+            options["operation"] = operation
+        result = self._client.check_actionability(
+            self._effective_selector(), instance=self._instance, **options
         )
+        raise_if_invalid(result)
+        return result
 
     def _act(
         self,
@@ -620,8 +673,8 @@ class Locator:
 
         Worker は操作の直前に確かめ直すので、待ち終えてから呼ぶまでの間に状態が
         変わると断られる（ADR-0007 D2.5）。理由が ``RETRYABLE_ERRORS`` なら、残りの
-        時間で待ち直してもう一度呼ぶ。直らない理由と時間切れは、その
-        ``WidgetOperationError`` をそのまま上げる。
+        時間で待ち直してもう一度呼ぶ。直らない理由と時間切れ、途中まで実行されたもの
+        （:func:`_partly_done`）は、その ``WidgetOperationError`` をそのまま上げる。
         """
         effective_timeout = self._default_timeout_s if timeout_s is None else float(timeout_s)
         deadline = time.monotonic() + effective_timeout
@@ -631,7 +684,11 @@ class Locator:
             try:
                 return call()
             except WidgetOperationError as exc:
-                if exc.error not in RETRYABLE_ERRORS or time.monotonic() >= deadline:
+                if (
+                    exc.error not in RETRYABLE_ERRORS
+                    or _partly_done(exc.result)
+                    or time.monotonic() >= deadline
+                ):
                     raise
                 logger.debug("Worker refused (%s); waiting again: %s", exc.error, self._selector)
                 time.sleep(self._poll_interval_s)

@@ -175,6 +175,10 @@ def test_unmarked(qgis):
 
 両者は直交し、`pytest --env=with_authentication -m "smoke"` のような併用も自然に動く。
 
+`environments.toml` があるとき、定義に無い名前や文字列でない引数の marker は、テストを回す前に
+`UsageError` にする（書き間違えたテストがどの env でも選ばれず、黙って抜けるため）。toml の
+知らないキーも `ValueError` にする。
+
 ### CLI
 
 ```bash
@@ -357,7 +361,8 @@ pytest の標準 exit code（`0` pass / `1` fail / `2` interrupt / `3` internal 
 | 全 env が 0 | 0 |
 | いずれかが 1 (fail) | 1 |
 | いずれかが 2 (interrupt) | 2（即時 abort、後続 env は走らせない） |
-| いずれかが 3 / 4 | そのまま伝播（即時 abort） |
+| いずれかが 0 / 1 / 5 以外（3 / 4、`pytest.exit(returncode=10)` など） | そのまま伝播（即時 abort） |
+| 子を回す前に親が 0 / 5 以外で終わった（Ctrl+C、collection の失敗など） | 親の code のまま。子は回さない（`--continue-on-collection-errors` の 1 だけは回す） |
 | ある env が 5 (no tests collected) | **吸収して 0 扱い**（その env に該当テストが無いだけ。`summary.json` には記録） |
 | 5 と他の組み合わせ | 5 を無視し他のルールを適用 |
 | **全 env が 5** | **5 を返す**（CI が green と誤検知するのを防ぐガード。1 件もテストが走らない実行は明示的にエラーにする） |
@@ -402,6 +407,9 @@ xdist worker ごとに独立した Hub + QGIS が必要。Phase 1 時点での�
   各 invocation 内で xdist が test 並列。env 並列は Phase 1 では非対応。
   理由: Hub port / artifacts ディレクトリの分離は env 内で完結している方が単純。
   env 並列が必要になったら Phase 4 以降で `pytest-xdist` の dist mode 拡張として検討。
+- xdist の worker（`config.workerinput` がある）は、env ごとの子の実行と `_env_stats.json` の
+  書き出しをしない（親が 1 回だけする）。起動の間のメッセージの問題は `workeroutput` で親に渡す。
+  pytest-xdist を入れた環境では未検証（偽の config のテストだけ）。
 - **xdist worker × env の N×M セットアップ**: 単純に Hub × N×M を spawn するため
   リソース消費が大きい。`-n auto` のような自動指定では env 数を考慮しない点に注意。
 
@@ -651,7 +659,7 @@ def pytest_sessionfinish(session, exitstatus):
 - `_environments.py`:
   - `parse_env_arg(value) -> (mode, names)`: `"none" | "single" | "multi" | "all"` に正規化
   - `aggregate_exit_codes(results)`: ADR-0003 §exit code 表に従って 1 つの code に集約
-  - `is_hard_exit_code(code)`: 2 / 3 / 4 を「hard error」として break 判定
+  - `is_hard_exit_code(code)`: 0 / 1 / 5 以外を「hard error」として break 判定
   - `strip_env_args(argv)`: 子 invocation 用に親 argv から `--env=...` / `--env <val>` を除去
 - `plugin.py`:
   - `pytest_configure`: 値を `parse_env_arg` で分類。`multi` / `all` を検出したら env 名を

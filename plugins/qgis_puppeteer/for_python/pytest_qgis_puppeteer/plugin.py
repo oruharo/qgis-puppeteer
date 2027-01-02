@@ -36,8 +36,8 @@ hub_file → hub_process → automation_client → qgis_process → hub_ready
 
 ## dev モード
 
-`QPUPPETEER_E2E_USE_RUNNING_QGIS=1` で既存 QGIS / Hub に接続して spawn を全
-skip する。書き始めや UI 操作系のデバッグ用途を想定（信頼モードが付かないので
+`QPUPPETEER_E2E_USE_RUNNING_QGIS=1`（`true` なども可）で既存 QGIS / Hub に接続して
+spawn を全 skip する。書き始めや UI 操作系のデバッグ用途を想定（信頼モードが付かないので
 `execute_python` を多用するテストは confirm ゲートで弾かれ、
 `ConfirmationRequiredError` で落ちる）。
 """
@@ -48,7 +48,6 @@ import contextlib
 import json
 import logging
 import os
-import shlex
 import socket
 import subprocess
 import sys
@@ -65,6 +64,7 @@ from typing import Any
 import pytest
 from qgis_puppeteer.hub_file import HubFileInfo
 from qgis_puppeteer.hub_spawn import windows_tool_path
+from qgis_puppeteer.protocol import error_code_value
 
 from pytest_qgis_puppeteer import _leftover, _message_check
 from pytest_qgis_puppeteer._action_recorder import ActionRecorder
@@ -72,16 +72,42 @@ from pytest_qgis_puppeteer._environments import (
     EnvironmentsConfig,
     EnvironmentSpec,
     aggregate_exit_codes,
+    check_env_markers,
     filter_items_by_env_marker,
     find_environments_toml,
     find_unmarked_items,
     inject_maxfail,
     is_hard_exit_code,
     load_environments,
+    parent_allows_children,
     parse_env_arg,
     resolve_active_env,
     resolve_qgis_setting,
     strip_env_args,
+)
+from pytest_qgis_puppeteer._process_guard import ProcessGuard, guard
+from pytest_qgis_puppeteer._report_secrets import Secrets, mask_report, mask_repr, secrets_in
+from pytest_qgis_puppeteer._routing import (
+    Routes,
+    Silent,
+    Target,
+    Targets,
+    get_default,
+    note_replaced,
+    qgis_targets,
+    quick_calls,
+    unanswered_call,
+    usable,
+)
+from pytest_qgis_puppeteer._settings import (
+    ENV_DEV_MODE,
+    check_marker_arguments,
+    dev_mode_enabled,
+    environment_table,
+    locate_program,
+    parse_bool,
+    parse_seconds,
+    split_command_line,
 )
 from pytest_qgis_puppeteer.automation_client import (
     E2EAutomationClient,
@@ -98,9 +124,6 @@ logger = logging.getLogger("pytest_qgis_puppeteer.plugin")
 DEFAULT_HUB_LISTEN_TIMEOUT_S = 10.0
 DEFAULT_WORKER_REGISTER_TIMEOUT_S = 60.0
 DEFAULT_QGIS_GRACEFUL_SHUTDOWN_TIMEOUT_S = 15.0
-
-# dev モード関連
-ENV_DEV_MODE = "QPUPPETEER_E2E_USE_RUNNING_QGIS"
 
 # QGIS spawn 関連
 ENV_QGIS_BIN = "QPUPPETEER_QGIS_BIN"
@@ -342,18 +365,40 @@ _CONFIG_ATTR_PRIOR_TEST_FAILED = "_qgis_puppeteer_prior_test_failed"
 # #11: ``qgis_auto_fresh_after_failure = session`` のとき「session の QGIS を起こし
 # 直す」flag。次に ``qgis`` を使うテストの setup で読まれ、起こし直したらクリアされる。
 _CONFIG_ATTR_RESTART_SESSION_QGIS = "_qgis_puppeteer_restart_session_qgis"
+# session の QGIS（`SessionQgis`）。``qgis`` fixture が置く
+_CONFIG_ATTR_SESSION_QGIS = "_qgis_puppeteer_session_qgis"
 # #15: QGIS の起動の間に出たメッセージ（QGIS の key → メッセージ）と、判定に
 # 引っかかったもの（[{"qgis": 説明, "level": ..., "messages": [...]}]）。最後のまとめに出す
 _CONFIG_ATTR_STARTUP_MESSAGES = "_qgis_puppeteer_startup_messages"
 _CONFIG_ATTR_STARTUP_PROBLEMS = "_qgis_puppeteer_startup_problems"
-# #15: そのテストが動く QGIS の key（qgis_startup_messages fixture が読む）
+# pytest-xdist の worker が、上の問題を親に渡すときの ``workeroutput`` のキー
+_WORKEROUTPUT_STARTUP_PROBLEMS = "qgis_puppeteer_startup_problems"
+# #15: そのテストが動く QGIS の key（qgis_startup_messages fixture が読む）。qgis fixture
+# の準備が済んだ印でもある（準備の失敗を「落ちた」に数えるかを、これで決める）
 _STARTUP_KEY = pytest.StashKey[str]()
 # #28: テストの始めに読んだ状態（テストのあとと比べる）
 _LEFTOVER_BASELINE_KEY = pytest.StashKey[dict]()
 # #28: call で落ちたか（落ちたテストの残った状態は、エラーを重ねずに警告にする）
 _CALL_FAILED_KEY = pytest.StashKey[bool]()
-# #28: 状態を読めなかったことを、session で 1 回だけ警告した印
-_CONFIG_ATTR_LEFTOVER_UNREADABLE_WARNED = "_qgis_puppeteer_leftover_unreadable_warned"
+# テスト本体の直前に未捕捉例外の記録を消せた QGIS と、消せなかった（もう居ない）QGIS
+_EXCEPTIONS_CLEARED_KEY = pytest.StashKey[set]()
+_EXCEPTIONS_UNREACHABLE_KEY = pytest.StashKey[set]()
+# このテストの中で、時間内に応答しなかった QGIS（もう聞かない）
+_SILENT_KEY = pytest.StashKey[Silent]()
+# 最後に作った `Silent`（次のテストが、前のテストで応答しなかった QGIS を知るため）
+_CONFIG_ATTR_LAST_SILENT = "_qgis_puppeteer_last_silent"
+# このテストが使わない QGIS（fresh_qgis のテストでの session の QGIS）。検査しない
+_UNUSED_QGIS_KEY = pytest.StashKey[frozenset]()
+# 検査できなかった（設定の名前, 理由）
+_UNCHECKED_KEY = pytest.StashKey[list]()
+# 本体の直前の宛先。本体が変えても、後片付けの前にここへ戻す
+_ROUTE_AT_CALL_KEY = pytest.StashKey[Any]()
+# 報告に出してはいけない値（パスワード欄に入れたもの）
+_SECRETS_KEY = pytest.StashKey[Secrets]()
+# そのうち、パスワードと分かった値の全部。QGIS のメッセージには、前のテストの分も残っている
+_CONFIG_ATTR_HIDDEN_VALUES = "_qgis_puppeteer_hidden_values"
+# fixture が use_instance で決めた宛先（`_routing.Routes`）
+_CONFIG_ATTR_ROUTES = "_qgis_puppeteer_routes"
 # ADR-0003 Phase 3: 子側で test outcomes を集計するための buffer
 # (counts dict + failed_tests list + start time)。``pytest_sessionfinish`` で
 # ``_env_stats.json`` に書き出される。
@@ -385,6 +430,7 @@ def pytest_configure(config: pytest.Config) -> None:
     """
     # 残った状態の項目の綴り違いは、テストを回す前に知らせる（#28）
     _leftover.configured_items(config)
+    config.pluginmanager.register(_InterruptReport(config), "qgis_puppeteer_interrupt_report")
     config.addinivalue_line(
         "markers",
         "qgis_env(*names): assign this test to one or more QGIS environments "
@@ -420,8 +466,20 @@ def pytest_configure(config: pytest.Config) -> None:
     try:
         _message_check.parse_fail_level(config.getini("qgis_fail_on_message_level"))
         _message_check.rules_from_ini(config.getini("qgis_message_allowlist"))
+        dev_mode_enabled()
     except ValueError as exc:
         raise pytest.UsageError(str(exc)) from exc
+    for name in ("qgis_args", "qgis_command"):
+        try:
+            config.getini(name)
+        except ValueError as exc:  # 引用符が閉じていない（pytest が引数に分けるときに出す）
+            raise pytest.UsageError(f"{name}: cannot split the value: {exc}") from exc
+    _resolve_diag_capture_screenshots(config)
+    _resolve_auto_fresh_after_failure(config)
+    _resolve_fail_on_uncaught_exception(config)
+    _resolve_startup_timeout(config)
+    _resolve_qgis_args(config)
+    _resolve_qgis_command(config)
     _hub_address(config)
 
     rootpath = Path(str(config.rootpath))
@@ -496,7 +554,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     """``--env=<name>`` に基づき item を絞り込む。
 
     `environments.toml` 不在時は no-op（後方互換）。`strategy="fail"` で marker 無し
-    item があれば UsageError。
+    item があれば UsageError。定義に無い env を挙げた marker も UsageError。
 
     Phase 2 meta-parent モードでは親 invocation で **全 item を deselect** する
     （実テストは ``pytest_sessionfinish`` で env ごとに子 invocation を立てて回す）。
@@ -504,6 +562,17 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     # 残った状態の印の綴り違いは、テストを回す前に知らせる（#31）
     for item in items:
         _leftover.expected_items(item)
+        # ほかの印の書き間違いも同じ。黙って捨てると、頼んだのと違う QGIS で緑になる
+        try:
+            check_marker_arguments(item)
+            _message_check.rules_from_markers(item)
+        except ValueError as exc:
+            raise pytest.UsageError(str(exc)) from exc
+
+    envs_config: EnvironmentsConfig | None = getattr(config, _CONFIG_ATTR_ENV_CONFIG, None)
+    if envs_config is not None:
+        # 書き間違えた印のテストは黙って抜けるので、回す前に止める
+        check_env_markers(items, envs_config)
 
     # Phase 2: meta-parent では親が 1 件も走らないようにする
     meta_envs: tuple[str, ...] | None = getattr(config, _CONFIG_ATTR_META_ENVS, None)
@@ -513,7 +582,6 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             items[:] = []
         return
 
-    envs_config: EnvironmentsConfig | None = getattr(config, _CONFIG_ATTR_ENV_CONFIG, None)
     if envs_config is None:
         return  # toml 無し → 全 item をそのまま通す
     active_env: EnvironmentSpec | None = getattr(config, _CONFIG_ATTR_ACTIVE_ENV, None)
@@ -572,7 +640,7 @@ def _build_child_argv(parent_args: Sequence[str], *, env_name: str) -> list[str]
 def _run_envs_and_aggregate(config: pytest.Config, env_names: Sequence[str]) -> int:
     """env 名のリストを順に子 invocation で回し、ADR-0003 ルールで exit code を集約。
 
-    hard error（2/3/4）を見たら break して即時伝播。それ以外は最後まで回して
+    hard error（0/1/5 以外）を見たら break して即時伝播。それ以外は最後まで回して
     ``aggregate_exit_codes`` で集約する。各子の結果と最終集約コードは log にも残す。
 
     Phase 3 追加:
@@ -722,6 +790,25 @@ def _run_envs_and_aggregate(config: pytest.Config, env_names: Sequence[str]) -> 
     return aggregated
 
 
+def _record_envs_not_run(
+    config: pytest.Config, env_names: Sequence[str], *, exitstatus: int
+) -> None:
+    """親が子を回す前に終わったことを ``summary.json`` に書く（前の回のものを残さない）。"""
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    try:
+        _write_summary_json(
+            config,
+            env_results=[
+                _empty_env_stats(name, exitcode=0, reason="not_run_due_to_parent_exit")
+                for name in env_names
+            ],
+            aggregated_exit=exitstatus,
+            started_at=now,
+        )
+    except Exception:  # noqa: BLE001 - summary 書き出し失敗で test 結果を変えない
+        logger.warning("Failed to write summary.json", exc_info=True)
+
+
 def pytest_sessionstart(session: pytest.Session) -> None:
     """ADR-0003 Phase 3: child 側で session 開始時刻を ``_env_stats.json`` 用に記録する。
 
@@ -752,9 +839,20 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     書かない（単に dispatch 役）。
 
     meta-parent 以外（single-env / 通常）では meta-dispatch 部分は no-op。
+
+    pytest-xdist の worker では、どちらもしない（親が 1 回だけする）。起動の間の
+    メッセージの問題だけ、親に渡す（`pytest_testnodedown`）。
     """
     del exitstatus  # session.exitstatus を直接書き換えるので未使用
     config = session.config
+    if _is_xdist_worker(config):
+        problems = getattr(config, _CONFIG_ATTR_STARTUP_PROBLEMS, None)
+        if problems:
+            # 渡せるのは基本の型だけなので、文字列にする
+            config.workeroutput[_WORKEROUTPUT_STARTUP_PROBLEMS] = json.dumps(  # pyright: ignore[reportAttributeAccessIssue]
+                problems, default=str
+            )
+        return
     meta_envs: tuple[str, ...] | None = getattr(config, _CONFIG_ATTR_META_ENVS, None)
 
     # #15: QGIS の起動の間に判定に引っかかったメッセージがあれば、テストが全部
@@ -774,8 +872,44 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
             logger.warning("Failed to write _env_stats.json", exc_info=True)
         return
 
+    if not parent_allows_children(
+        session.exitstatus,
+        continue_on_collection_errors=bool(
+            getattr(config.option, "continue_on_collection_errors", False)
+        ),
+    ):
+        # Ctrl+C や collection の失敗で親が終わった。子の結果で上書きせず、そのまま返す
+        logger.warning(
+            "Meta-parent: pytest stopped with exit code %d before running the envs; not run: %s",
+            session.exitstatus,
+            ", ".join(meta_envs),
+        )
+        _record_envs_not_run(config, meta_envs, exitstatus=session.exitstatus)
+        return
+
     aggregated = _run_envs_and_aggregate(config, meta_envs)
     session.exitstatus = aggregated
+
+
+def _is_xdist_worker(config: pytest.Config) -> bool:
+    """pytest-xdist が並列実行のために起こした pytest か（``workerinput`` を持つ）。"""
+    return hasattr(config, "workerinput")
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node: Any, error: Any) -> None:
+    """pytest-xdist の worker から、起動の間のメッセージの問題を受け取る（親の側）。
+
+    worker の終了コードと最後のまとめは画面に出ないので、親で失敗にして出す。
+    """
+    del error
+    raw = (getattr(node, "workeroutput", None) or {}).get(_WORKEROUTPUT_STARTUP_PROBLEMS)
+    if not raw:
+        return
+    worker = getattr(getattr(node, "gateway", None), "id", "?")
+    problems: list[dict[str, Any]] = getattr(node.config, _CONFIG_ATTR_STARTUP_PROBLEMS, [])
+    problems += [{**p, "qgis": f"{p['qgis']} on xdist worker {worker}"} for p in json.loads(raw)]
+    setattr(node.config, _CONFIG_ATTR_STARTUP_PROBLEMS, problems)
 
 
 @pytest.hookimpl(trylast=True)
@@ -1130,10 +1264,10 @@ def _resolve_qgis_args(config: pytest.Config) -> list[str]:
     """QGIS 起動引数を CLI / env / ini から解決して list で返す。"""
     cli_val = config.getoption("qgis_args", default=None)
     if cli_val:
-        return shlex.split(cli_val)
+        return _split_setting("--qgis-args", cli_val)
     env_val = os.environ.get(ENV_QGIS_ARGS)
     if env_val:
-        return shlex.split(env_val)
+        return _split_setting(ENV_QGIS_ARGS, env_val)
     ini_val = config.getini("qgis_args")
     if isinstance(ini_val, list):
         return [str(x) for x in ini_val]
@@ -1150,10 +1284,12 @@ def _resolve_qgis_command(config: pytest.Config) -> list[str]:
     """
     cli_val = config.getoption("qgis_command", default=None)
     if cli_val:
-        return shlex.split(cli_val) if isinstance(cli_val, str) else list(cli_val)
+        return (
+            _split_setting("--qgis-command", cli_val) if isinstance(cli_val, str) else list(cli_val)
+        )
     env_val = os.environ.get(ENV_QGIS_COMMAND)
     if env_val:
-        return shlex.split(env_val)
+        return _split_setting(ENV_QGIS_COMMAND, env_val)
     ini_val = config.getini("qgis_command")
     if isinstance(ini_val, list) and ini_val:
         return [str(x) for x in ini_val]
@@ -1170,10 +1306,12 @@ def _resolve_qgis_command_with_env(
     """
     cli_val = config.getoption("qgis_command", default=None)
     if cli_val:
-        return shlex.split(cli_val) if isinstance(cli_val, str) else list(cli_val)
+        return (
+            _split_setting("--qgis-command", cli_val) if isinstance(cli_val, str) else list(cli_val)
+        )
     env_val = os.environ.get(ENV_QGIS_COMMAND)
     if env_val:
-        return shlex.split(env_val)
+        return _split_setting(ENV_QGIS_COMMAND, env_val)
     if active_env is not None and active_env.qgis_command:
         return list(active_env.qgis_command)
     ini_val = config.getini("qgis_command")
@@ -1188,10 +1326,10 @@ def _resolve_qgis_args_with_env(
     """`qgis_args` を CLI > env > env_spec > ini で解決（ADR-0003）。"""
     cli_val = config.getoption("qgis_args", default=None)
     if cli_val:
-        return shlex.split(cli_val)
+        return _split_setting("--qgis-args", cli_val)
     env_val = os.environ.get(ENV_QGIS_ARGS)
     if env_val:
-        return shlex.split(env_val)
+        return _split_setting(ENV_QGIS_ARGS, env_val)
     if active_env is not None and active_env.qgis_args:
         return list(active_env.qgis_args)
     ini_val = config.getini("qgis_args")
@@ -1201,7 +1339,58 @@ def _resolve_qgis_args_with_env(
 
 
 def _is_dev_mode() -> bool:
-    return os.environ.get(ENV_DEV_MODE) == "1"
+    return dev_mode_enabled()
+
+
+def _locate_setting(config: pytest.Config, value: str, *, option: str, env_var: str) -> str:
+    """設定に書いたプログラムの相対パスを、絶対パスにする。
+
+    ini と ``environments.toml`` は pytest の rootdir から、CLI 引数と環境変数は
+    pytest を起動したフォルダから数える。そこに無ければ、もう一方も探す。
+    """
+    folders = [Path(str(config.rootpath)), Path.cwd()]
+    if config.getoption(option, default=None) or os.environ.get(env_var):
+        folders.reverse()
+    try:
+        return locate_program(option, value, folders)
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+
+
+def _locate_command(config: pytest.Config, command: Sequence[str]) -> list[str]:
+    """``qgis_command`` の先頭（起こすプログラム）を絶対パスにする。"""
+    program = _locate_setting(config, command[0], option="qgis_command", env_var=ENV_QGIS_COMMAND)
+    return [program, *command[1:]]
+
+
+def _split_setting(name: str, text: str) -> list[str]:
+    try:
+        return split_command_line(name, text)
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+
+
+def _bool_setting(config: pytest.Config, name: str, *, also: Sequence[str] = ()) -> bool | None:
+    """入・切の ini。空なら None。"""
+    raw = config.getini(name)
+    if raw is None or str(raw).strip() == "":
+        return None
+    try:
+        return parse_bool(name, raw, default=False, also=also)
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+
+
+def _resolve_startup_timeout(config: pytest.Config) -> float:
+    """``qgis_startup_timeout``（QGIS が使える状態になるまで待つ秒数）。"""
+    try:
+        return parse_seconds(
+            "qgis_startup_timeout",
+            config.getini("qgis_startup_timeout"),
+            default=DEFAULT_WORKER_REGISTER_TIMEOUT_S,
+        )
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
 
 
 def _hub_address(config: pytest.Config) -> str | None:
@@ -1278,20 +1467,29 @@ def _shutdown_registered_workers(client: E2EAutomationClient) -> None:
     pid を外から止めるのではなく、まず QGIS 自身に閉じてもらう
     （`spawn.stop_registered_worker`。消えなければその pid だけを強制終了）。
     """
-    from pytest_qgis_puppeteer.spawn import stop_registered_worker
+    from pytest_qgis_puppeteer.spawn import _force_kill_pid, stop_registered_worker
 
     try:
         instances = client.list_instances()
     except Exception:  # noqa: BLE001 - best-effort on teardown
         logger.warning("Could not list workers for teardown", exc_info=True)
         return
-    for inst in instances:
-        stop_registered_worker(
-            client,
-            instance_id=inst.instance_id,
-            pid=inst.pid,
-            graceful_timeout_s=DEFAULT_QGIS_GRACEFUL_SHUTDOWN_TIMEOUT_S,
-        )
+    left = list(instances)
+    try:
+        while left:
+            inst = left[0]
+            stop_registered_worker(
+                client,
+                instance_id=inst.instance_id,
+                pid=inst.pid,
+                graceful_timeout_s=DEFAULT_QGIS_GRACEFUL_SHUTDOWN_TIMEOUT_S,
+            )
+            left.pop(0)
+    except BaseException:
+        # 後片付けの間の Ctrl+C。残りの QGIS も、待たずに止めてから出す
+        for inst in left[1:]:
+            _force_kill_pid(inst.pid)
+        raise
 
 
 # ==============================================================
@@ -1327,6 +1525,9 @@ def _resolve_hub_qgis_python(config: pytest.Config, active_env: EnvironmentSpec 
         ini_value=config.getini("qgis_python"),
     )
     if qgis_python:
+        qgis_python = _locate_setting(
+            config, qgis_python, option="qgis_python", env_var=ENV_QGIS_PYTHON
+        )
         if not Path(qgis_python).is_file():
             raise pytest.UsageError(f"qgis_python does not exist: {qgis_python}")
         return qgis_python
@@ -1339,6 +1540,8 @@ def _resolve_hub_qgis_python(config: pytest.Config, active_env: EnvironmentSpec 
         env_spec_value=active_env.qgis_bin if active_env is not None else None,
         ini_value=config.getini("qgis_bin"),
     )
+    if qgis_bin:
+        qgis_bin = _locate_setting(config, qgis_bin, option="qgis_bin", env_var=ENV_QGIS_BIN)
     discovered = find_qgis_python_launcher(qgis_bin=qgis_bin or None)
     if discovered is None:
         where = f"next to qgis_bin ({qgis_bin}) or " if qgis_bin else ""
@@ -1390,17 +1593,21 @@ def hub_process(
         qgis_python,
         str(_hub_bootstrap_path()),
         "--hub-file",
-        str(hub_file),
+        os.path.abspath(hub_file),
     ]
     logger.info("Spawning Hub: %s", " ".join(cmd))
     # 利用者の設定した QGIS の Python で、Hub をシェルを通さずに起こす
     proc = subprocess.Popen(  # nosec B603
         cmd,
+        # pytest を起動したフォルダを、Hub が生きている間ずっと握らない
+        cwd=_hub_bootstrap_path().parent,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         # posix: qgis_python がシェルスクリプトでも、Hub ごとプロセスグループで止められるように
         start_new_session=sys.platform != "win32",
     )
+    # pytest が片付けをしないまま終わっても（強制終了など）、Hub を残さない
+    process_guard = guard(proc)
 
     # Hub の stderr/stdout を drain thread で吸い上げ session config に貯める。
     # 失敗時の diagnostic bundle に hub_stderr.log として書き出すため。
@@ -1411,23 +1618,23 @@ def hub_process(
     setattr(pytestconfig, _CONFIG_ATTR_HUB_STDOUT_BUF, hub_stdout_buf)
     setattr(pytestconfig, _CONFIG_ATTR_HUB_STDERR_BUF, hub_stderr_buf)
     drain_threads: list[threading.Thread] = []
-    for stream, buf, name in (
-        (proc.stdout, hub_stdout_buf, "stdout"),
-        (proc.stderr, hub_stderr_buf, "stderr"),
-    ):
-        t = threading.Thread(
-            target=_drain_pipe_to_list,
-            args=(stream, buf),
-            daemon=True,
-            name=f"hub-{name}-drain",
-        )
-        t.start()
-        drain_threads.append(t)
-
     try:
+        for stream, buf, name in (
+            (proc.stdout, hub_stdout_buf, "stdout"),
+            (proc.stderr, hub_stderr_buf, "stderr"),
+        ):
+            t = threading.Thread(
+                target=_drain_pipe_to_list,
+                args=(stream, buf),
+                daemon=True,
+                name=f"hub-{name}-drain",
+            )
+            t.start()
+            drain_threads.append(t)
         info = _wait_hub_ready(proc, hub_file, timeout_s=DEFAULT_HUB_LISTEN_TIMEOUT_S)
+        hub_port = split_address(info.addresses[0])[1]
     except (TimeoutError, RuntimeError) as exc:
-        _stop_hub(proc, hub_port=None)
+        _stop_hub_now_if_interrupted(proc, process_guard)
         # drain thread が回収済みの stderr を使う（communicate は drain と競合する）
         for t in drain_threads:
             t.join(timeout=1.0)
@@ -1436,17 +1643,39 @@ def hub_process(
             f"Hub subprocess did not become reachable through {hub_file}: {exc}\n"
             f"stderr:\n{err_text}"
         ) from None
-    hub_port = split_address(info.addresses[0])[1]
+    except BaseException:
+        # 待つ間の Ctrl+C など。Hub を残さない
+        _stop_hub_now_if_interrupted(proc, process_guard)
+        raise
     logger.info("Hub is up: %s", describe_hub_file(hub_file))
     try:
         yield proc
     finally:
-        _stop_hub(proc, hub_port=hub_port)
+        _stop_hub_now_if_interrupted(proc, process_guard, hub_port=hub_port, hub_pid=info.pid)
         for t in drain_threads:
             t.join(timeout=2.0)
 
 
-def _stop_hub(proc: subprocess.Popen[bytes], *, hub_port: int | None) -> None:
+def _stop_hub_now_if_interrupted(
+    proc: subprocess.Popen[bytes],
+    process_guard: ProcessGuard,
+    *,
+    hub_port: int | None = None,
+    hub_pid: int | None = None,
+) -> None:
+    """Hub を止める。途中で Ctrl+C がもう一度来ても、止めてから出す。"""
+    try:
+        _stop_hub(proc, hub_port=hub_port, hub_pid=hub_pid)
+    except BaseException:
+        process_guard.kill()
+        _stop_hub(proc, hub_port=None)
+        raise
+    process_guard.release()
+
+
+def _stop_hub(
+    proc: subprocess.Popen[bytes], *, hub_port: int | None, hub_pid: int | None = None
+) -> None:
     """pytest が起こした Hub を止める（#14）。
 
     Hub は ``qgis_python``（Windows の既定は ``python-qgis-ltr.bat``）で起こすので、
@@ -1457,7 +1686,9 @@ def _stop_hub(proc: subprocess.Popen[bytes], *, hub_port: int | None) -> None:
       後片付けを持たないので、強制終了で困らない）
     - posix: Hub は自分のプロセスグループで起こしてあるので、グループごと止める
     - 最後に Hub のポートが閉じたかを確かめる。閉じなければ、Windows では
-      そのポートで待ち受けているプロセスを止め、だめなら警告する
+      そのポートで待ち受けているプロセスが ``hub_pid``（Hub ファイルの pid）のとき
+      だけ止める。Hub が先に落ちて、ほかのプログラムが同じポートを使っていることが
+      あるので、違う pid には触らずに警告する
       （``hub_port`` が None＝Hub がつながる前に止めるときは確かめない）
     """
     if proc.poll() is None:
@@ -1488,9 +1719,18 @@ def _stop_hub(proc: subprocess.Popen[bytes], *, hub_port: int | None) -> None:
         return
     # 起動用のプロセスが先に終わっていて、Hub だけが残っている
     leftover = _listening_pid(hub_port) if sys.platform == "win32" else None
+    if leftover is not None and leftover != hub_pid:
+        logger.warning(
+            "Port %d of the Hub is now used by another process (pid=%d; the Hub was pid=%s); "
+            "leaving it alone",
+            hub_port,
+            leftover,
+            hub_pid,
+        )
+        return
     if leftover is not None:
         logger.warning("Hub still listening on port %d (pid=%d); killing it", hub_port, leftover)
-        # シェルを通さず、引数は自分の Hub のポートで待ち受けている pid だけ
+        # シェルを通さず、引数は自分の Hub の pid だけ
         subprocess.run(  # nosec B603
             [windows_tool_path("taskkill"), "/PID", str(leftover), "/T", "/F"],
             check=False,
@@ -1636,6 +1876,61 @@ def _per_test_action_recorder(
             shutil.rmtree(pending_dir, ignore_errors=True)
 
 
+def _routes(config: pytest.Config) -> Routes:
+    """fixture が ``use_instance`` で決めた宛先の記録。"""
+    routes = getattr(config, _CONFIG_ATTR_ROUTES, None)
+    if routes is None:
+        routes = Routes()
+        setattr(config, _CONFIG_ATTR_ROUTES, routes)
+    return routes
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_fixture_setup(
+    fixturedef: Any, request: pytest.FixtureRequest
+) -> Generator[None, Any, None]:
+    """``use_instance`` で宛先を変えた fixture を覚える（`_qgis_routing`）。"""
+    routes = _routes(request.config)
+    name = fixturedef.argname
+    if name == "automation_client":
+        outcome = yield
+        if outcome.excinfo is None:
+            routes.set_client(fixturedef, outcome.get_result())
+        return
+    before = get_default(routes.client)
+    yield
+    # qgis は自分で戻す
+    if routes.client is not None and name not in ("qgis", "_qgis_routing"):
+        routes.note_setup(fixturedef, name, before)
+
+
+def pytest_fixture_post_finalizer(fixturedef: Any, request: pytest.FixtureRequest) -> None:
+    routes = getattr(request.config, _CONFIG_ATTR_ROUTES, None)
+    if routes is not None:
+        routes.note_finished(fixturedef)
+
+
+@pytest.fixture(autouse=True)
+def _qgis_routing(request: pytest.FixtureRequest) -> Iterator[None]:
+    """テストごとに、``automation_client`` の宛先を決めて、終わりに戻す。
+
+    module や session の fixture（``spawn_qgis_fixture(yield_client=True)`` など）が
+    ``use_instance`` で決めた宛先は、その fixture を引数に書いたテストにだけ効かせる。
+    テストの中で ``use_instance`` した宛先も、次のテストに残さない。
+    """
+    routes = _routes(request.config)
+    client = routes.client if "automation_client" in request.fixturenames else None
+    if client is None:
+        yield
+        return
+    before = get_default(client)
+    client.use_instance(routes.for_test(request.fixturenames))
+    try:
+        yield
+    finally:
+        client.use_instance(usable(before))
+
+
 @pytest.fixture(scope="session")
 def qgis_process(
     pytestconfig: pytest.Config,
@@ -1665,7 +1960,7 @@ def qgis_process(
     qgis_command = _resolve_qgis_command_with_env(pytestconfig, active_env)
     spawn_kwargs: dict[str, Any] = {}
     if qgis_command:
-        spawn_kwargs["command"] = qgis_command
+        spawn_kwargs["command"] = _locate_command(pytestconfig, qgis_command)
     else:
         qgis_bin = resolve_qgis_setting(
             cli_value=pytestconfig.getoption("qgis_bin", default=None),
@@ -1682,6 +1977,7 @@ def qgis_process(
                 f"  - qgis_bin (--qgis-bin / ${ENV_QGIS_BIN} / qgis_bin ini / "
                 "environments.toml) for direct executable spawn"
             )
+        qgis_bin = _locate_setting(pytestconfig, qgis_bin, option="qgis_bin", env_var=ENV_QGIS_BIN)
         if not Path(qgis_bin).is_file():
             raise pytest.UsageError(f"qgis_bin does not exist: {qgis_bin}")
         spawn_kwargs["qgis_bin"] = qgis_bin
@@ -1694,9 +1990,7 @@ def qgis_process(
     from pytest_qgis_puppeteer.spawn import spawn_qgis
 
     user_env = dict(active_env.env) if (active_env is not None and active_env.env) else None
-    register_timeout_s = float(
-        pytestconfig.getini("qgis_startup_timeout") or DEFAULT_WORKER_REGISTER_TIMEOUT_S
-    )
+    register_timeout_s = _resolve_startup_timeout(pytestconfig)
 
     def spawn_session() -> contextlib.AbstractContextManager[Any]:
         # 起こすたびに利用側の準備（新しいプロファイルなど）を聞く（#29）
@@ -1712,13 +2006,15 @@ def qgis_process(
         )
 
     session = SessionQgis(spawn_session)
-    session.start()
     try:
-        yield session
+        session.start()
+        try:
+            yield session
+        finally:
+            # session 中に fresh_qgis 等で別途 register された Worker が残っていれば
+            # ここで一括掃除（spawn_qgis 自身は自分の Worker しか閉じないため）。
+            _shutdown_registered_workers(automation_client)
     finally:
-        # session 中に fresh_qgis 等で別途 register された Worker が残っていれば
-        # ここで一括掃除（spawn_qgis 自身は自分の Worker しか閉じないため）。
-        _shutdown_registered_workers(automation_client)
         session.stop()
 
 
@@ -1774,12 +2070,10 @@ def _before_spawn_extras(config: pytest.Config, kind: str) -> tuple[list[str], d
             raise pytest.UsageError(
                 f"pytest_qgis_before_spawn: 'args' must be a list of str, not {more_args!r}"
             )
-        if not isinstance(more_env, dict) or not all(
-            isinstance(k, str) and isinstance(v, str) for k, v in more_env.items()
-        ):
-            raise pytest.UsageError(
-                f"pytest_qgis_before_spawn: 'env' must map str to str, not {more_env!r}"
-            )
+        try:
+            more_env = environment_table("pytest_qgis_before_spawn: 'env'", more_env)
+        except ValueError as exc:
+            raise pytest.UsageError(str(exc)) from exc
         for name, value in more_env.items():
             if name in env and env[name] != value:
                 raise pytest.UsageError(
@@ -1819,30 +2113,60 @@ class SessionQgis:
         self.startup_messages: list[dict[str, Any]] | None = None
         # 起こした回数。2 回目以降は起こし直し（pytest_qgis_ready の kind="restart"）
         self.start_count = 0
+        # 宛先がこの QGIS なら、起こし直したあとも追いかける client（qgis fixture が渡す）
+        self._client: Any = None
+        self._last_instance_id: str | None = None
+        self._was_target = False
+
+    def follow(self, client: Any) -> None:
+        """``client`` の宛先がこの QGIS のとき、起こし直したら新しい QGIS に向け直す。"""
+        self._client = client
 
     def start(self) -> None:
         """QGIS を起こし、コマンドを処理できるまで待つ。"""
         if self._stack is not None:
             return
         stack = contextlib.ExitStack()
-        self.worker = stack.enter_context(self._spawn())
-        self.startup_messages = None
-        self.start_count += 1
-        self._stack = stack
+        try:
+            self.worker = stack.enter_context(self._spawn())
+            self.startup_messages = None
+            self.start_count += 1
+            self._stack = stack
+            self._retarget()
+        except BaseException:
+            # 起きた直後の Ctrl+C でも QGIS を残さない
+            self._stack = None
+            self.worker = None
+            stack.close()
+            raise
 
     def stop(self) -> None:
         """QGIS を閉じる（`spawn.stop_registered_worker`）。止まっていれば何もしない。"""
         stack, self._stack = self._stack, None
+        instance_id = getattr(self.worker, "instance_id", None)
+        if instance_id is not None:
+            self._last_instance_id = instance_id
+            self._was_target = get_default(self._client) == instance_id
         self.worker = None
         if stack is not None:
             stack.close()
 
+    def _retarget(self) -> None:
+        """前の QGIS に向いていた宛先を、起こし直した QGIS に向ける。"""
+        old, new = self._last_instance_id, getattr(self.worker, "instance_id", None)
+        if old is None or new is None or old == new:
+            return
+        note_replaced(old, new)
+        if self._was_target and self._client is not None:
+            self._client.use_instance(new)
+        self._was_target = False
+
     def restart(self) -> None:
         """QGIS を閉じて、同じ設定で起こし直す。
 
-        起こし直した QGIS は instance_id が変わる。session の
-        ``automation_client`` は既定の送り先を固定していないので、そのまま
-        新しい QGIS に届く。``hub_ready`` の値（最初の instance_id）は古くなる。
+        起こし直した QGIS は instance_id が変わる。テストの途中で呼んでも、``qgis`` /
+        ``automation_client`` の宛先は新しい QGIS に向く。``hub_ready`` の値（最初の
+        instance_id）は古くなる。
         """
         started = time.monotonic()
         self.stop()
@@ -1866,11 +2190,10 @@ def hub_ready(
     ことがあるので、一覧に載るだけでは足りない（`wait_for_ready` 参照）。
     重いプロジェクトでは ini の ``qgis_startup_timeout`` を伸ばすこと。
     """
-    del qgis_process
-    timeout_s = float(
-        pytestconfig.getini("qgis_startup_timeout") or DEFAULT_WORKER_REGISTER_TIMEOUT_S
-    )
-    instance_id = automation_client.wait_for_ready(timeout_s=timeout_s)
+    timeout_s = _resolve_startup_timeout(pytestconfig)
+    # 先に起きた module の QGIS ではなく、session の QGIS を待つ
+    session_id = getattr(getattr(qgis_process, "worker", None), "instance_id", None)
+    instance_id = automation_client.wait_for_ready(session_id, timeout_s=timeout_s)
     _check_plugin_fingerprint(automation_client, instance_id)
     return instance_id
 
@@ -1980,7 +2303,7 @@ def _resolve_fresh_qgis_spawn(
     if qgis_command:
         # ADR-0003 ルール: qgis_command 指定下では fresh_qgis args を末尾に append
         # （host launcher の責務として未知 arg を QGIS へ転送する）
-        merged_command = list(qgis_command) + list(extra_args)
+        merged_command = _locate_command(config, qgis_command) + list(extra_args)
         env_vars = dict(active_env.env) if active_env else {}
         env_vars.update(extra_env)
         return (merged_command, None, [], env_vars)
@@ -1998,7 +2321,8 @@ def _resolve_fresh_qgis_spawn(
     merged_args = list(base_args) + list(extra_args)
     env_vars = dict(active_env.env) if active_env else {}
     env_vars.update(extra_env)
-    return (None, str(qgis_bin), merged_args, env_vars)
+    located = _locate_setting(config, str(qgis_bin), option="qgis_bin", env_var=ENV_QGIS_BIN)
+    return (None, located, merged_args, env_vars)
 
 
 @pytest.fixture
@@ -2011,7 +2335,9 @@ def qgis(
 ) -> Iterator[E2EAutomationClient]:
     """テスト用 AutomationClient を供給する function-scope fixture。
 
-    通常は session の ``automation_client`` をそのまま返す。``@pytest.mark.fresh_qgis``
+    通常は session の ``automation_client`` を、session の QGIS に向けて返す。テストが
+    使うほかの fixture（``spawn_qgis_fixture(yield_client=True)`` など）が
+    ``use_instance`` で決めた宛先があれば、そちらに向ける。``@pytest.mark.fresh_qgis``
     が付いた test では、その test だけ別 QGIS を spawn してそちらに routing する
     （ADR-0002 §10.4 / ADR-0003 §fresh_qgis 合成ルール）。
 
@@ -2026,32 +2352,50 @@ def qgis(
     elif _wants_session_restart(pytestconfig, request.node, fresh=marker is not None):
         reason = "marked qgis_restart_before"
         setattr(pytestconfig, _CONFIG_ATTR_RESTART_SESSION_QGIS, True)
+    elif marker is None and not _release_kept_handlers(
+        request.node, automation_client, qgis_process
+    ):
+        reason = "a dialog handler of an earlier test could not be removed"
+        setattr(pytestconfig, _CONFIG_ATTR_RESTART_SESSION_QGIS, True)
     if reason is not None:
         # 起こし直しはこのテストの操作ではないので、操作記録に入れない
         with automation_client.unrecorded():
             _restart_session_qgis(pytestconfig, qgis_process, request.node.nodeid, reason=reason)
+    if isinstance(qgis_process, SessionQgis):
+        qgis_process.follow(automation_client)
+        setattr(pytestconfig, _CONFIG_ATTR_SESSION_QGIS, qgis_process)
+    session_id = getattr(getattr(qgis_process, "worker", None), "instance_id", None)
     if marker is None:
-        worker = getattr(qgis_process, "worker", None)
-        instance_id = getattr(worker, "instance_id", None)
+        instance_id = session_id
         key = instance_id or "session"
+        before = get_default(automation_client)
         messages = _capture_startup_messages(
             pytestconfig,
             automation_client,
             key=key,
             description=f"session QGIS ({key})",
-            instance=None,
+            instance=instance_id,
             ready_instance_id=instance_id,
             kind="restart" if getattr(qgis_process, "start_count", 1) > 1 else "session",
         )
         if isinstance(qgis_process, SessionQgis) and qgis_process.startup_messages is None:
             qgis_process.startup_messages = messages
         request.node.stash[_STARTUP_KEY] = key
+        requested = _routes(pytestconfig).requested(request.fixturenames)
+        target = requested if requested is not None else instance_id
+        if target is not None:
+            automation_client.use_instance(target)
         # 残った状態の検査の「始め」（#28）。テストの fixture は qgis に依存するので、
         # その準備より前に読める。fixture が作って片付けたものを「消えた」と出さない
         _take_leftover_baseline(request.node, automation_client)
-        yield automation_client
-        # テストの fixture の後片付け（qgis に依存するので先に済む）のあとに外す（#40）
-        _release_dialog_handlers(request.node, automation_client)
+        try:
+            yield automation_client
+        finally:
+            try:
+                # テストの fixture の後片付け（qgis に依存するので先に済む）のあとに外す（#40）
+                _release_dialog_handlers(request.node, automation_client)
+            finally:
+                automation_client.use_instance(usable(before))
         return
 
     # dev mode 下で fresh_qgis は意味を成さない（既存 QGIS を再起動できない）
@@ -2062,11 +2406,9 @@ def qgis(
         )
 
     extra_args = list(marker.kwargs.get("args") or [])
-    extra_env = dict(marker.kwargs.get("env") or {})
+    extra_env = environment_table("fresh_qgis: env", marker.kwargs.get("env") or {})
     register_timeout_s = float(
-        marker.kwargs.get("register_timeout_s")
-        or pytestconfig.getini("qgis_startup_timeout")
-        or DEFAULT_WORKER_REGISTER_TIMEOUT_S
+        marker.kwargs.get("register_timeout_s") or _resolve_startup_timeout(pytestconfig)
     )
 
     active_env = _get_active_env(pytestconfig)
@@ -2077,7 +2419,9 @@ def qgis(
     # spawn_qgis を context manager として使う（teardown も任せる）
     from pytest_qgis_puppeteer.spawn import spawn_qgis
 
-    saved_default = automation_client.get_default_instance()
+    saved_default = get_default(automation_client)
+    if session_id is not None:
+        request.node.stash[_UNUSED_QGIS_KEY] = frozenset({session_id})
     label = _fresh_label(request.node)
     launch: dict[str, Any] = (
         {"command": command} if command is not None else {"qgis_bin": qgis_bin, "args": args}
@@ -2110,24 +2454,28 @@ def qgis(
             worker.label,
             worker.pid,
         )
-        automation_client.use_instance(worker.instance_id)
-        _capture_startup_messages(
-            pytestconfig,
-            automation_client,
-            key=worker.instance_id,
-            description=f"fresh QGIS for {request.node.nodeid} (label={worker.label})",
-            instance=worker.instance_id,
-            ready_instance_id=worker.instance_id,
-            kind="fresh",
-        )
-        request.node.stash[_STARTUP_KEY] = worker.instance_id
+        # 準備（pytest_qgis_ready）が失敗しても、宛先を戻してから QGIS を止める。
+        # 戻さないと、あとのテストが全部、止めた QGIS に送る
         try:
+            automation_client.use_instance(worker.instance_id)
+            _capture_startup_messages(
+                pytestconfig,
+                automation_client,
+                key=worker.instance_id,
+                description=f"fresh QGIS for {request.node.nodeid} (label={worker.label})",
+                instance=worker.instance_id,
+                ready_instance_id=worker.instance_id,
+                kind="fresh",
+            )
+            request.node.stash[_STARTUP_KEY] = worker.instance_id
             yield automation_client
         finally:
-            # fresh の QGIS が止まる前に外す（#40）
-            _release_dialog_handlers(request.node, automation_client)
-            automation_client.use_instance(saved_default)
-            active_fresh.pop(request.node.nodeid, None)
+            try:
+                # fresh の QGIS が止まる前に外す（#40）
+                _release_dialog_handlers(request.node, automation_client)
+            finally:
+                automation_client.use_instance(usable(saved_default))
+                active_fresh.pop(request.node.nodeid, None)
 
 
 def _release_dialog_handlers(item: pytest.Item, client: E2EAutomationClient) -> None:
@@ -2137,7 +2485,9 @@ def _release_dialog_handlers(item: pytest.Item, client: E2EAutomationClient) -> 
     :class:`QgisUnusedDialogHandlerWarning` で知らせる（落ちたテストは途中で止まった
     かもしれないので、知らせない）。
     """
-    unused = client._release_dialog_handlers()
+    # 応答しなかった QGIS にも、1 度は短く送る。残すと、あとのテストの確認に勝手に答える
+    with quick_calls(client, _silent(item), insist=True):
+        unused = client._release_dialog_handlers()
     if not unused or item.stash.get(_CALL_FAILED_KEY, False):
         return
     for entry in unused:
@@ -2145,6 +2495,34 @@ def _release_dialog_handlers(item: pytest.Item, client: E2EAutomationClient) -> 
             QgisUnusedDialogHandlerWarning(f"{item.nodeid}: {_unused_message(entry, 'the test')}"),
             stacklevel=1,
         )
+
+
+def _release_kept_handlers(item: pytest.Item, client: Any, session: Any) -> bool:
+    """前のテストで外せなかった dialog handler を、テスト本体の前に外す。
+
+    Returns:
+        False なら、session の QGIS が応答せず、残ったまま（起こし直せば消える）。
+    """
+    kept = getattr(client, "_kept_dialog_handlers", set)
+    if not kept():
+        return True
+    silent = _silent(item)
+    with quick_calls(client, silent):
+        client._release_dialog_handlers(kept_only=True)
+    left = kept()
+    if not left:
+        return True
+    logger.warning(
+        "%s: a dialog handler registered by an earlier test is still in QGIS %s and may answer "
+        "the dialogs of this test",
+        item.nodeid,
+        ", ".join(sorted(str(name) for name in left)),
+    )
+    session_id = getattr(getattr(session, "worker", None), "instance_id", None)
+    if not isinstance(session, SessionQgis):
+        return True  # 起こし直せない（dev モードなど）
+    # 切れているだけの QGIS は、応答しないのとは違う（ここでは起こし直さない）
+    return not any(name in silent for name in left if name in (None, session_id))
 
 
 def _capture_startup_messages(
@@ -2184,11 +2562,19 @@ def _capture_startup_messages(
     with client.unrecorded():
         hook = getattr(config, "hook", None)
         if hook is not None and hasattr(hook, "pytest_qgis_ready"):
-            hook.pytest_qgis_ready(
-                config=config, client=client, instance_id=ready_instance_id, kind=kind
-            )
+            before = get_default(client)
+            if ready_instance_id is not None and hasattr(client, "use_instance"):
+                # フックの client は、準備する QGIS に向ける（ほかの QGIS が先に居ても）
+                client.use_instance(ready_instance_id)
+            try:
+                hook.pytest_qgis_ready(
+                    config=config, client=client, instance_id=ready_instance_id, kind=kind
+                )
+            finally:
+                if hasattr(client, "use_instance"):
+                    client.use_instance(usable(before))
         try:
-            messages = client.get_recent_messages(instance=instance)
+            messages = _read_messages(client, Target(instance))
         except Exception as exc:  # noqa: BLE001 - 取れなくてもテストは進める
             logger.warning(
                 "Could not read the startup messages of the %s: %s",
@@ -2294,13 +2680,10 @@ def _safe_filename(name: str) -> str:
 def _resolve_diag_capture_screenshots(config: pytest.Config) -> bool:
     """``qgis_diag_capture_screenshots`` ini を bool で解釈する。
 
-    値は文字列で来るので "true"/"yes"/"1"/"on" を真とする（pytest ini の慣例）。
-    未指定 / 空文字列 / 不明値は **既定 True**（ON）。
+    "true"/"yes"/"1"/"on" が真、"false"/"no"/"0"/"off" が偽（pytest ini の慣例）。
+    未指定 / 空文字列は **既定 True**（ON）、それ以外は ``UsageError``。
     """
-    raw = config.getini("qgis_diag_capture_screenshots")
-    if raw is None or raw == "":
-        return True
-    return str(raw).strip().lower() in ("1", "true", "yes", "on")
+    return _bool_setting(config, "qgis_diag_capture_screenshots") is not False
 
 
 def _wants_session_restart(config: pytest.Config, item: pytest.Item, *, fresh: bool) -> bool:
@@ -2340,29 +2723,27 @@ def _resolve_auto_fresh_after_failure(config: pytest.Config) -> str | None:
 
     - ``"session"`` → ``"session"``：session の QGIS を起こし直す（#11）
     - truthy（"true"/"yes"/"1"/"on"）→ ``"test"``：次の 1 本を fresh_qgis にする
-    - それ以外（既定の "false" を含む）→ None：何もしない（QGIS の起動は重いので opt-in）
+    - falsy（既定の "false"/"no"/"0"/"off"）→ None：何もしない（QGIS の起動は重いので
+      opt-in）
+    - それ以外 → ``UsageError``
     """
     raw = config.getini("qgis_auto_fresh_after_failure")
     if raw is None or raw == "":
         return None
-    value = str(raw).strip().lower()
-    if value == "session":
+    if str(raw).strip().lower() == "session":
         return "session"
-    if value in ("1", "true", "yes", "on"):
-        return "test"
-    return None
+    enabled = _bool_setting(config, "qgis_auto_fresh_after_failure", also=("session",))
+    return "test" if enabled else None
 
 
 def _resolve_fail_on_uncaught_exception(config: pytest.Config) -> bool:
     """``qgis_fail_on_uncaught_exception`` ini を bool で解釈する（既定 ON）。
 
-    silent failure 根絶のための基本機能なので opt-out 方式（既定 True）。truthy 値は
-    "true"/"yes"/"1"/"on"。未指定 / 空は既定 True。
+    silent failure 根絶のための基本機能なので opt-out 方式（既定 True）。受ける値は
+    `_resolve_diag_capture_screenshots` と同じ。書き間違いで判定が黙って切れないように、
+    それ以外は ``UsageError``。
     """
-    raw = config.getini("qgis_fail_on_uncaught_exception")
-    if raw is None or raw == "":
-        return True
-    return str(raw).strip().lower() in ("1", "true", "yes", "on")
+    return _bool_setting(config, "qgis_fail_on_uncaught_exception") is not False
 
 
 def _resolve_fail_on_message_level(config: pytest.Config) -> str | None:
@@ -2370,9 +2751,11 @@ def _resolve_fail_on_message_level(config: pytest.Config) -> str | None:
     return _message_check.parse_fail_level(config.getini("qgis_fail_on_message_level"))
 
 
-def _unexpected_messages(item: pytest.Item, client: Any, level: str) -> list[dict[str, Any]]:
+def _unexpected_messages(
+    item: pytest.Item, client: Any, level: str, *, instance: str | None = None
+) -> list[dict[str, Any]]:
     """call 中に記録された ``level`` 以上のメッセージから、許可リスト分を除く。"""
-    messages = client.get_recent_messages(min_level=level)
+    messages = _read_messages(client, Target(instance), min_level=level)
     rules = _message_check.rules_from_ini(
         item.config.getini("qgis_message_allowlist")
     ) + _message_check.rules_from_markers(item)
@@ -2389,7 +2772,8 @@ def _format_uncaught_exceptions(excs: list[dict[str, Any]]) -> str:
         message = e.get("message", "")
         tb = e.get("traceback", "") or ""
         lines.append("")
-        lines.append(f"--- [{i}] {exc_type} @ {ts} ({thread}) ---")
+        where = f"{thread}, QGIS {e['instance']}" if e.get("instance") else thread
+        lines.append(f"--- [{i}] {exc_type} @ {ts} ({where}) ---")
         if message:
             lines.append(message)
         if tb:
@@ -2484,11 +2868,85 @@ def _build_diag_meta(
     }
 
 
+def _dump_qgis_state(
+    client: Any, folder: Path, target: Target, silent: Silent, secrets: Secrets
+) -> None:
+    """QGIS 1 つの画像、UI ツリー、未捕捉例外、メッセージを ``folder`` に書く（best-effort）。"""
+    options = target.options()
+
+    def screenshot() -> None:
+        client.screenshot(output_path=str(folder / "screenshot.png"), **options)
+
+    def snapshot_ui() -> None:
+        snap = client.snapshot_ui(include_main_window=True, max_depth=12, **options)
+        (folder / "snapshot_ui.json").write_text(
+            json.dumps(secrets.mask_json(snap), ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+
+    def get_recent_exceptions() -> None:
+        # ADR-0002 §17 / Roadmap "Qt 未捕捉例外"。makereport が pass→fail 格上げした
+        # 場合の証拠物件。失敗オリジナルが Qt slot 例外のとき、longrepr に同じ内容を
+        # 入れているが bundle にも独立 file として残す。
+        excs = client.get_recent_exceptions(**options)
+        if excs:
+            (folder / "uncaught_exceptions.json").write_text(
+                json.dumps(secrets.mask_json(excs), ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+
+    def get_recent_messages() -> None:
+        # #5 / ロードマップ B5c。判定を有効にしていなくても出す。判定が有効なら call
+        # 直前に消去しているので call 中のもの、無効なら QGIS の起動（プラグインの
+        # 読み込み）以降の直近の分（リングバッファ）。
+        messages = _read_messages(client, target)
+        (folder / "qgis_messages.jsonl").write_text(
+            "".join(json.dumps(m, ensure_ascii=False) + "\n" for m in secrets.mask_json(messages)),
+            encoding="utf-8",
+        )
+
+    folder.mkdir(parents=True, exist_ok=True)
+    # 画像は描き終わりを待つので最後に（応答しない QGIS は、その前の問い合わせで分かる）
+    for dump in (snapshot_ui, get_recent_exceptions, get_recent_messages, screenshot):
+        if silent.covers(target):
+            return  # 途中で応答しなくなった。残りも同じだけ待つことになる
+        try:
+            dump()
+        except Exception:  # noqa: BLE001
+            logger.warning("%s() failed during diagnostic dump", dump.__name__, exc_info=True)
+
+
+# これ以上の重さのメッセージは、Worker が別のバッファにも取っている
+# （`qgis_puppeteer.qgis_tools.message_recorder`）
+_SEVERE_LEVEL = "warning"
+
+
+def _read_messages(
+    client: Any, target: Target, *, min_level: str | None = None
+) -> list[dict[str, Any]]:
+    """メッセージの記録を、軽いものにあふれて消えた警告も含めて読む。
+
+    Worker は重いメッセージを別にも取っていて、``min_level`` に ``warning`` 以上を付けて
+    聞いたときだけそちらを返す。付けずに聞くと、後から出た大量の軽いメッセージに
+    押し出されたものが見えない。
+    """
+    wanted = {} if min_level is None else {"min_level": min_level}
+    messages = client.get_recent_messages(**wanted, **target.options())
+    if min_level not in (None, "info"):
+        return messages
+    known = {m.get("seq") for m in messages}
+    more = [
+        m
+        for m in client.get_recent_messages(min_level=_SEVERE_LEVEL, **target.options())
+        if m.get("seq") is not None and m.get("seq") not in known
+    ]
+    return sorted([*more, *messages], key=lambda m: m["seq"]) if more else messages
+
+
 def _dump_diagnostic_bundle(
     item: pytest.Item,
     *,
     report: pytest.TestReport | None = None,
     call: pytest.CallInfo[Any] | None = None,
+    secrets: Secrets | None = None,
 ) -> None:
     """失敗テストの Worker 状態 + メタ情報を diag dir に dump（best-effort）。
 
@@ -2505,6 +2963,11 @@ def _dump_diagnostic_bundle(
     - ``actions.jsonl``: B5a 追加。test 中の各 Worker call の timeline
       （schema_version=1。``ts`` / ``command`` / ``params`` / ``result`` /
       ``error`` / ``duration_ms`` / ``step_path`` / ``instance``）
+
+    QGIS が 2 つ以上あれば、テストの宛先のものを直下に、ほかの QGIS の画像・UI ツリー・
+    例外・メッセージを ``qgis-<名前>/`` に入れる。応答しない QGIS には聞かず、
+    ``meta.json`` の ``not_collected`` に理由を書く。``secrets`` はどのファイルにも
+    書かない。
     """
     if not _uses_automation_client(item):
         return
@@ -2515,6 +2978,8 @@ def _dump_diagnostic_bundle(
     if client is None:
         return
 
+    secrets = secrets or Secrets()
+    mask = secrets.mask
     diag_root = Path(item.config.getini("qgis_diag_dir") or _DEFAULT_DIAG_DIR)
     # ADR-0003 Phase 1: artifacts を env 別に分離（outputs/<env_name>/diagnostics/...）
     active_env = _get_active_env(item.config)
@@ -2529,37 +2994,23 @@ def _dump_diagnostic_bundle(
         logger.warning("Could not create diagnostic dir %s", bundle_dir, exc_info=True)
         return
 
-    # screenshot
-    try:
-        client.screenshot(output_path=str(bundle_dir / "screenshot.png"))
-    except Exception:  # noqa: BLE001
-        logger.warning("screenshot() failed during diagnostic dump", exc_info=True)
-
-    # snapshot_ui
-    try:
-        snap = client.snapshot_ui(include_main_window=True, max_depth=12)
-        (bundle_dir / "snapshot_ui.json").write_text(
-            json.dumps(snap, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-    except Exception:  # noqa: BLE001
-        logger.warning("snapshot_ui() failed during diagnostic dump", exc_info=True)
-
     # list_instances（meta.json でも使うので一度だけ取って共有）
     instances: list[Any] = []
     try:
         instances = list(client.list_instances())
         (bundle_dir / "list_instances.json").write_text(
             json.dumps(
-                [
-                    {
-                        "instance_id": i.instance_id,
-                        "label": i.label,
-                        "pid": i.pid,
-                        "project": i.project,
-                    }
-                    for i in instances
-                ],
+                secrets.mask_json(
+                    [
+                        {
+                            "instance_id": i.instance_id,
+                            "label": i.label,
+                            "pid": i.pid,
+                            "project": i.project,
+                        }
+                        for i in instances
+                    ]
+                ),
                 ensure_ascii=False,
                 indent=2,
             ),
@@ -2568,30 +3019,18 @@ def _dump_diagnostic_bundle(
     except Exception:  # noqa: BLE001
         logger.warning("list_instances() failed during diagnostic dump", exc_info=True)
 
-    # uncaught_exceptions.json（ADR-0002 §17 / Roadmap "Qt 未捕捉例外"）
-    # makereport が pass→fail 格上げした場合の証拠物件。失敗オリジナルが Qt slot 例外
-    # のとき、longrepr に同じ内容を入れているが bundle にも独立 file として残す。
-    try:
-        excs = client.get_recent_exceptions()
-        if excs:
-            (bundle_dir / "uncaught_exceptions.json").write_text(
-                json.dumps(excs, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-    except Exception:  # noqa: BLE001
-        logger.warning("get_recent_exceptions() failed during diagnostic dump", exc_info=True)
-
-    # qgis_messages.jsonl（#5 / ロードマップ B5c）。判定を有効にしていなくても出す。
-    # 判定が有効なら call 直前に消去しているので call 中のもの、無効なら QGIS の
-    # 起動（プラグインの読み込み）以降の直近の分（リングバッファ）。
-    try:
-        messages = client.get_recent_messages()
-        (bundle_dir / "qgis_messages.jsonl").write_text(
-            "".join(json.dumps(m, ensure_ascii=False) + "\n" for m in messages),
-            encoding="utf-8",
-        )
-    except Exception:  # noqa: BLE001
-        logger.warning("get_recent_messages() failed during diagnostic dump", exc_info=True)
+    # QGIS ごとの状態。今の宛先のものはバンドルの直下、ほかの QGIS のものは qgis-<名前>/
+    targets = _targets_of(item, client)
+    silent = _silent(item)
+    not_collected = {name: "QGIS is not responding" for name in sorted(targets.unresponsive)}
+    with quick_calls(client, silent):
+        for i, target in enumerate(targets.ask):
+            name = targets.describe(target.instance)
+            if silent.covers(target):
+                not_collected[name] = "QGIS did not answer an earlier command in this test"
+                continue
+            folder = bundle_dir if i == 0 else bundle_dir / _safe_filename(f"qgis-{name}")
+            _dump_qgis_state(client, folder, target, silent, secrets)
 
     # meta.json
     try:
@@ -2603,8 +3042,10 @@ def _dump_diagnostic_bundle(
             active_env=active_env,
             instances=instances,
         )
+        if not_collected:
+            meta["not_collected"] = not_collected
         (bundle_dir / "meta.json").write_text(
-            json.dumps(meta, ensure_ascii=False, indent=2),
+            json.dumps(secrets.mask_json(meta), ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
     except Exception:  # noqa: BLE001
@@ -2613,7 +3054,7 @@ def _dump_diagnostic_bundle(
     # traceback.txt
     if report is not None and report.longrepr is not None:
         try:
-            (bundle_dir / "traceback.txt").write_text(str(report.longrepr), encoding="utf-8")
+            (bundle_dir / "traceback.txt").write_text(mask(str(report.longrepr)), encoding="utf-8")
         except Exception:  # noqa: BLE001
             logger.warning("traceback.txt failed during diagnostic dump", exc_info=True)
 
@@ -2627,7 +3068,7 @@ def _dump_diagnostic_bundle(
             continue  # dev mode 等で hub_process が走らなかったケース
         try:
             (bundle_dir / filename).write_text(
-                "\n".join(buf) + ("\n" if buf else ""),
+                mask("\n".join(buf) + ("\n" if buf else "")),
                 encoding="utf-8",
             )
         except Exception:  # noqa: BLE001
@@ -2665,11 +3106,11 @@ def _dump_diagnostic_bundle(
                 stdout_lines = worker.captured_stdout()
                 stderr_lines = worker.captured_stderr()
                 (bundle_dir / "spawn_stdout.log").write_text(
-                    "\n".join(stdout_lines) + ("\n" if stdout_lines else ""),
+                    mask("\n".join(stdout_lines) + ("\n" if stdout_lines else "")),
                     encoding="utf-8",
                 )
                 (bundle_dir / "spawn_stderr.log").write_text(
-                    "\n".join(stderr_lines) + ("\n" if stderr_lines else ""),
+                    mask("\n".join(stderr_lines) + ("\n" if stderr_lines else "")),
                     encoding="utf-8",
                 )
             except Exception:  # noqa: BLE001
@@ -2684,7 +3125,7 @@ def _dump_diagnostic_bundle(
         recorder = None
     if recorder is not None:
         try:
-            recorder.dump_jsonl(bundle_dir / "actions.jsonl")
+            recorder.dump_jsonl(bundle_dir / "actions.jsonl", mask=secrets.mask_json)
         except Exception:  # noqa: BLE001
             logger.warning("actions.jsonl failed during diagnostic dump", exc_info=True)
 
@@ -2721,37 +3162,277 @@ def pytest_runtest_call(item: pytest.Item) -> Generator[None, Any, None]:
     オーバーされ、setup は通常 pytest が直接握る）。call phase の責任 boundary を
     クリーンに切るためにここで clear する。
     """
+    client = _try_get_automation_client(item)
+    stash = getattr(item, "stash", None)
+    if client is not None and stash is not None:
+        stash[_ROUTE_AT_CALL_KEY] = get_default(client)
+        if "qgis" not in getattr(item, "fixturenames", ()):
+            # qgis fixture を使うテストは、その準備で済ませている
+            session = getattr(item.config, _CONFIG_ATTR_SESSION_QGIS, None)
+            if not _release_kept_handlers(item, client, session):
+                setattr(item.config, _CONFIG_ATTR_RESTART_SESSION_QGIS, True)
     if not _is_dev_mode():
         clear_exceptions = _resolve_fail_on_uncaught_exception(item.config)
         clear_messages = _resolve_fail_on_message_level(item.config) is not None
-        client = _try_get_automation_client(item) if clear_exceptions or clear_messages else None
-        if client is not None:
-            if clear_exceptions:
-                try:
-                    client.clear_recent_exceptions()
-                except Exception:  # noqa: BLE001 - 通信失敗で test を落とすのは過剰
-                    logger.debug(
-                        "clear_recent_exceptions() failed before %s call",
-                        item.nodeid,
-                        exc_info=True,
-                    )
-            if clear_messages:
-                try:
-                    client.clear_recent_messages()
-                except Exception:  # noqa: BLE001
-                    # 頼まれて有効にした判定なので、黙らない。消せていないと前の
-                    # テストのメッセージで落ちうる
-                    logger.warning(
-                        "clear_recent_messages() failed before %s call; messages from "
-                        "earlier tests may be counted",
-                        item.nodeid,
-                        exc_info=True,
-                    )
-        stash = getattr(item, "stash", None)
+        if client is not None and (clear_exceptions or clear_messages):
+            targets = _targets_of(item, client)
+            with quick_calls(client, _silent(item)):
+                if clear_exceptions:
+                    _clear_exceptions_before_call(item, client, targets)
+                if clear_messages:
+                    _clear_messages_before_call(item, client, targets)
         if stash is not None and _LEFTOVER_BASELINE_KEY not in stash:
             # qgis fixture を使わず automation_client だけを使うテストは、ここで読む
-            _take_leftover_baseline(item, _try_get_automation_client(item))
+            _take_leftover_baseline(item, client)
     yield
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_teardown(item: pytest.Item) -> None:
+    """本体が ``use_instance`` で変えた宛先を、fixture の後片付けの前に戻す。
+
+    fixture の後片付けが、準備したのと同じ QGIS に届くように。
+    """
+    client = _try_get_automation_client(item)
+    stash = getattr(item, "stash", None)
+    if client is None or stash is None or _ROUTE_AT_CALL_KEY not in stash:
+        return
+    if hasattr(client, "use_instance"):
+        client.use_instance(usable(stash[_ROUTE_AT_CALL_KEY]))
+
+
+class QgisCheckSkippedWarning(UserWarning):
+    """QGIS に聞けず、テストのあとの検査（未捕捉例外、メッセージ）ができなかった。
+
+    検査していないだけで、テストが通ったことは変わらない。``-W
+    error::pytest_qgis_puppeteer.plugin.QgisCheckSkippedWarning`` で失敗にもできる。
+    """
+
+
+def _silent(item: pytest.Item) -> Silent:
+    """このテストの中で応答しなかった QGIS。"""
+    stash = getattr(item, "stash", None)
+    if stash is None:
+        return Silent()
+    if _SILENT_KEY not in stash:
+        config = getattr(item, "config", None)
+        stash[_SILENT_KEY] = Silent(getattr(config, _CONFIG_ATTR_LAST_SILENT, None))
+        if config is not None:
+            setattr(config, _CONFIG_ATTR_LAST_SILENT, stash[_SILENT_KEY])
+    return stash[_SILENT_KEY]
+
+
+def _targets_of(item: pytest.Item, client: Any) -> Targets:
+    """このテストの前後に聞く QGIS。"""
+    stash = getattr(item, "stash", None)
+    exclude = stash.get(_UNUSED_QGIS_KEY, frozenset()) if stash is not None else frozenset()
+    return qgis_targets(client, exclude=exclude, answered=_answered_instances(client))
+
+
+def _answered_instances(client: Any) -> set[str]:
+    """このテストの呼び出しに答えた QGIS（呼び出しの宛先に書いた名前）。"""
+    recorder = getattr(client, "get_recorder", lambda: None)()
+    if recorder is None:
+        return set()
+    return {a.instance for a in recorder.actions() if a.error is None and a.instance is not None}
+
+
+def _note_unanswered(item: pytest.Item, excinfo: pytest.ExceptionInfo[Any] | None) -> None:
+    """テスト自身の呼び出しに応答しなかった QGIS を覚える。このテストでは、もう聞かない。"""
+    client = _try_get_automation_client(item)
+    if client is None:
+        return
+    silent = _silent(item)
+    recorder = client.get_recorder() if hasattr(client, "get_recorder") else None
+    if recorder is not None and any(a.error is None for a in recorder.actions()):
+        # 始めに聞けなかった QGIS も、そのあとテストには応答した
+        for name in _answered_instances(client):
+            silent.answered(name)
+        silent.allow_again()
+    unanswered, instance = unanswered_call(excinfo.value) if excinfo is not None else (False, None)
+    if unanswered:
+        silent.add(instance if instance is not None else get_default(client))
+
+
+# QGIS がもう居ないことを表すコード。``instance_lost`` は、送ったあとで切れた
+_QGIS_GONE_CODES = ("instance_not_found", "instance_disconnected", "instance_lost")
+
+
+def _error_code(exc: BaseException) -> str | None:
+    code = getattr(exc, "code", None)
+    return None if code is None else error_code_value(code)
+
+
+def _add_unchecked(item: pytest.Item, setting: str, reason: str) -> None:
+    """検査できなかった理由を積む。テストの報告を作るときに、まとめて知らせる。"""
+    stash = getattr(item, "stash", None)
+    if stash is None:
+        logger.warning("%s: %s: %s", setting, item.nodeid, reason)
+        return
+    if _UNCHECKED_KEY not in stash:
+        stash[_UNCHECKED_KEY] = []
+    if (setting, reason) not in stash[_UNCHECKED_KEY]:
+        stash[_UNCHECKED_KEY].append((setting, reason))
+
+
+def _clear_exceptions_before_call(item: pytest.Item, client: Any, targets: Targets) -> None:
+    """未捕捉例外の記録を消し、消せた QGIS を覚える（終わりに居なければ落ちたと分かる）。"""
+    cleared: set[str] = set()
+    unreachable: set[str] = set()
+    for target in targets.ask:
+        try:
+            client.clear_recent_exceptions(**target.options())
+        except Exception as exc:  # noqa: BLE001 - 通信失敗で test を落とすのは過剰
+            logger.debug(
+                "clear_recent_exceptions() failed before %s call", item.nodeid, exc_info=True
+            )
+            if _error_code(exc) in _QGIS_GONE_CODES:
+                unreachable |= target.names
+        else:
+            cleared |= target.names
+    stash = getattr(item, "stash", None)
+    if stash is not None:
+        stash[_EXCEPTIONS_CLEARED_KEY] = cleared
+        stash[_EXCEPTIONS_UNREACHABLE_KEY] = unreachable
+
+
+def _clear_messages_before_call(item: pytest.Item, client: Any, targets: Targets) -> None:
+    """メッセージの記録を消す。"""
+    for target in targets.ask:
+        try:
+            client.clear_recent_messages(**target.options())
+        except Exception as exc:  # noqa: BLE001
+            # 頼まれて有効にした判定なので、黙らない。消せていないと前の
+            # テストのメッセージで落ちうる
+            logger.warning(
+                "clear_recent_messages() failed before %s call; messages from "
+                "earlier tests may be counted",
+                item.nodeid,
+                exc_info=True,
+            )
+            if _error_code(exc) not in _QGIS_GONE_CODES:
+                _add_unchecked(
+                    item,
+                    "qgis_fail_on_message_level",
+                    "could not clear the messages recorded before the test, so they may be "
+                    f"counted: {type(exc).__name__}: {exc}",
+                )
+
+
+@dataclass
+class _UncaughtCheck:
+    """テストのあとに未捕捉例外を照会した結果。"""
+
+    exceptions: list[dict[str, Any]]
+    # 照会できなかった理由
+    problems: list[str]
+    # テストの間に落ちた（切れた）QGIS
+    lost: list[str]
+
+
+def _check_uncaught_exceptions(item: pytest.Item, client: Any, targets: Targets) -> _UncaughtCheck:
+    """テストの間に QGIS が記録した未捕捉例外を集め、落ちた QGIS を見つける。
+
+    テストの始めに居た QGIS（と、テストが宛先にした QGIS）が居なくなっていたら、
+    `_probe_gone_qgis` で、落ちたのか閉じたのかを見分ける。pytest の側から止めた
+    QGIS（起こし直し、``spawn_qgis`` の終わり）は数えない。
+    """
+    from pytest_qgis_puppeteer.spawn import was_stopped
+
+    stash = getattr(item, "stash", None)
+    watched: set[str] = stash.get(_EXCEPTIONS_CLEARED_KEY, set()) if stash is not None else set()
+    unreachable: set[str] = (
+        stash.get(_EXCEPTIONS_UNREACHABLE_KEY, set()) if stash is not None else set()
+    )
+    result = _UncaughtCheck(
+        exceptions=[],
+        problems=[f"QGIS {name} is not responding" for name in sorted(targets.unresponsive)],
+        lost=[],
+    )
+    several = len(targets.ask) > 1
+    checked = set(targets.unresponsive)
+    gone: set[str] = set()
+    for target in targets.ask:
+        try:
+            excs = client.get_recent_exceptions(**target.options())
+        except Exception as exc:  # noqa: BLE001 - 取得失敗だけではテストを落とさない
+            if _error_code(exc) in _QGIS_GONE_CODES:
+                # 始めから居なかったなら、このテストのせいではない
+                gone |= target.names
+                continue
+            result.problems.append(f"{type(exc).__name__}: {exc}")
+            checked |= target.names
+        else:
+            result.exceptions += (
+                [{**e, "instance": target.instance} for e in excs] if several else excs
+            )
+            checked |= target.names
+    for name in sorted((watched | gone) - checked):
+        if was_stopped(name):
+            continue
+        if name in unreachable:
+            result.problems.append(f"QGIS {name} was already gone before the test")
+            continue
+        _probe_gone_qgis(client, name, result)
+    return result
+
+
+def _probe_gone_qgis(client: Any, name: str, result: _UncaughtCheck) -> None:
+    """居なくなった QGIS が、落ちたのか、ふつうに閉じたのかを Hub に聞いて ``result`` に足す。
+
+    急に切れた QGIS は、Hub がしばらく覚えている（``instance_disconnected``）。ふつうに
+    閉じた QGIS は別れの挨拶を送るので、すぐ忘れられる（``instance_not_found``）。
+    閉じることを確かめるテストでもそうなるので、後の方は落とさずに知らせるだけにする。
+    """
+    code: str | None = None
+    for attempt in range(2):
+        if attempt:
+            # 切れた直後は、別れの挨拶がまだ Hub に届いていないことがある
+            time.sleep(0.3)
+        try:
+            result.exceptions += client.get_recent_exceptions(instance=name)
+            return
+        except Exception as exc:  # noqa: BLE001
+            code = _error_code(exc)
+            if code not in _QGIS_GONE_CODES:
+                result.problems.append(f"{type(exc).__name__}: {exc}")
+                return
+    if code == "instance_not_found":
+        result.problems.append(
+            f"QGIS {name} is not connected to the Hub any more (did it close during the test?)"
+        )
+    else:
+        result.lost.append(name)
+
+
+def _check_messages(
+    item: pytest.Item, client: Any, targets: Targets, level: str
+) -> list[dict[str, Any]]:
+    """判定に引っかかるメッセージを、QGIS ごとに集める。"""
+    bad: list[dict[str, Any]] = []
+    several = len(targets.ask) > 1
+    for target in targets.ask:
+        try:
+            found = _unexpected_messages(item, client, level, instance=target.instance)
+        except Exception as exc:  # noqa: BLE001 - 取得失敗でテストは落とさない
+            # ただし黙って素通りにもしない。Worker が古くてコマンドを持たない等で
+            # 判定が毎回できていないのに、緑に見え続けるのを避ける
+            logger.debug("qgis_fail_on_message_level check failed", exc_info=True)
+            _add_unchecked(item, "qgis_fail_on_message_level", f"{type(exc).__name__}: {exc}")
+            continue
+        bad += [{**m, "instance": target.instance} for m in found] if several else found
+    for name in sorted(targets.unresponsive):
+        _add_unchecked(item, "qgis_fail_on_message_level", f"QGIS {name} is not responding")
+    return bad
+
+
+def _format_lost_qgis(lost: list[str]) -> str:
+    return (
+        f"QGIS was lost during the test ({', '.join(lost)}): its connection to the Hub dropped "
+        "without QGIS closing normally, so it probably crashed or was killed. "
+        "If the test kills QGIS on purpose, start that QGIS with `with spawn_qgis(...)` in "
+        "the test."
+    )
 
 
 def _leftover_items(item: pytest.Item) -> tuple[list[str], list[str]] | None:
@@ -2768,43 +3449,74 @@ def _leftover_items(item: pytest.Item) -> tuple[list[str], list[str]] | None:
     return fail, warn
 
 
-def _read_leftover_state(client: Any, items: list[str]) -> dict[str, Any]:
-    # テストの操作ではないので、操作記録に入れない
-    with client.unrecorded():
-        result = client.call("qgis_get_leftover_state", {"items": items})
+def _read_leftover_state(client: Any, items: list[str], target: Target) -> dict[str, Any]:
+    result = client.call("qgis_get_leftover_state", {"items": items}, **target.options())
     if not isinstance(result, dict) or not result.get("success"):
         raise RuntimeError(f"qgis_get_leftover_state failed: {result!r}")
     return result["state"]
 
 
 def _take_leftover_baseline(item: pytest.Item, client: Any) -> None:
-    """テストの始めの状態を読んでおく（#28）。読めなければ、このテストは見ない。"""
+    """テストの始めの状態を、QGIS ごとに読んでおく（#28）。読めない QGIS は見ない。"""
     items = _leftover_items(item)
     if items is None or client is None:
         return
     fail, warn = items
-    try:
-        item.stash[_LEFTOVER_BASELINE_KEY] = {
-            "client": client,
-            "state": _read_leftover_state(client, fail + warn),
-        }
-    except Exception as exc:  # noqa: BLE001 - 古い plugin などでは読めない
-        _warn_leftover_unreadable(item, "before", exc)
+    targets = _targets_of(item, client)
+    states: list[tuple[Target, dict[str, Any]]] = []
+    with quick_calls(client, _silent(item)):
+        for target in targets.ask:
+            try:
+                states.append((target, _read_leftover_state(client, fail + warn, target)))
+            except Exception as exc:  # noqa: BLE001 - 古い plugin などでは読めない
+                _warn_leftover_unreadable(item, "before", exc)
+    for name in sorted(targets.unresponsive):
+        _warn_leftover_unreadable(item, "before", RuntimeError(f"QGIS {name} is not responding"))
+    item.stash[_LEFTOVER_BASELINE_KEY] = {"client": client, "states": states}
+
+
+def _find_leftovers(
+    item: pytest.Item,
+    client: Any,
+    states: list[tuple[Target, dict[str, Any]]],
+    names: list[str],
+) -> dict[str, list[str]] | None:
+    """始めに読んだ QGIS を読み直し、残ったものを項目ごとに集める。1 つも読めなければ None。"""
+    from pytest_qgis_puppeteer.spawn import was_stopped
+
+    found_all: dict[str, list[str]] = {}
+    read = False
+    with quick_calls(client, _silent(item)):
+        for target, baseline in states:
+            if target.instance is not None and was_stopped(target.instance):
+                continue  # テストの間に pytest の側から止めた。残りようがない
+            try:
+                after = _read_leftover_state(client, list(baseline), target)
+            except Exception as exc:  # noqa: BLE001
+                _warn_leftover_unreadable(item, "after", exc)
+                continue
+            read = True
+            where = f" (QGIS {target.instance})" if len(states) > 1 else ""
+            for name in names:
+                found = _leftover.leftovers(name, baseline[name], after[name])
+                if found:
+                    found_all.setdefault(name, []).extend(f"{line}{where}" for line in found)
+    return found_all if read else None
 
 
 def _warn_leftover_unreadable(item: pytest.Item, when: str, exc: BaseException) -> None:
     """状態を読めなかったことを知らせる。黙ると、検査が効いていないのに緑に見える。
 
-    毎テスト出すとうるさいので、警告は session で 1 回、あとはログだけ。
+    テストの名前を入れないので、同じ理由の警告は pytest が 1 つにまとめ、テストの一覧を
+    付けて出す。
     """
-    message = f"qgis_leftover: could not read the QGIS state {when} {item.nodeid}: {exc}"
-    if getattr(item.config, _CONFIG_ATTR_LEFTOVER_UNREADABLE_WARNED, False):
-        logger.warning(message)
-        return
-    setattr(item.config, _CONFIG_ATTR_LEFTOVER_UNREADABLE_WARNED, True)
+    logger.debug("qgis_leftover: %s %s", when, item.nodeid, exc_info=exc)
     warnings.warn(
         _leftover.QgisLeftoverWarning(
-            message + " (leftover checks are not running; later failures are only logged)"
+            _secrets_of(item).mask(
+                f"qgis_leftover: could not read the QGIS state {when} the test, so it was not "
+                f"checked: {exc}"
+            )
         ),
         stacklevel=1,
     )
@@ -2826,23 +3538,17 @@ def _qgis_leftover_check(request: pytest.FixtureRequest) -> Iterator[None]:
     items = _leftover_items(item)
     if taken is None or items is None:
         return
-    client, baseline = taken["client"], taken["state"]
     fail, warn = items
     call_failed = item.stash.get(_CALL_FAILED_KEY, False)
     if call_failed:
         # call で落ちたテストは、残った状態でもう 1 つエラーを重ねない（落ちれば
         # 窓などが残るのはふつう）。知らせるだけにする
         fail, warn = [], fail + warn
-    try:
-        after = _read_leftover_state(client, list(baseline))
-    except Exception as exc:  # noqa: BLE001
-        _warn_leftover_unreadable(item, "after", exc)
+    found_all = _find_leftovers(item, taken["client"], taken["states"], fail + warn)
+    if found_all is None:
         return
-    found_all = {
-        name: found
-        for name in fail + warn
-        if (found := _leftover.leftovers(name, baseline[name], after[name]))
-    }
+    secrets = _secrets_of(item)
+    found_all = {name: [secrets.mask(line) for line in found] for name, found in found_all.items()}
     expected = {
         name: reason
         for name, reason in _leftover.expected_items(item).items()
@@ -2892,91 +3598,220 @@ def _try_get_automation_client(item: pytest.Item) -> Any | None:
         return None
 
 
+def _body_raised(call: Any, report: Any) -> bool:
+    """テスト（か fixture）が、見込みの内外を問わず例外で落ちたか。
+
+    ``pytest.skip()`` と ``pytest.xfail()`` は、そこでやめただけなので数えない。
+    """
+    if report.failed:
+        return True
+    excinfo = getattr(call, "excinfo", None)
+    if excinfo is None or not hasattr(report, "wasxfail"):
+        return False
+    return not isinstance(excinfo.value, (pytest.skip.Exception, pytest.xfail.Exception))
+
+
+def _xfail_names_exceptions(item: pytest.Item) -> bool:
+    """効いている xfail の印が ``raises=`` を持つか（決まった例外だけを見込んでいるか）。"""
+    try:
+        # pytest が条件を見て選んだ印。公開の窓口は無い
+        from _pytest.skipping import xfailed_key
+
+        xfailed = item.stash.get(xfailed_key, None)
+        if xfailed is not None:
+            return xfailed.raises is not None
+    except (ImportError, AttributeError):
+        pass
+    return any(mark.kwargs.get("raises") is not None for mark in item.iter_markers("xfail"))
+
+
+def _can_promote(item: pytest.Item, call: Any, report: Any) -> bool:
+    """この結果を、QGIS の問題で「失敗」にするか。
+
+    xfail や skip の印は、QGIS が落ちたことまでは見込んでいないので、隠さず失敗にする。
+    例外は 2 つ: ``raises=`` の無い xfail で本体が落ちたときと、``pytest.xfail()`` で
+    やめたとき。どんな落ち方も見込んでいるので、XFAIL のままにする。
+    """
+    if report.failed:
+        return False
+    if report.skipped and hasattr(report, "wasxfail"):
+        excinfo = getattr(call, "excinfo", None)
+        if excinfo is not None and isinstance(excinfo.value, pytest.xfail.Exception):
+            return False
+        return _xfail_names_exceptions(item)
+    return True
+
+
+def _original_text(report: Any) -> str:
+    """失敗に変える前の報告（見込んでいた例外、skip の理由）。無ければ空文字。"""
+    longrepr = report.longrepr
+    if longrepr is None or not report.skipped:
+        return ""
+    if isinstance(longrepr, tuple) and len(longrepr) == 3:
+        return f"\n\nThe test also stopped with: {longrepr[2]}"
+    return f"\n\nThe test also raised the exception its xfail mark expects:\n{longrepr}"
+
+
+def _report_problem(item: pytest.Item, call: Any, report: Any, title: str, message: str) -> bool:
+    """テストの間の QGIS の問題を報告に入れる。
+
+    失敗に変えられる結果なら失敗にして True。すでに失敗（や、そのままにする XFAIL）
+    なら節を足す（pytest 標準の "Captured stderr" 並び）。
+    """
+    if not _can_promote(item, call, report):
+        report.sections.append((title, message))
+        return False
+    report.longrepr = message + _original_text(report)
+    report.outcome = "failed"
+    # 残すと pytest は XPASS / XFAIL と数え、終了コードも -x も失敗にならない
+    if hasattr(report, "wasxfail"):
+        del report.wasxfail
+    return True
+
+
+def _report_unchecked(item: pytest.Item, call: Any, report: Any) -> None:
+    """検査できなかったことを、通ったテストでも pytest の既定の出力に出る警告で知らせる。"""
+    stash = getattr(item, "stash", None)
+    unchecked = stash.get(_UNCHECKED_KEY, []) if stash is not None else []
+    titles = {
+        "qgis_fail_on_uncaught_exception": "Worker uncaught exceptions",
+        "qgis_fail_on_message_level": "Worker log messages",
+    }
+    for setting, title in titles.items():
+        reasons = [reason for name, reason in unchecked if name == setting]
+        if not reasons:
+            continue
+        message = _secrets_of(item).mask(
+            f"{setting} is on but the check could not run: {'; '.join(reasons)}"
+        )
+        logger.warning("%s (%s)", message, item.nodeid)
+        report.sections.append((title, message))
+        try:
+            warnings.warn(QgisCheckSkippedWarning(message), stacklevel=1)
+        except QgisCheckSkippedWarning as exc:
+            # -W error。ここから出すと pytest 自体が止まるので、テストの失敗にする
+            _report_problem(item, call, report, title, f"{type(exc).__name__}: {exc}")
+    if stash is not None:
+        stash[_UNCHECKED_KEY] = []
+
+
+def _secrets_of(item: pytest.Item, excinfo: pytest.ExceptionInfo[Any] | None = None) -> Secrets:
+    """報告に出してはいけない値。前の段（本体など）で見つけたものも含む。
+
+    捕まえたログの節は、あとの段（後片付け）の報告にも繰り返し入るため。パスワードと
+    分かった値は、あとのテストでも消す（起こしたままの QGIS のメッセージに残っている）。
+    """
+    found = secrets_in(excinfo.value) if excinfo is not None else Secrets()
+    client = _try_get_automation_client(item)
+    recorder = getattr(client, "get_recorder", lambda: None)()
+    if isinstance(recorder, ActionRecorder):
+        # 入れるのには成功し、そのあとで落ちたとき。テストの変数に残っていると表示される
+        found.add(recorder.hidden_values())
+    config = getattr(item, "config", None)
+    if config is not None:
+        known = getattr(config, _CONFIG_ATTR_HIDDEN_VALUES, frozenset()) | found.known
+        setattr(config, _CONFIG_ATTR_HIDDEN_VALUES, known)
+        found.known |= known
+    stash = getattr(item, "stash", None)
+    if stash is None:
+        return found
+    if _SECRETS_KEY not in stash:
+        stash[_SECRETS_KEY] = Secrets()
+    stash[_SECRETS_KEY].add(found)
+    return stash[_SECRETS_KEY]
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(
     item: pytest.Item, call: pytest.CallInfo
 ) -> Generator[None, Any, None]:
     outcome = yield
     report = outcome.get_result()
-    if report.when == "teardown" and report.failed and _uses_automation_client(item):
+    excinfo = getattr(call, "excinfo", None)
+    # パスワード欄に入れた値を、報告と診断バンドルに出さない
+    secrets = _secrets_of(item, excinfo)
+    mask_report(report, secrets)
+    _note_unanswered(item, excinfo)
+    raised = _body_raised(call, report)
+    if report.when == "teardown" and raised and _uses_automation_client(item):
         # QGIS を使ったテストの後片付けの失敗（残った状態、#28、や fixture の後片付けの
         # エラー）も、QGIS の状態が分からなくなるので、起こし直しの「落ちた」に数える
+        _flag_restart_after_failure(item)
+    elif report.when == "setup" and raised and _STARTUP_KEY in item.stash:
+        # qgis fixture が済んだあとの準備の失敗も同じ（途中まで触った QGIS が残る）。
+        # QGIS の起動そのものの失敗は数えない（起こし直しても同じことになる）
         _flag_restart_after_failure(item)
     if report.when != "call":
         return
     if getattr(item, "stash", None) is not None:
-        item.stash[_CALL_FAILED_KEY] = report.failed
+        item.stash[_CALL_FAILED_KEY] = raised
 
     # ADR-0002 §17 / Roadmap "Qt 未捕捉例外 → fail 連動": call が pass / fail 関わらず
     # Worker に積まれた未捕捉例外を取り、1 件でもあれば fail に格上げする。
     promoted_to_failed = False
-    if _resolve_fail_on_uncaught_exception(item.config) and not _is_dev_mode():
-        client = _try_get_automation_client(item)
-        if client is not None:
-            try:
-                excs = client.get_recent_exceptions()
-            except Exception:  # noqa: BLE001 - 取得失敗は black-box 失敗に格上げしない
-                excs = []
-                logger.debug(
-                    "get_recent_exceptions() failed for %s makereport",
-                    item.nodeid,
-                    exc_info=True,
-                )
-            if excs:
-                msg = _format_uncaught_exceptions(excs)
-                if report.passed:
-                    report.outcome = "failed"
-                    report.longrepr = msg
-                    promoted_to_failed = True
-                else:
-                    # 既に failed → section に追加（pytest 標準の "Captured stderr" 並び）
-                    report.sections.append(("Worker uncaught exceptions", msg))
-
+    lost = False
+    check_exceptions = _resolve_fail_on_uncaught_exception(item.config)
     # #5: QgsMessageLog のメッセージで落とす（opt-in）。流れは例外と同じ。
     message_level = _resolve_fail_on_message_level(item.config)
-    if message_level is not None and not _is_dev_mode():
-        client = _try_get_automation_client(item)
-        if client is not None:
-            try:
-                bad = _unexpected_messages(item, client, message_level)
-            except Exception as exc:  # noqa: BLE001 - 取得失敗でテストは落とさない
-                # ただし黙って素通りにもしない。Worker が古くてコマンドを持たない等で
-                # 判定が毎回できていないのに、緑に見え続けるのを避ける
-                bad = []
-                logger.warning(
-                    "qgis_fail_on_message_level: could not check %s: %s",
-                    item.nodeid,
-                    exc,
-                    exc_info=True,
-                )
-                report.sections.append(
-                    (
-                        "Worker log messages",
-                        f"qgis_fail_on_message_level is set but the check could not run: "
-                        f"{type(exc).__name__}: {exc}",
+    client = _try_get_automation_client(item)
+    if client is not None and not _is_dev_mode() and (check_exceptions or message_level):
+        targets = _targets_of(item, client)
+        problems: list[tuple[str, str]] = []
+        with quick_calls(client, _silent(item)):
+            if check_exceptions:
+                check = _check_uncaught_exceptions(item, client, targets)
+                lost = bool(check.lost)
+                if check.lost:
+                    problems.append(("QGIS lost", _format_lost_qgis(check.lost)))
+                for reason in check.problems:
+                    _add_unchecked(item, "qgis_fail_on_uncaught_exception", reason)
+                if check.exceptions:
+                    problems.append(
+                        (
+                            "Worker uncaught exceptions",
+                            _format_uncaught_exceptions(check.exceptions),
+                        )
                     )
-                )
-            if bad:
-                msg = _message_check.format_messages(bad, message_level)
-                if report.passed:
-                    report.outcome = "failed"
-                    report.longrepr = msg
-                    promoted_to_failed = True
-                else:
-                    report.sections.append(("Worker log messages", msg))
+            if message_level is not None:
+                bad = _check_messages(item, client, targets, message_level)
+                if bad:
+                    problems.append(
+                        ("Worker log messages", _message_check.format_messages(bad, message_level))
+                    )
+        for title, message in problems:
+            message = secrets.mask(message)  # QGIS が例外やメッセージに書いていることがある
+            promoted_to_failed |= _report_problem(item, call, report, title, message)
+    _report_unchecked(item, call, report)
 
     if report.failed:
-        _dump_diagnostic_bundle(item, report=report, call=call)
+        _dump_diagnostic_bundle(item, report=report, call=call, secrets=secrets)
+    if report.failed or raised or lost:
         # ADR-0002 §17.5: 失敗連鎖防止の自動 fresh_qgis を opt-in なら flag を立てる。
         # 次テストの ``pytest_runtest_setup`` で flag を読んで fresh_qgis marker を
-        # 動的付与する。
+        # 動的付与する。XFAIL になった本体の失敗でも、QGIS の状態は分からなくなる。
         _flag_restart_after_failure(item)
     # promoted_to_failed は将来 telemetry に使う想定（現状は info ログのみ）
     if promoted_to_failed:
         logger.info(
-            "Test %s promoted pass→fail by uncaught exceptions or logged messages",
+            "Test %s was reported as failed because of uncaught exceptions, logged messages "
+            "or a lost QGIS",
             item.nodeid,
         )
+
+
+class _InterruptReport:
+    """Ctrl+C の表示（``--full-trace``）にも、パスワード欄に入れた値を出さない。"""
+
+    def __init__(self, config: pytest.Config) -> None:
+        self._config = config
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_keyboard_interrupt(self, excinfo: pytest.ExceptionInfo[BaseException]) -> None:
+        reporter = self._config.pluginmanager.get_plugin("terminalreporter")
+        # pytest が最後に表示する分。公開の窓口は無い
+        memo = getattr(reporter, "_keyboardinterrupt_memo", None)
+        if memo is not None:
+            mask_repr(memo, secrets_in(excinfo.value))
 
 
 def _flag_restart_after_failure(item: pytest.Item) -> None:

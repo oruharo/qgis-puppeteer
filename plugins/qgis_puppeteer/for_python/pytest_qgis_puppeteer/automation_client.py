@@ -28,15 +28,17 @@ import time
 import warnings
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
-from pathlib import Path
+from dataclasses import dataclass, field, replace
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
 from qgis_puppeteer.client import (
+    DEFAULT_REQUEST_TIMEOUT_SECONDS,
     AutomationClient,
     ConfirmationRequiredError,
     InstanceInfo,
     NonSerializableResultError,
+    NotConnectedError,
     RegistrationRejectedError,
     RequestError,
     WorkerCodeError,
@@ -44,7 +46,7 @@ from qgis_puppeteer.client import (
 )
 from qgis_puppeteer.hub_file import resolve_hub_file_path
 from qgis_puppeteer.hub_state import select_by_selector
-from qgis_puppeteer.protocol import ErrorCode, RejectedRegistration, Role
+from qgis_puppeteer.protocol import ErrorCode, RejectedRegistration, Role, error_code_value
 from qgis_puppeteer.selector_match import find_in_snapshot as _find_in_snapshot
 from qgis_puppeteer.waiting import evaluate_window, read_window
 
@@ -73,23 +75,33 @@ class ModalBlockedError(RuntimeError):
         self.modal = modal
 
 
-class WidgetOperationError(RuntimeError):
-    """``click_widget`` や値の操作（``fill`` など）が ``success: false`` を返した（#23）。
+class QgisCommandError(RuntimeError):
+    """QGIS がコマンドに ``success: false`` で答えた（レイヤが無い、画像を保存できない、など）。
 
-    これまでは失敗の dict をそのまま返していたので、戻り値を見ないと、押せて
-    いない・入っていないのに気付かずテストが進んだ。``error`` に Worker の
-    error コード（``widget_not_found`` / ``widget_disabled`` / ``index_out_of_range``
-    / ``value_not_applied`` など）、``widget`` に対象の要約、``result`` に
-    戻り値全体を持つ。
+    失敗の dict をそのまま返すと、戻り値を見ないテストが、できていないのに気付かず
+    進む。``command`` にコマンド名、``error`` に Worker の error（コードか説明の文）、
+    ``result`` に戻り値全体を持つ。例外にせず dict を見たいときは
+    :meth:`E2EAutomationClient.call` を使う。
     """
 
     def __init__(self, command: str, result: dict[str, Any]) -> None:
         self.command = command
         self.result = result
         self.error = result.get("error")
-        self.widget = result.get("widget")
         details = {k: v for k, v in result.items() if k not in ("success", "error")}
         super().__init__(f"{command} failed: {self.error} {details}")
+
+
+class WidgetOperationError(QgisCommandError):
+    """``click_widget`` や値の操作（``fill`` など）が ``success: false`` を返した（#23）。
+
+    ``error`` は error コード（``widget_not_found`` / ``widget_disabled`` /
+    ``index_out_of_range`` / ``value_not_applied`` など）、``widget`` は対象の要約。
+    """
+
+    def __init__(self, command: str, result: dict[str, Any]) -> None:
+        super().__init__(command, result)
+        self.widget = result.get("widget")
 
 
 class QgisUnusedDialogHandlerWarning(UserWarning):
@@ -109,6 +121,8 @@ class _DialogHandlerEntry:
     predicate: dict[str, Any]
     button: str | None
     once: bool
+    # テストの終わりに外せなかった。QGIS に残っていて、あとの確認に答えうる
+    kept: bool = False
 
 
 def _unused_message(entry: _DialogHandlerEntry, where: str) -> str:
@@ -117,6 +131,29 @@ def _unused_message(entry: _DialogHandlerEntry, where: str) -> str:
         f"dialog handler {entry.name!r} (predicate={entry.predicate!r}{button}) answered no "
         f"dialog before the end of {where}"
     )
+
+
+def _checked(command: str, result: Any) -> Any:
+    """結果をそのまま返す。``success: false`` なら :class:`QgisCommandError`。"""
+    if isinstance(result, dict) and result.get("success") is False:
+        raise QgisCommandError(command, result)
+    return result
+
+
+def _found_spy(command: str, spy_id: int, result: Any) -> Any:
+    """spy の記録をそのまま返す。記録が無ければ :class:`QgisCommandError`。
+
+    無い記録を「0 回」と読むと、「発火しないこと」を確かめるテストが必ず通る。
+    """
+    if isinstance(result, dict) and result.get("found") is False:
+        message = (
+            f"no signal spy with spy_id={spy_id}: it was stopped, or signal_spy_start() found "
+            "no widget (matched=False)"
+        )
+        raise QgisCommandError(
+            command, {**result, "success": False, "error": "spy_not_found", "message": message}
+        )
+    return _checked(command, result)
 
 
 def _raise_for_widget_result(command: str, result: Any) -> None:
@@ -201,13 +238,62 @@ def _with_wait(params: dict[str, Any], wait: bool) -> dict[str, Any]:
     return params if wait else {**params, "wait": False}
 
 
+def _absolute_path(path: str) -> str:
+    """QGIS に渡す保存先。相対パスは、pytest の作業フォルダからの絶対パスにする。
+
+    QGIS の作業フォルダは pytest と違うので、QGIS は相対パスを断る。別の OS の QGIS に
+    つないでいることもある（WSL の pytest から Windows の QGIS など）ので、どちらかの OS で
+    絶対パスなら、そのまま渡す。
+    """
+    if PureWindowsPath(path).is_absolute() or PurePosixPath(path).is_absolute():
+        return path
+    return os.path.abspath(path)
+
+
+# QGIS が答えられない状態だったことを示すエラー。文字列なのは、Hub のほうが新しいと、
+# この版の ErrorCode に無いコードも来るため
+_QGIS_NOT_ANSWERING = frozenset(
+    {"instance_timeout", "instance_lost", "instance_disconnected", "instance_not_found"}
+)
+
+
+def _may_still_answer(exc: BaseException) -> bool:
+    """この失敗のあとも、QGIS に次のコマンドを頼んでよいか。
+
+    時間切れ・切断のあとに頼むと、また同じだけ待つ。Ctrl+C（KeyboardInterrupt）の
+    あとは、すぐに止まる。
+    """
+    if isinstance(exc, RequestError):
+        return error_code_value(exc.code) not in _QGIS_NOT_ANSWERING
+    return isinstance(exc, Exception) and not isinstance(
+        exc, (NotConnectedError, OSError, TimeoutError, asyncio.TimeoutError)
+    )
+
+
 # `wait_for_ready` の probe で「まだ経路が通っていない」とみなすエラー。
 # これ以外（コマンド不明なども含む）は Worker が応答した証拠なので ready 扱い。
 _NOT_ROUTED_YET = (
     ErrorCode.INSTANCE_NOT_FOUND,
     ErrorCode.INSTANCE_DISCONNECTED,
+    "instance_lost",  # 確かめている間に QGIS が切れた（新しい Hub だけが返す）
     ErrorCode.INSTANCE_TIMEOUT,
 )
+
+
+# つないだままの接続が切れていないかを見る間、ループを動かす秒数
+_NOTICE_CLOSED_S = 0.05
+
+
+def _close_loop(loop: asyncio.AbstractEventLoop) -> None:
+    """event loop を、残ったタスクを止めてから閉じる（Ctrl+C で途中のこともある）。"""
+    try:
+        tasks = asyncio.all_tasks(loop)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
+    finally:
+        loop.close()
 
 
 class E2EAutomationClient:
@@ -256,21 +342,36 @@ class E2EAutomationClient:
     # ------------------------------------------------------------
 
     def connect(self) -> None:
-        """Hub に WebSocket 接続する。二重呼び出しは no-op。"""
-        if self._client is not None:
+        """Hub に WebSocket 接続する。つながっていれば何もしない。
+
+        失敗したら例外を出し、つなぐ前の状態に戻る。もう一度呼べばつなぎ直す。接続が
+        切れていたときも、つなぎ直す。
+        """
+        loop, client = self._loop, self._client
+        if loop is None or client is None:
+            loop = asyncio.new_event_loop()
+            client = AutomationClient(
+                origin=self._origin,
+                role=Role.AUTOMATION_CLIENT,
+                hub_file=self._hub_file,
+                address=self._address,
+            )
+        else:
+            # ループは呼び出しの間しか動かない。その間に切れていたら、ここで気付く
+            loop.run_until_complete(asyncio.sleep(_NOTICE_CLOSED_S))
+        try:
+            loop.run_until_complete(client.connect())
+        except BaseException:
+            self._client = self._loop = None
+            _close_loop(loop)
+            raise
+        if client is self._client:
             return
-        self._loop = asyncio.new_event_loop()
-        self._client = AutomationClient(
-            origin=self._origin,
-            role=Role.AUTOMATION_CLIENT,
-            hub_file=self._hub_file,
-            address=self._address,
-        )
-        self._loop.run_until_complete(self._client.connect())
+        self._loop, self._client = loop, client
         logger.info(
             "E2EAutomationClient connected to %s (Hub qgis-puppeteer %s)",
-            self._client.address,
-            self._client.hub_package_version or "?",
+            client.address,
+            client.hub_package_version or "?",
         )
 
     def _hub_location(self) -> str:
@@ -294,15 +395,15 @@ class E2EAutomationClient:
 
     def close(self) -> None:
         """Hub への接続と event loop を閉じる。二重 close は安全。"""
-        if self._client is not None and self._loop is not None:
+        loop, client = self._loop, self._client
+        self._client = self._loop = None
+        if client is not None and loop is not None:
             try:
-                self._loop.run_until_complete(self._client.close())
+                loop.run_until_complete(client.close())
             except Exception:  # noqa: BLE001 - best-effort on teardown
                 logger.warning("close() raised during teardown", exc_info=True)
             finally:
-                self._loop.close()
-                self._client = None
-                self._loop = None
+                _close_loop(loop)
 
     # ------------------------------------------------------------
     # 基本 API
@@ -329,10 +430,12 @@ class E2EAutomationClient:
         params: dict[str, Any] | None = None,
         *,
         instance: str | None = None,
+        timeout_s: float | None = None,
     ) -> Any:
         """Worker コマンドを 1 つ呼ぶ同期ラッパ。
 
         戻り値は Worker 側 handler の result をそのまま返す（dict/list/str/None）。
+        ``success: false`` の dict も例外にしない（便利メソッドは例外にする）。
         `RequestError` / `TimeoutError` 等の例外は素通しするので、pytest の
         `assert`・`pytest.raises` でそのまま拾える。
 
@@ -341,17 +444,22 @@ class E2EAutomationClient:
         1. 明示的に渡された ``instance`` 引数（per-call override）
         2. ``use_instance(...)`` で設定した sticky な default
         3. ``None``（Hub の default routing に委ねる）
+
+        ``timeout_s`` は QGIS の応答を待つ秒数（省くと 30 秒）。過ぎると
+        ``RequestError``（``instance_timeout``）になり、処理は QGIS で続いている
+        かもしれない。QGIS の GUI が 5 分ほど塞がると、Hub が接続を切る。
         """
         client, loop = self._require_connected()
         effective_instance = instance if instance is not None else self._default_instance
         recorder = self._recorder
         actual_params = params or {}
+        options: dict[str, Any] = {"instance": effective_instance}
+        if timeout_s is not None:
+            options["timeout_ms"] = max(1, int(timeout_s * 1000))
         # recorder が無い、または per-action screenshot 取得中の再帰呼び出しなら
         # 記録なしの素通しパス（既存 sync API と完全互換）。
         if recorder is None or self._capture_in_progress:
-            return loop.run_until_complete(
-                client.call(command, actual_params, instance=effective_instance)
-            )
+            return loop.run_until_complete(client.call(command, actual_params, **options))
 
         # B5a: recorder attached の場合は所要時間と error を timeline に記録する。
         # `loop.run_until_complete` の周りを wrap するだけ（call 自体の semantics は不変）。
@@ -359,12 +467,14 @@ class E2EAutomationClient:
         # 紐付ける（``recorder.screenshot_dir`` が設定されている場合のみ）。
         start = time.monotonic()
         try:
-            result = loop.run_until_complete(
-                client.call(command, actual_params, instance=effective_instance)
-            )
+            result = loop.run_until_complete(client.call(command, actual_params, **options))
         except BaseException as exc:
             duration_ms = (time.monotonic() - start) * 1000.0
-            ss_path = self._capture_action_screenshot_safe(recorder, command=command)
+            ss_path = (
+                self._capture_action_screenshot_safe(recorder, command=command)
+                if _may_still_answer(exc)
+                else None
+            )
             recorder.record(
                 command=command,
                 params=actual_params,
@@ -419,6 +529,10 @@ class E2EAutomationClient:
         self._capture_in_progress = True
         try:
             self.screenshot(output_path=str(out_path))
+        except QgisCommandError as e:
+            # ようこそ画面が出ているあいだなど。操作のたびに起きるので、警告にしない
+            logger.debug("no per-action screenshot: command=%s: %s", command, e)
+            return None
         except Exception:  # noqa: BLE001 - capture failure must not mask test outcome
             logger.warning(
                 "per-action screenshot failed: command=%s path=%s",
@@ -525,8 +639,12 @@ class E2EAutomationClient:
     # ------------------------------------------------------------
 
     def list_layers(self, *, instance: str | None = None) -> Any:
-        """`qgis_list_layers` を呼ぶ。戻り値は Worker 側 handler 形式に依存。"""
-        return self.call("qgis_list_layers", {}, instance=instance)
+        """`qgis_list_layers` を呼ぶ。戻り値は Worker 側 handler 形式に依存。
+
+        Raises:
+            QgisCommandError: 一覧を作れなかった。
+        """
+        return _checked("qgis_list_layers", self.call("qgis_list_layers", {}, instance=instance))
 
     def wait_for_worker(
         self,
@@ -673,7 +791,9 @@ class E2EAutomationClient:
             + repr([(i.label, i.state, i.project) for i in seen])
         )
 
-    def execute_python(self, code: str, *, instance: str | None = None) -> Any:
+    def execute_python(
+        self, code: str, *, instance: str | None = None, timeout_s: float | None = None
+    ) -> Any:
         """`qgis_execute_python` を呼び、コードが捕捉した **値** を返す。
 
         値を返したいときは Worker 側コードで **``_result`` に代入** する（明示
@@ -698,6 +818,7 @@ class E2EAutomationClient:
         Args:
             code: 実行する Python コード。値は ``_result`` に代入する。
             instance: 対象 instance selector（未指定は sticky / Hub default）。
+            timeout_s: 終わるのを待つ秒数（省くと 30 秒。:meth:`call` と同じ）。
 
         Returns:
             ``_result`` の値（JSON 直列化可能な型）。未代入なら ``None``。
@@ -707,13 +828,17 @@ class E2EAutomationClient:
             NonSerializableResultError: ``_result`` が JSON 直列化不可。
             ConfirmationRequiredError: confirm が必要（信頼モード未設定）。
         """
-        result = self.call("qgis_execute_python", {"code": code}, instance=instance)
+        result = self.call(
+            "qgis_execute_python", {"code": code}, instance=instance, timeout_s=timeout_s
+        )
         _raise_for_execute_result(result)
         if isinstance(result, dict) and result.get("result_serializable") is False:
             raise NonSerializableResultError(result.get("result_type"), result.get("result_repr"))
         return result.get("result") if isinstance(result, dict) else result
 
-    def execute_python_detailed(self, code: str, *, instance: str | None = None) -> ExecResult:
+    def execute_python_detailed(
+        self, code: str, *, instance: str | None = None, timeout_s: float | None = None
+    ) -> ExecResult:
         """`qgis_execute_python` を呼び、:class:`ExecResult` を返す（inspection 用）。
 
         :meth:`execute_python` と違い **コード失敗でも raise しない**。``.success`` /
@@ -722,9 +847,12 @@ class E2EAutomationClient:
 
         stdout が欲しい、成否を分岐したい、非直列化を許容して repr を見たい、等の
         ケース向け。接続断などプロトコル層の例外（``RequestError`` 等）はそのまま
-        伝播する（コードの実行結果とは別レイヤのため）。
+        伝播する（コードの実行結果とは別レイヤのため）。``timeout_s`` は
+        :meth:`call` と同じ。
         """
-        result = self.call("qgis_execute_python", {"code": code}, instance=instance)
+        result = self.call(
+            "qgis_execute_python", {"code": code}, instance=instance, timeout_s=timeout_s
+        )
         return ExecResult.from_payload(result)
 
     def snapshot_ui(
@@ -734,9 +862,11 @@ class E2EAutomationClient:
         include_invisible: bool = False,
         include_main_window: bool = False,
         instance: str | None = None,
+        timeout_s: float | None = None,
     ) -> dict[str, Any]:
         """`qgis_snapshot_ui` を呼ぶ。戻り値は `ui_tools.snapshot_ui` のスキーマ
         （`active_modal` / `visible_dialogs` / `active_window` / `main_window`）。
+        ``timeout_s`` は :meth:`call` と同じ。
         """
         return self.call(
             "qgis_snapshot_ui",
@@ -746,6 +876,7 @@ class E2EAutomationClient:
                 "include_main_window": include_main_window,
             },
             instance=instance,
+            timeout_s=timeout_s,
         )
 
     def click_widget(
@@ -837,11 +968,13 @@ class E2EAutomationClient:
         *,
         role: str | int = "display",
         instance: str | None = None,
+        timeout_s: float | None = None,
     ) -> dict[str, Any]:
         """表・ツリー・リストの 1 つのセルを読む（``qgis_read_rows`` の ``cell``）。
 
         ``cell`` の形は :meth:`click_widget` と同じ。``role="check"`` でチェックの状態
         （``"checked"`` / ``"unchecked"`` / ``"partial"``、チェックの無いセルは None）。
+        ``timeout_s`` は :meth:`call` と同じ。
 
         Returns:
             ``{"cell": {"row", "column", "path"}, "value": 値}``。
@@ -850,7 +983,7 @@ class E2EAutomationClient:
             WidgetOperationError: 読めなかった（見つからない・行が無いなど）。
         """
         params = {"selector": selector, "cell": cell, "role": role}
-        result = self.call("qgis_read_rows", params, instance=instance)
+        result = self.call("qgis_read_rows", params, instance=instance, timeout_s=timeout_s)
         _raise_for_widget_result("qgis_read_rows", result)
         return result
 
@@ -1036,16 +1169,23 @@ class E2EAutomationClient:
         ``height`` は保存した画像の実サイズ。画像を比べるなら `render_map()`
         を使う。`None` の引数は省略して送る。まだ何も描いていないキャンバスは
         背景色だけの画像になる。ようこそ画面が出ているあいだ（プロジェクトも
-        レイヤも開いていない）は失敗が返る。
+        レイヤも開いていない）は撮れない。`output_path` は ``.png``。相対パスは
+        pytest の作業フォルダから数え、既にあるファイルは上書きする。
+
+        地図が描き終わるまで最大 10 秒待つ。終わらなければ途中の画像を保存し、戻り値の
+        ``complete`` が False になり、``warning`` が付く。
+
+        Raises:
+            QgisCommandError: 撮れなかった、または保存できなかった。
         """
-        params: dict[str, Any] = {}
+        params: dict[str, Any] = {"overwrite": True}
         if output_path is not None:
-            params["output_path"] = output_path
+            params["output_path"] = _absolute_path(output_path)
         if width is not None:
             params["width"] = width
         if height is not None:
             params["height"] = height
-        return self.call("qgis_screenshot", params, instance=instance)
+        return _checked("qgis_screenshot", self.call("qgis_screenshot", params, instance=instance))
 
     def render_map(
         self,
@@ -1062,6 +1202,7 @@ class E2EAutomationClient:
         draw_labels: bool = True,
         draw_selection: bool = True,
         instance: str | None = None,
+        timeout_s: float | None = None,
     ) -> dict[str, Any]:
         """`qgis_render_map` を呼ぶ：条件を固定して地図を PNG に描画する。
 
@@ -1071,16 +1212,25 @@ class E2EAutomationClient:
         範囲は戻り値の ``extent`` に入る。`None` の引数は送らない（Worker 側の
         既定：キャンバスの範囲・CRS・表示中レイヤ、800 x 600、96 dpi）。
 
-        戻り値の ``render_errors`` にはレイヤごとの描画エラーが入る。画像だけ
-        比べていると見逃すので、空であることも確かめるとよい。
+        戻り値の ``render_errors`` にはレイヤごとの描画エラー、``skipped_layers`` には
+        描かれなかったレイヤと理由（壊れている・縮尺の範囲外 など）が入る。画像だけ
+        比べていると見逃すので、どちらも空であることを確かめるとよい。
+
+        `output_path` は ``.png``。相対パスは pytest の作業フォルダから数え、既にある
+        ファイルは上書きする。描くのに 30 秒を超えそうなら ``timeout_s`` を延ばす
+        （:meth:`call` と同じ）。
+
+        Raises:
+            QgisCommandError: 描けなかった（知らない CRS など）、または保存できなかった。
         """
         params: dict[str, Any] = {
             "antialiasing": antialiasing,
             "draw_labels": draw_labels,
             "draw_selection": draw_selection,
+            "overwrite": True,
         }
         optional = {
-            "output_path": output_path,
+            "output_path": None if output_path is None else _absolute_path(output_path),
             "extent": list(extent) if extent is not None else None,
             "crs": crs,
             "width": width,
@@ -1090,11 +1240,20 @@ class E2EAutomationClient:
             "background_color": background_color,
         }
         params.update({k: v for k, v in optional.items() if v is not None})
-        return self.call("qgis_render_map", params, instance=instance)
+        return _checked(
+            "qgis_render_map",
+            self.call("qgis_render_map", params, instance=instance, timeout_s=timeout_s),
+        )
 
     def get_canvas_extent(self, *, instance: str | None = None) -> dict[str, Any]:
-        """`qgis_get_canvas_extent` を呼ぶ。"""
-        return self.call("qgis_get_canvas_extent", {}, instance=instance)
+        """`qgis_get_canvas_extent` を呼ぶ。
+
+        Raises:
+            QgisCommandError: 読めなかった（キャンバスが無い、など）。
+        """
+        return _checked(
+            "qgis_get_canvas_extent", self.call("qgis_get_canvas_extent", {}, instance=instance)
+        )
 
     def set_canvas_extent(
         self,
@@ -1106,12 +1265,21 @@ class E2EAutomationClient:
         wait: bool = True,
         instance: str | None = None,
     ) -> dict[str, Any]:
-        """`qgis_set_canvas_extent` を呼ぶ。``wait`` は `click_widget` と同じ（#21）。"""
-        return self.call(
+        """`qgis_set_canvas_extent` を呼ぶ。``wait`` は `click_widget` と同じ（#21）。
+
+        座標は地図の CRS（結果の ``crs``）。結果の ``extent`` は変えたあとに読み直した
+        範囲（キャンバスの縦横比に合わせて広がる。``wait=False`` では無い）、
+        ``requested_extent`` は頼んだ範囲。
+
+        Raises:
+            QgisCommandError: 変えられなかった（キャンバスが無い、など）。
+        """
+        result = self.call(
             "qgis_set_canvas_extent",
             _with_wait({"xmin": xmin, "ymin": ymin, "xmax": xmax, "ymax": ymax}, wait),
             instance=instance,
         )
+        return _checked("qgis_set_canvas_extent", result)
 
     def get_selected_features(
         self,
@@ -1120,12 +1288,17 @@ class E2EAutomationClient:
         limit: int = 100,
         instance: str | None = None,
     ) -> dict[str, Any]:
-        """`qgis_get_selected_features` を呼ぶ。"""
-        return self.call(
+        """`qgis_get_selected_features` を呼ぶ。
+
+        Raises:
+            QgisCommandError: レイヤが無い、ベクタレイヤでない、など。
+        """
+        result = self.call(
             "qgis_get_selected_features",
             {"layer_name": layer_name, "limit": limit},
             instance=instance,
         )
+        return _checked("qgis_get_selected_features", result)
 
     # ------------------------------------------------------------
     # test.* namespace（ADR-0002 Roadmap "Worker test handler 追加"）
@@ -1145,11 +1318,17 @@ class E2EAutomationClient:
         Returns:
             ``{spy_id, matched, diagnostics}``。``matched=False`` のときは widget
             解決に失敗（``diagnostics`` に reason / candidates）、``spy_id=-1``。
+
+        Raises:
+            QgisCommandError: selector の書き間違い（``invalid_selector``）。
         """
         params: dict[str, Any] = {"selector": selector, "signal": signal_name}
         if max_emissions is not None:
             params["max_emissions"] = int(max_emissions)
-        return self.call("test.signal_spy_start", params, instance=instance)
+        return _checked(
+            "test.signal_spy_start",
+            self.call("test.signal_spy_start", params, instance=instance),
+        )
 
     def signal_spy_get_emissions(
         self,
@@ -1160,13 +1339,19 @@ class E2EAutomationClient:
     ) -> dict[str, Any]:
         """``test.signal_spy_get_emissions``: 蓄積された emissions を取得。
 
-        ``since_index`` で前回照会以降の差分のみを取れる（Returns ``next_index``）。
+        ``since_index`` に前回の ``next_index`` を渡すと、それ以降の差分のみを取れる。
+        ``count`` は発火の回数で、``max_emissions`` を超えて捨てた分（``dropped``）も入る。
+
+        Raises:
+            QgisCommandError: その spy が無い（``spy_not_found``。止めた、または widget が
+                見つからず始まっていない）。
         """
-        return self.call(
+        result = self.call(
             "test.signal_spy_get_emissions",
             {"spy_id": int(spy_id), "since_index": int(since_index)},
             instance=instance,
         )
+        return _found_spy("test.signal_spy_get_emissions", spy_id, result)
 
     def signal_spy_count(
         self,
@@ -1174,13 +1359,17 @@ class E2EAutomationClient:
         *,
         instance: str | None = None,
     ) -> int:
-        """``test.signal_spy_count``: emissions 件数だけを軽量に取得する。"""
+        """``test.signal_spy_count``: 発火の回数だけを軽量に取得する（捨てた分も入る）。
+
+        Raises:
+            QgisCommandError: その spy が無い（:meth:`signal_spy_get_emissions` と同じ）。
+        """
         result = self.call(
             "test.signal_spy_count",
             {"spy_id": int(spy_id)},
             instance=instance,
         )
-        return int(result.get("count", 0)) if isinstance(result, dict) else 0
+        return int(_found_spy("test.signal_spy_count", spy_id, result)["count"])
 
     def signal_spy_stop(
         self,
@@ -1214,8 +1403,12 @@ class E2EAutomationClient:
             ``{fired, args, timed_out, matched, diagnostics?}``。``matched=False``
             なら widget 解決失敗、``timed_out=True`` なら timeout、``fired=True``
             なら captured ``args`` が JSON safe なリストで入る。
+
+        Raises:
+            QgisCommandError: selector の書き間違い（``invalid_selector``）。
         """
-        return self.call(
+        # QGIS の中で timeout_ms だけ待つので、応答はそれに、ふつうの呼び出しの分を足して待つ
+        result = self.call(
             "test.wait_for_signal",
             {
                 "selector": selector,
@@ -1223,7 +1416,9 @@ class E2EAutomationClient:
                 "timeout_ms": int(timeout_ms),
             },
             instance=instance,
+            timeout_s=int(timeout_ms) / 1000 + DEFAULT_REQUEST_TIMEOUT_SECONDS,
         )
+        return _checked("test.wait_for_signal", result)
 
     def get_recent_exceptions(
         self,
@@ -1312,16 +1507,25 @@ class E2EAutomationClient:
 
         ``wait`` は `click_widget` と同じ（#21）。``wait=False`` では
         ``selected_count`` は返らない。
+
+        Raises:
+            QgisCommandError: レイヤが無い、ベクタレイヤでない、など。
         """
-        return self.call(
+        result = self.call(
             "qgis_select_features",
             _with_wait({"layer_name": layer_name, "expression": expression}, wait),
             instance=instance,
         )
+        return _checked("qgis_select_features", result)
 
     def get_layer_info(self, layer_name: str, *, instance: str | None = None) -> dict[str, Any]:
-        """`qgis_get_layer_info` を呼ぶ。"""
-        return self.call("qgis_get_layer_info", {"layer_name": layer_name}, instance=instance)
+        """`qgis_get_layer_info` を呼ぶ。
+
+        Raises:
+            QgisCommandError: レイヤが無い、など。
+        """
+        result = self.call("qgis_get_layer_info", {"layer_name": layer_name}, instance=instance)
+        return _checked("qgis_get_layer_info", result)
 
     # ------------------------------------------------------------
     # 確認に答える handler（#40）
@@ -1385,8 +1589,9 @@ class E2EAutomationClient:
 
         登録されていれば True（``once`` で使い切っていれば False）。
         """
-        self._dialog_handlers.pop((self._resolve_instance(instance), name), None)
         result = self.call("qgis_unregister_dialog_handler", {"name": name}, instance=instance)
+        # 応答が無かったら記録を残す（QGIS に残っている。テストの終わりにもう一度外す）
+        self._dialog_handlers.pop((self._resolve_instance(instance), name), None)
         return isinstance(result, dict) and result.get("success") is True
 
     def list_dialog_handlers(self, *, instance: str | None = None) -> list[dict[str, Any]]:
@@ -1428,24 +1633,46 @@ class E2EAutomationClient:
                     stacklevel=3,
                 )
 
-    def _release_dialog_handlers(self) -> list[_DialogHandlerEntry]:
+    def _release_dialog_handlers(self, *, kept_only: bool = False) -> list[_DialogHandlerEntry]:
         """テストで登録した handler を外し、使われずに残っていた ``once`` の handler を返す。
 
-        ``qgis`` fixture の後片付けから呼ぶ。外せなかった（QGIS が落ちたなど）ものは
-        記録だけ捨てる。
+        ``qgis`` fixture の後片付けから呼ぶ。QGIS が応答せず外せなかったものは記録に残す
+        （忘れると、回復した QGIS で次のテストの確認に答える）。``kept_only`` は、その
+        残したものだけを外し直す。QGIS がもう居なければ、記録だけ捨てる。
         """
+        from pytest_qgis_puppeteer.spawn import was_stopped
+
         unused: list[_DialogHandlerEntry] = []
-        entries = list(self._dialog_handlers.values())
-        self._dialog_handlers.clear()
-        for entry in entries:
+        not_answering: set[str | None] = set()
+        for key, entry in list(self._dialog_handlers.items()):
+            if kept_only and not entry.kept:
+                continue
+            if entry.instance is not None and was_stopped(entry.instance):
+                del self._dialog_handlers[key]
+                continue
+            if entry.instance in not_answering:
+                self._dialog_handlers[key] = replace(entry, kept=True)
+                continue
             try:
                 found = self.unregister_dialog_handler(entry.name, instance=entry.instance)
-            except Exception:  # noqa: BLE001 - 後片付け。QGIS がもう居ないこともある
+            except Exception as exc:  # noqa: BLE001 - 後片付け。QGIS がもう居ないこともある
                 logger.warning("could not unregister dialog handler %r", entry.name, exc_info=True)
+                code = error_code_value(exc.code) if isinstance(exc, RequestError) else None
+                if code == "instance_not_found":
+                    del self._dialog_handlers[key]
+                else:
+                    self._dialog_handlers[key] = replace(entry, kept=True)
+                    not_answering.add(entry.instance)
                 continue
-            if found and entry.once:
+            # 宛先を決めずに登録したものは、外すときの宛先と違う名前で記録していることがある
+            self._dialog_handlers.pop(key, None)
+            if found and entry.once and not entry.kept:
                 unused.append(entry)
         return unused
+
+    def _kept_dialog_handlers(self) -> set[str | None]:
+        """外せなかった handler が残っている QGIS。"""
+        return {entry.instance for entry in self._dialog_handlers.values() if entry.kept}
 
     def _resolve_instance(self, instance: str | None) -> str | None:
         return instance if instance is not None else self._default_instance
@@ -1456,6 +1683,7 @@ class E2EAutomationClient:
         *,
         operation: str | None = None,
         instance: str | None = None,
+        timeout_s: float | None = None,
     ) -> dict[str, Any]:
         """`qgis_check_actionability` を呼ぶ。
 
@@ -1463,12 +1691,19 @@ class E2EAutomationClient:
         `{exists, visible, enabled, not_covered, editable, actionable, widget, diagnostics}`。
         ``actionable`` は ``operation``（``"click"`` / ``"fill"`` / ``"set_value"`` など。
         省くと ``"click"``）を Worker が操作の直前に確かめるのと同じ条件で決める。
-        通常はこれを直接呼ばず `Locator` 経由で auto-wait する。
+        通常はこれを直接呼ばず `Locator` 経由で auto-wait する。``timeout_s`` は
+        :meth:`call` と同じ。
+
+        Raises:
+            QgisCommandError: selector の書き間違い（``error`` が ``"invalid_selector"``）。
         """
         params: dict[str, Any] = {"selector": selector}
         if operation is not None:
             params["operation"] = operation
-        return self.call("qgis_check_actionability", params, instance=instance)
+        return _checked(
+            "qgis_check_actionability",
+            self.call("qgis_check_actionability", params, instance=instance, timeout_s=timeout_s),
+        )
 
     def canvas_mouse(
         self,
@@ -1785,7 +2020,8 @@ class E2EAutomationClient:
                     f"class={modal.get('class')!r}",
                     modal=modal,
                 )
-            result = self.list_layers(instance=instance)
+            # 読み込みの途中の失敗は待つので、例外にしない call() を使う
+            result = self.call("qgis_list_layers", {}, instance=instance)
             layers = result.get("layers", []) if isinstance(result, dict) else []
             if layers:
                 logger.info("Project loaded: %d layers available", len(layers))

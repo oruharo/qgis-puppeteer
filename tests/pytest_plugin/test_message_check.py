@@ -137,6 +137,7 @@ class _Item:
         self.fixturenames = ["automation_client"]
         self.funcargs = {"automation_client": client}
         self._markers = list(markers)
+        self.stash = pytest.Stash()
 
     def iter_markers(self, name: str) -> Iterator[_Marker]:
         return iter(self._markers if name == "qgis_allow_message" else [])
@@ -159,6 +160,10 @@ class _Report:
     @property
     def failed(self) -> bool:
         return self.outcome == "failed"
+
+    @property
+    def skipped(self) -> bool:
+        return self.outcome == "skipped"
 
 
 class _Outcome:
@@ -242,7 +247,8 @@ class TestMakereport:
         """重さの順位（success < warning 等）は Worker 側。hook は指定どおりに渡す。"""
         client = _Client()
         _makereport(_Item({"qgis_fail_on_message_level": "info"}, client), _Report())
-        assert client.asked_levels == ["info"]
+        # 軽いメッセージにあふれた警告は、重さを付けて聞かないと返らない
+        assert client.asked_levels == ["info", "warning"]
 
     def test_exceptions_and_messages_together(self, dumped: list[Any]) -> None:
         """例外で fail に格上げされた後、メッセージはセクションに足される。"""
@@ -415,10 +421,10 @@ class TestCaptureStartupMessages:
         client = _StartupClient([INFO])
         assert self._capture(config, client) == [INFO]
         assert self._capture(config, client) == [INFO]
-        assert client.instances == [None]  # 2 回目は読まない
+        assert client.instances == [None, None]  # 全部と、別に取ってある警告。2 回目は読まない
         assert client.unrecorded_calls == 1
         self._capture(config, client, key="w-2")  # 起こし直した QGIS は別
-        assert client.instances == [None, None]
+        assert client.instances == [None] * 4
 
     def test_problems_are_kept_for_the_summary_when_the_check_is_on(self) -> None:
         config = _Config(

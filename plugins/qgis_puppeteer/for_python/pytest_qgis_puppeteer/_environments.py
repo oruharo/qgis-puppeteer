@@ -123,13 +123,14 @@ def load_environments(toml_path: Path) -> EnvironmentsConfig:
     形式は ADR-0003 §"環境定義（environments.toml）" を参照。
 
     Raises:
-        ValueError: TOML の構造が不正、env 名重複、``strategy="named"`` で
+        ValueError: TOML の構造が不正、知らないキー、env 名重複、``strategy="named"`` で
             ``default_name`` 未指定 等。
     """
     raw = tomllib.loads(toml_path.read_text(encoding="utf-8"))
     raw_envs = raw.get("environments")
     if not isinstance(raw_envs, list) or not raw_envs:
         raise ValueError(f"{toml_path}: '[[environments]]' table is missing or empty")
+    _reject_unknown_keys(raw, _TOP_LEVEL_KEYS, where="the top level", toml_path=toml_path)
 
     parsed: list[EnvironmentSpec] = []
     seen_names: dict[str, EnvironmentSpec] = {}
@@ -141,6 +142,9 @@ def load_environments(toml_path: Path) -> EnvironmentsConfig:
             raise ValueError(f"{toml_path}: environments[{i}].name must be a non-empty string")
         if name in seen_names:
             raise ValueError(f"{toml_path}: duplicate environment name {name!r}")
+        _reject_unknown_keys(
+            item, _ENVIRONMENT_KEYS, where=f"environments[{i}] ({name!r})", toml_path=toml_path
+        )
 
         # ADR-0003 Phase 4 §"`extends` による env 継承": forward reference 禁止
         # （topological order を強制する）。base が同 toml の前方に出ているはず。
@@ -179,6 +183,33 @@ def load_environments(toml_path: Path) -> EnvironmentsConfig:
             )
 
     return EnvironmentsConfig(environments=tuple(parsed), default=default)
+
+
+# environments.toml で使えるキー
+_TOP_LEVEL_KEYS: tuple[str, ...] = ("environments", "default_environment")
+_ENVIRONMENT_KEYS: tuple[str, ...] = (
+    "name",
+    "description",
+    "extends",
+    "qgis_bin",
+    "qgis_args",
+    "qgis_command",
+    "qgis_python",
+    "env",
+)
+_DEFAULT_KEYS: tuple[str, ...] = ("strategy", "default_name")
+
+
+def _reject_unknown_keys(
+    table: Mapping[str, Any], allowed: Sequence[str], *, where: str, toml_path: Path
+) -> None:
+    """知らないキーは ``ValueError``（黙って捨てると、書いた設定が効かないまま回る）。"""
+    unknown = [key for key in table if key not in allowed]
+    if unknown:
+        raise ValueError(
+            f"{toml_path}: unknown key(s) in {where}: {', '.join(map(repr, unknown))} "
+            f"(allowed: {', '.join(allowed)})"
+        )
 
 
 def _parse_environment_spec(
@@ -287,6 +318,7 @@ def _parse_default_environment(raw: Any, *, toml_path: Path) -> DefaultEnvironme
         return DefaultEnvironmentConfig()
     if not isinstance(raw, dict):
         raise ValueError(f"{toml_path}: [default_environment] must be a table")
+    _reject_unknown_keys(raw, _DEFAULT_KEYS, where="[default_environment]", toml_path=toml_path)
     strategy = raw.get("strategy", "named")
     if strategy not in ("named", "fail"):
         raise ValueError(
@@ -388,6 +420,35 @@ def _qgis_env_marker_names(item: pytest.Item) -> tuple[str, ...]:
     return tuple(names)
 
 
+def check_env_markers(items: Sequence[pytest.Item], config: EnvironmentsConfig) -> None:
+    """``qgis_env`` の印が、定義してある env の名前だけを挙げているか確かめる。
+
+    書き間違えた印のテストは、どの env でも選ばれずに黙って抜けるので、回す前に止める。
+
+    Raises:
+        pytest.UsageError: 名前が文字列でない、定義に無い、キーワードで渡している
+    """
+    available = [env.name for env in config.environments]
+    bad: list[str] = []
+    for item in items:
+        for marker in item.iter_markers(name="qgis_env"):
+            wrong = [repr(arg) for arg in marker.args if arg not in available]
+            wrong += [f"{key}={value!r}" for key, value in marker.kwargs.items()]
+            if not marker.args and not wrong:
+                wrong.append("no environment name")
+            if wrong:
+                bad.append(f"  {item.nodeid}: {', '.join(wrong)}")
+    if bad:
+        more = "" if len(bad) <= 5 else f"\n  (and {len(bad) - 5} more)"
+        raise pytest.UsageError(
+            "@pytest.mark.qgis_env takes the names of environments in environments.toml, "
+            f'as strings: qgis_env("{available[0]}"). Not valid:\n'
+            + "\n".join(bad[:5])
+            + more
+            + f"\navailable: {', '.join(available)}"
+        )
+
+
 def find_unmarked_items(items: Sequence[pytest.Item]) -> list[pytest.Item]:
     """marker `qgis_env` を持たない item の list（``strategy="fail"`` での error 表示用）。"""
     return [item for item in items if not _qgis_env_marker_names(item)]
@@ -471,15 +532,13 @@ def parse_env_arg(cli_value: str | None) -> tuple[EnvArgMode, tuple[str, ...]]:
 # pytest 標準 exit code（参考用、ADR-0003 §exit code 集約ルール）
 _PYTEST_EXIT_OK = 0
 _PYTEST_EXIT_TESTSFAILED = 1
-_PYTEST_EXIT_INTERRUPTED = 2
-_PYTEST_EXIT_INTERNALERROR = 3
-_PYTEST_EXIT_USAGEERROR = 4
 _PYTEST_EXIT_NOTESTSCOLLECTED = 5
 
-_HARD_EXIT_CODES: tuple[int, ...] = (
-    _PYTEST_EXIT_INTERRUPTED,
-    _PYTEST_EXIT_INTERNALERROR,
-    _PYTEST_EXIT_USAGEERROR,
+# テストを最後まで回した終了コード。これ以外は途中で止まったとみなす（hard error）
+_COMPLETED_EXIT_CODES: tuple[int, ...] = (
+    _PYTEST_EXIT_OK,
+    _PYTEST_EXIT_TESTSFAILED,
+    _PYTEST_EXIT_NOTESTSCOLLECTED,
 )
 
 
@@ -493,7 +552,8 @@ def aggregate_exit_codes(
     Rules（ADR-0003 §"`--env=all` の exit code 集約ルール"）:
 
     - 全 env が 0 → 0
-    - いずれかが 2 / 3 / 4（hard error）→ そのまま伝播
+    - いずれかが 0 / 1 / 5 以外（hard error）→ そのまま伝播。pytest の 2 / 3 / 4 の
+      ほか、``pytest.exit(returncode=10)`` やプラグインの決めた終了コードも入る
     - いずれかが 1 → 1
     - ある env だけが 5（no tests collected）→ 吸収して 0 扱い
     - **全 env** が 5 → 5（CI green 誤検知を防ぐガード）
@@ -510,7 +570,7 @@ def aggregate_exit_codes(
     codes = [int(rc) for _, rc in results]
     # hard error は最初に伝播
     for c in codes:
-        if c in _HARD_EXIT_CODES:
+        if is_hard_exit_code(c):
             return c
     # 全 5
     if all(c == _PYTEST_EXIT_NOTESTSCOLLECTED for c in codes):
@@ -527,7 +587,20 @@ def aggregate_exit_codes(
 
 def is_hard_exit_code(code: int) -> bool:
     """``code`` が ADR-0003 で「hard error」扱いなら True（呼び出し側で break するため）。"""
-    return int(code) in _HARD_EXIT_CODES
+    return int(code) not in _COMPLETED_EXIT_CODES
+
+
+def parent_allows_children(code: int, *, continue_on_collection_errors: bool) -> bool:
+    """親の終了コードが ``code`` のとき、env ごとの子を回してよいか。
+
+    親はテストを 1 件も回さないので、正常なら 0 か 5。ほかは、止められた・collection で
+    失敗したなど、子を回す前に終わっている。``--continue-on-collection-errors`` の
+    collection の失敗（1）だけは、頼まれたとおり子へ進む（子も同じ失敗で 1 になる）。
+    """
+    code = int(code)
+    if code == _PYTEST_EXIT_TESTSFAILED:
+        return continue_on_collection_errors
+    return code in (_PYTEST_EXIT_OK, _PYTEST_EXIT_NOTESTSCOLLECTED)
 
 
 def strip_env_args(argv: Sequence[str]) -> list[str]:
@@ -594,12 +667,14 @@ __all__ = [
     "EnvironmentSpec",
     "EnvironmentsConfig",
     "aggregate_exit_codes",
+    "check_env_markers",
     "filter_items_by_env_marker",
     "find_environments_toml",
     "find_unmarked_items",
     "inject_maxfail",
     "is_hard_exit_code",
     "load_environments",
+    "parent_allows_children",
     "parse_env_arg",
     "resolve_active_env",
     "resolve_qgis_setting",

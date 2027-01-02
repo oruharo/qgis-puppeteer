@@ -337,8 +337,8 @@ def test_a_test_that_failed_gets_a_warning_not_a_second_error(pytester: pytest.P
     result.stdout.fnmatch_lines(["*QgisLeftoverWarning*", "*modal left open*Delete?*"])
 
 
-def test_an_unreadable_state_warns_once(pytester: pytest.Pytester) -> None:
-    """読めないのに黙って緑にしない。ただし毎テストは出さない。"""
+def test_an_unreadable_state_is_reported_for_every_test(pytester: pytest.Pytester) -> None:
+    """読めないのに黙って緑にしない。同じ理由のものは、pytest が 1 つにまとめて出す。"""
     result = _run(
         pytester,
         "qgis_leftover_fail = dialogs\n",
@@ -354,8 +354,9 @@ def test_an_unreadable_state_warns_once(pytester: pytest.Pytester) -> None:
             pass
         """,
     )
-    result.assert_outcomes(passed=2, warnings=1)  # 2 本目はログだけ
-    assert "leftover checks are not running" in result.stdout.str()
+    result.assert_outcomes(passed=2, warnings=2)
+    result.stdout.fnmatch_lines(["*::test_a", "*::test_b"])
+    assert result.stdout.str().count("could not read the QGIS state before the test") == 1
 
 
 def test_a_teardown_failure_without_qgis_does_not_ask_for_a_restart(

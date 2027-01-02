@@ -40,16 +40,23 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 # 1 行の形と直列化は MCP gateway の操作記録と共有する（qgis_puppeteer.action_log）
-from qgis_puppeteer.action_log import ActionRecord, redact_secret_value
+from qgis_puppeteer.action_log import (
+    ActionRecord,
+    _reports_masked,
+    redact_echoes,
+    redact_secret_value,
+)
 from qgis_puppeteer.action_log import format_error as _format_error
 from qgis_puppeteer.action_log import now_iso as _now_iso
 from qgis_puppeteer.action_log import safe_jsonify as _safe_jsonify
+
+from pytest_qgis_puppeteer._report_secrets import Secrets, hidden_values
 
 logger = logging.getLogger("pytest_qgis_puppeteer._action_recorder")
 
@@ -70,6 +77,10 @@ class ActionRecorder:
         self._max_actions = max(1, int(max_actions))
         self._actions: list[ActionRecord] = []
         self._lock = threading.Lock()
+        # 伏せて記録した値。テストの報告（トレースバック）からも消すために覚える
+        self._hidden = Secrets()
+        # パスワード欄だと分かった部品の selector
+        self._password_fields: list[Any] = []
         # step stack は thread-local。pytest test は main thread で動くのが通常だが、
         # ユーザコードが thread を立てても step を継承しない方が事故が少ない
         # （別 thread の step name が混ざるよりは、明示的に step を引き渡す方が安全）。
@@ -191,13 +202,24 @@ class ActionRecorder:
         outcome = result
         if error is not None:
             outcome = {"error": {"details": getattr(error, "details", None)}}
+        redacted = redact_secret_value(params, outcome)
+        hidden = hidden_values(params, outcome)
+        selector = params.get("selector") if isinstance(params, dict) else None
+        if selector is not None and _reports_masked(outcome):
+            self._password_fields.append(selector)
+        elif selector is not None and selector in self._password_fields:
+            # 押せるかを見たときはパスワード欄だった。入れる途中の時間切れでも、そう扱う
+            hidden = Secrets(known=hidden.known | hidden.unsure)
+        failure = _format_error(error) if error is not None else None
         record = ActionRecord(
             ts=ts or _now_iso(),
             duration_ms=max(0.0, float(duration_ms)),
             command=str(command),
-            params=_safe_jsonify(redact_secret_value(params, outcome)),
-            result=_safe_jsonify(result) if error is None else None,
-            error=_format_error(error) if error is not None else None,
+            params=_safe_jsonify(redacted),
+            result=redact_echoes(_safe_jsonify(result), params, redacted)
+            if error is None
+            else None,
+            error=redact_echoes(failure, params, redacted),
             instance=str(instance) if instance is not None else None,
             step_path=tuple(self._stack()),
             screenshot_path=screenshot_path,
@@ -207,7 +229,13 @@ class ActionRecorder:
                 # drop-oldest。N=5000 なら test 末まで保つはずだが、保険として。
                 del self._actions[0]
             self._actions.append(record)
+            self._hidden.add(hidden)
         return record
+
+    def hidden_values(self) -> Secrets:
+        """このテストの記録で伏せた値（パスワード欄に入れたもの）。"""
+        with self._lock:
+            return Secrets(set(self._hidden.known), set(self._hidden.unsure))
 
     # ------------------------------------------------------------
     # 取得 / 永続化
@@ -227,6 +255,8 @@ class ActionRecorder:
         """
         with self._lock:
             self._actions.clear()
+            self._hidden = Secrets()
+            self._password_fields.clear()
 
     def reset_step_stack(self) -> None:
         """現 thread の step stack を強制クリア（debug / 緊急時用）。
@@ -238,8 +268,8 @@ class ActionRecorder:
         stack = self._stack()
         stack.clear()
 
-    def dump_jsonl(self, path: Path) -> None:
-        """記録を JSONL（1 行 1 record）で書き出す。
+    def dump_jsonl(self, path: Path, *, mask: Callable[[Any], Any] | None = None) -> None:
+        """記録を JSONL（1 行 1 record）で書き出す。``mask`` は書く値を通す関数。
 
         ファイル自体は parent dir を作って overwrite する。空 actions でも空 file を
         生成する（呼び出し側の「ファイルが存在する = 成功した dump」と分かりやすく）。
@@ -250,7 +280,8 @@ class ActionRecorder:
         with path.open("w", encoding="utf-8") as f:
             for rec in actions:
                 # ensure_ascii=False で日本語 step 名等もそのまま読める。
-                f.write(json.dumps(rec.to_dict(), ensure_ascii=False) + "\n")
+                record = rec.to_dict() if mask is None else mask(rec.to_dict())
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
 # ============================================================

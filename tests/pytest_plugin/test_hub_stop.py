@@ -77,8 +77,24 @@ class TestStopHub:
         closed = iter([False, True])
         monkeypatch.setattr(plugin, "_wait_port_closed", lambda port, timeout_s: next(closed))
         monkeypatch.setattr(plugin, "_listening_pid", lambda port: 17700)
-        plugin._stop_hub(_Proc(alive=False), hub_port=60150)  # type: ignore[arg-type]
+        plugin._stop_hub(_Proc(alive=False), hub_port=60150, hub_pid=17700)  # type: ignore[arg-type]
         assert runs == [[windows_tool_path("taskkill"), "/PID", "17700", "/T", "/F"]]
+
+    @pytest.mark.parametrize("hub_pid", [5555, None])
+    def test_another_program_on_the_port_is_left_alone(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        runs: list[list[str]],
+        caplog: pytest.LogCaptureFixture,
+        hub_pid: int | None,
+    ) -> None:
+        """Hub が先に落ち、ほかのプログラムが同じポートを使っている。"""
+        monkeypatch.setattr(plugin.sys, "platform", "win32")
+        monkeypatch.setattr(plugin, "_wait_port_closed", lambda port, timeout_s: False)
+        monkeypatch.setattr(plugin, "_listening_pid", lambda port: 17700)
+        plugin._stop_hub(_Proc(alive=False), hub_port=60150, hub_pid=hub_pid)  # type: ignore[arg-type]
+        assert runs == []
+        assert "another process (pid=17700" in caplog.text
 
     def test_warns_when_the_port_stays_open(
         self,

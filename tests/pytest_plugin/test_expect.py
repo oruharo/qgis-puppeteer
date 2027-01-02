@@ -37,7 +37,11 @@ class _FakeClient:
         return queue.pop(0)
 
     def check_actionability(
-        self, selector: dict[str, Any], *, instance: str | None = None
+        self,
+        selector: dict[str, Any],
+        *,
+        instance: str | None = None,
+        timeout_s: float | None = None,
     ) -> dict[str, Any]:
         self.calls.append(("qgis_check_actionability", {"selector": selector}, instance))
         return self._take("qgis_check_actionability")
@@ -49,6 +53,7 @@ class _FakeClient:
         include_invisible: bool = False,
         include_main_window: bool = False,
         instance: str | None = None,
+        timeout_s: float | None = None,
     ) -> dict[str, Any]:
         self.calls.append(
             ("qgis_snapshot_ui", {"include_main_window": include_main_window}, instance)
@@ -62,6 +67,7 @@ class _FakeClient:
         *,
         role: str | int = "display",
         instance: str | None = None,
+        timeout_s: float | None = None,
     ) -> dict[str, Any]:
         self.calls.append(
             ("qgis_read_rows", {"selector": selector, "cell": cell, "role": role}, instance)
@@ -75,6 +81,17 @@ class _FakeClient:
 # ============================================================
 # helpers
 # ============================================================
+
+
+def _fake_clock(monkeypatch: pytest.MonkeyPatch, *, step: float) -> None:
+    """``sleep`` のたびに ``step`` 秒進む時計。"""
+    now = [0.0]
+
+    def sleep(_seconds: float) -> None:
+        now[0] += step
+
+    monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", sleep)
+    monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.monotonic", lambda: now[0])
 
 
 def _act_result(
@@ -163,10 +180,8 @@ class TestToBeVisible:
         assert len(client.calls) == 3
 
     def test_times_out_when_never_visible(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
         # deadline を確実に超えさせる
-        ticks = iter([0.0, 0.1, 0.5, 1.5, 2.0])
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.monotonic", lambda: next(ticks))
+        _fake_clock(monkeypatch, step=0.4)
         client = _FakeClient({"qgis_check_actionability": [_act_result(visible=False)] * 10})
         loc = Locator(client, {"object_name": "btn"})
         with pytest.raises(AssertionError, match="to_be_visible"):
@@ -229,9 +244,7 @@ class TestEnabledDisabled:
         self, monkeypatch: pytest.MonkeyPatch, negated: bool
     ) -> None:
         """見つからない結果も enabled=False。selector の書き間違いで通らないこと。"""
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
-        ticks = iter([0.0, 0.1, 0.5, 1.5, 2.0])
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.monotonic", lambda: next(ticks))
+        _fake_clock(monkeypatch, step=0.4)
         client = _FakeClient({"qgis_check_actionability": [self._missing()] * 10})
         loc = Locator(client, {"object_name": "sumbit"})
         assertion = expect(loc, timeout_s=1.0)
@@ -305,9 +318,7 @@ class TestToHaveText:
         expect(loc).to_have_text("Done")
 
     def test_times_out_with_last_value_in_message(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
-        ticks = iter([0.0, 0.1, 0.5, 1.5, 2.0])
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.monotonic", lambda: next(ticks))
+        _fake_clock(monkeypatch, step=0.4)
         client = _FakeClient(
             {
                 "qgis_check_actionability": [_act_result()] * 5,
@@ -336,9 +347,7 @@ class TestToContainText:
 
     def test_none_text_does_not_match(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # snapshot に該当 widget 無しで get_text() = None。"X" を含まないので fail
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
-        ticks = iter([0.0, 0.1, 0.5, 1.5, 2.0])
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.monotonic", lambda: next(ticks))
+        _fake_clock(monkeypatch, step=0.4)
         client = _FakeClient(
             {
                 "qgis_check_actionability": [_act_result()] * 5,
@@ -390,9 +399,7 @@ class TestNegation:
         self, monkeypatch: pytest.MonkeyPatch, assertion: Any
     ) -> None:
         """見つからないと値は None。「値が違う」とみなすと、selector の書き間違いで通る。"""
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
-        ticks = iter([0.0, 0.1, 0.5, 1.5, 2.0])
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.monotonic", lambda: next(ticks))
+        _fake_clock(monkeypatch, step=0.4)
         client = _FakeClient(
             {
                 "qgis_check_actionability": [_act_result(exists=False)] * 10,
@@ -455,10 +462,8 @@ class TestAmbiguousAbort:
 
 class TestPerCallTimeout:
     def test_method_timeout_overrides_default(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.sleep", lambda _s: None)
         # default 5.0、method 上書き 0.1
-        ticks = iter([0.0, 0.05, 0.2, 0.3])
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.monotonic", lambda: next(ticks))
+        _fake_clock(monkeypatch, step=0.06)
         client = _FakeClient({"qgis_check_actionability": [_act_result(visible=False)] * 5})
         loc = Locator(client, {"object_name": "btn"})
         with pytest.raises(AssertionError):
@@ -510,8 +515,7 @@ class TestToBeCheckedCell:
     def test_a_cell_without_a_check_box_meets_neither(
         self, monkeypatch: pytest.MonkeyPatch, negated: bool
     ) -> None:
-        ticks = iter([0.0, 0.0, 10.0])
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.monotonic", lambda: next(ticks))
+        _fake_clock(monkeypatch, step=10.0)
         client = _FakeClient(
             {"qgis_check_actionability": [_act_result()] * 2, "qgis_read_rows": [_cell(None)] * 2}
         )
@@ -522,8 +526,7 @@ class TestToBeCheckedCell:
             assertions.to_be_checked(cell=0, timeout_s=1.0)
 
     def test_a_missing_widget_is_not_read_and_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        ticks = iter([0.0, 0.0, 10.0])
-        monkeypatch.setattr("pytest_qgis_puppeteer._expect.time.monotonic", lambda: next(ticks))
+        _fake_clock(monkeypatch, step=10.0)
         client = _FakeClient({"qgis_check_actionability": [_act_result(exists=False)] * 2})
         with pytest.raises(AssertionError, match="widget_not_found"):
             expect(Locator(client, {"object_name": "layers"})).not_.to_be_checked(

@@ -463,6 +463,50 @@ class TestRetryOnRefusal:
         assert exc_info.value.error == "invalid_value"
         assert len(client.calls) == 2
 
+    @pytest.mark.parametrize(
+        ("command", "act", "done"),
+        [
+            ("qgis_press_key", lambda loc: loc.press_sequentially("abc"), {"keys_sent": 2}),
+            ("qgis_check", lambda loc: loc.check(cell=0), {"clicks_sent": 1}),
+            (
+                "qgis_check",
+                lambda loc: loc.check(cell=0),
+                {"prior_value": "unchecked", "value_after": "partial"},
+            ),
+        ],
+    )
+    def test_what_was_partly_done_is_never_repeated(
+        self, command: str, act: Any, done: dict[str, Any]
+    ) -> None:
+        """打ち終えた文字・変わった値の上に、もう一度同じ操作を重ねない。"""
+        refused = {"success": False, "error": "widget_covered", **done}
+        client = _FakeClient(
+            {
+                "qgis_check_actionability": [self._READY],
+                command: [WidgetOperationError(command, refused)],
+            }
+        )
+        with pytest.raises(WidgetOperationError) as exc_info:
+            act(Locator(client, {"object_name": "ok"}))
+        assert exc_info.value.result == refused
+        assert [c[0] for c in client.calls] == ["qgis_check_actionability", command]
+
+    def test_nothing_done_yet_is_tried_again(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("pytest_qgis_puppeteer.locator.time.sleep", lambda _s: None)
+        unchanged = {
+            "success": False,
+            "error": "point_covered",
+            "prior_value": "unchecked",
+            "value_after": "unchecked",
+        }
+        client = _FakeClient(
+            {
+                "qgis_check_actionability": [self._READY] * 2,
+                "qgis_check": [WidgetOperationError("qgis_check", unchanged), {"success": True}],
+            }
+        )
+        assert Locator(client, {"object_name": "ok"}).check(cell=0) == {"success": True}
+
     def test_the_last_refusal_is_raised_when_time_runs_out(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

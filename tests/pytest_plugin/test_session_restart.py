@@ -208,7 +208,11 @@ class _Client:
     def unrecorded(self) -> Any:
         return contextlib.nullcontext()
 
-    def get_recent_messages(self, *, instance: str | None = None) -> list[dict[str, Any]]:
+    def get_recent_messages(
+        self, *, min_level: str | None = None, instance: str | None = None
+    ) -> list[dict[str, Any]]:
+        if min_level is not None:
+            return []
         self.events.append("read")
         return [{"level": "info", "message": "logged in"}]
 
