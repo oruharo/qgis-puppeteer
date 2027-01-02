@@ -254,6 +254,7 @@ def start_spy(
         raise ValueError(
             f"widget {widget!r} does not expose a connectable signal named {signal_name!r}"
         )
+    is_secret(widget)  # 伏せ字の欄を覚えておく。あとで「表示」に替わっても伏せる
     spy = _REGISTRY.create(
         selector=selector,
         signal_name=signal_name,

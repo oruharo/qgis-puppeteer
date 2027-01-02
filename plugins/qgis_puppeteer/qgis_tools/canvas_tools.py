@@ -303,12 +303,17 @@ def press_key(params: dict, iface: Any = None) -> dict:
                 return blocked
         if isinstance(target_spec, dict):
             ui.reveal(receiver)
-            ui.focus_like_a_click(receiver)
-            receiver, unclear = _focus_within(receiver)
+            try:
+                ui.focus_like_a_click(receiver)
+            except ui.WidgetGone as exc:
+                return refused(failure("widget_gone", str(exc)))
+            receiver, unclear = _focus_within(receiver, typing=text is not None)
             if unclear is not None:
                 return refused(unclear)
             # フォーカスを受けない部品なら、最後までその部品に送る
             follows_focus = real(QApplication.focusWidget()) is receiver
+        # これから「表示する」を押すのかもしれない
+        ui.remember_secret_fields(receiver.window())
         return _send_keys(receiver, strokes, action, secret_field, follows_focus=follows_focus)
 
     receiver_now = target() if callable(target) else target
@@ -425,13 +430,14 @@ def _let_go(key: int) -> None:
         _set_modifiers(after)
 
 
-def _focus_within(widget: Any) -> tuple[Any, dict | None]:
+def _focus_within(widget: Any, *, typing: bool) -> tuple[Any, dict | None]:
     """押したあとにキーを受ける部品：フォーカスが ``widget`` の中にあればその部品。
 
     ``QgsFileWidget`` のような複合部品は、自分ではフォーカスを受けない。本体に送っても
     捨てられるので、中の入力欄が 1 つなら、人がその欄を押したのと同じくそこへ移す。
     2 つ以上なら、どれか分からないので断る。1 つも無ければ（キーを自分で受ける部品が
-    ある）``widget`` 自身に送る。
+    ある）``widget`` 自身に送る。窓を指したキー（Escape、Return、ショートカット）は、欄が
+    いくつあっても窓のもの。断るのは、文字を打つ（``typing``）ときだけ。
     """
     focus = real(QApplication.focusWidget())
     if focus is not None and (focus is widget or widget.isAncestorOf(focus)):
@@ -441,6 +447,8 @@ def _focus_within(widget: Any) -> tuple[Any, dict | None]:
     else:
         fields = _input_fields(widget)
     if not fields:
+        return widget, None
+    if len(fields) > 1 and widget.isWindow() and not typing:
         return widget, None
     if len(fields) > 1:
         return None, failure(

@@ -22,7 +22,7 @@ from qgis.PyQt.QtWidgets import (
 
 from qgis_puppeteer.errors import add_details, failure, is_failure
 from qgis_puppeteer.qgis_tools import queued
-from qgis_puppeteer.qgis_tools.qt_objects import real
+from qgis_puppeteer.qgis_tools.qt_objects import real, watching
 from qgis_puppeteer.qgis_tools.ui.by_hand import (
     leave_field,
     prepare_fill,
@@ -187,7 +187,7 @@ def set_value(
 
     入れる前に確かめられることは確かめて断る（範囲外の番号は
     ``index_out_of_range``、形の違う値は ``invalid_value``、候補に無い文字は
-    ``*not_found_result``、無効な項目・タブは ``item_disabled``、無効な行は ``cell_disabled``。
+    ``*_not_found``、無効な項目・タブは ``item_disabled``、無効な行は ``cell_disabled``。
     隠れた項目・タブは選べるが、隠れた行は ``row_hidden``）。入れたあとは値を読み直して
     ``value_after`` に返し、頼んだ値と違えば ``value_not_applied`` で失敗にする（Qt が
     黙って丸めた・切り詰めた・無視した場合、#23）。
@@ -256,7 +256,7 @@ def _value_operation(
         if is_failure(prepared):
             result = mask_result(widget, prepared)
         elif wait:
-            result = mask_result(widget, _set_and_verify(widget, value, prepared, verify=verify))
+            result = _set_and_verify(widget, value, prepared, verify=verify)
         else:
             result = _queue_widget_value(
                 widget, value, prepared, verify=verify, operation=operation
@@ -310,7 +310,7 @@ def _queue_widget_value(
     prior = _reader(widget, prepared)()
 
     def run() -> dict:
-        return mask_result(widget, _set_and_verify(widget, value, prepared, verify=verify))
+        return _set_and_verify(widget, value, prepared, verify=verify)
 
     queued.run_later(recheck_then(widget, operation, run), what=f"qgis_{operation}", target=widget)
     result: dict[str, Any] = {
@@ -353,12 +353,28 @@ def _reader(widget: Any, prepared: dict) -> Callable[[], Any]:
 
 def _set_and_verify(widget: Any, value: Any, prepared: dict, *, verify: bool) -> dict:
     """``prepared["apply"]`` で値を入れ、読み直して ``prepared["expected"]`` と比べる。"""
+    result = _applied(widget, value, prepared, verify=verify)
+    if is_failure(result) and result["error"] == "widget_gone":
+        return result  # 消えた部品には触れない。値は結果に入れていない
+    return mask_result(widget, result)
+
+
+def _applied(widget: Any, value: Any, prepared: dict, *, verify: bool) -> dict:
     read = _reader(widget, prepared)
     prior = read()
-    try:
-        outcome = prepared["apply"]()
-    except Exception as exc:  # noqa: BLE001 - Qt / 利用側の slot の失敗を返す
-        return failure("set_value_failed", str(exc), widget=widget_summary(widget))
+    summary = widget_summary(widget)
+    with watching(widget) as gone:
+        try:
+            outcome = prepared["apply"]()
+        except Exception as exc:  # noqa: BLE001 - Qt / 利用側の slot の失敗を返す
+            outcome = failure("set_value_failed", str(exc))
+    if gone[0]:
+        # もう触れない。入ったかどうかも確かめられない
+        return failure(
+            "widget_gone", "the widget was deleted while its value was being set", widget=summary
+        )
+    if is_failure(outcome) and outcome["error"] == "set_value_failed":
+        return add_details(outcome, widget=summary)
     after = read()
     # 人の道は、アクティブにした窓などを足す。途中の入力などは失敗の dict で返す
     extra = outcome if isinstance(outcome, dict) else {}

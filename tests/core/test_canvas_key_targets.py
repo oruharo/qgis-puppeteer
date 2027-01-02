@@ -18,6 +18,7 @@ QtWidgets = pytest.importorskip("qgis.PyQt.QtWidgets")
 QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 
 from qgis_puppeteer.qgis_tools.canvas_tools import press_key  # noqa: E402
+from qgis_puppeteer.qgis_tools.ui import snapshot_ui  # noqa: E402
 
 QApplication = QtWidgets.QApplication
 
@@ -69,6 +70,42 @@ def test_a_spin_box_inside_counts_once(host: Any) -> None:
     QApplication.processEvents()
     assert _press("7")["success"] is True
     assert "7" in spin.text()
+
+
+def test_keys_for_a_window_with_several_fields(host: Any) -> None:
+    """窓を指した Escape や Return は窓のもの。文字は、どの欄か分からないので断る。"""
+    _compound(host, 2)
+    dialog = QtWidgets.QDialog(host)
+    dialog.setObjectName("dialog")
+    dialog.setLayout(QtWidgets.QVBoxLayout())
+    for _ in range(2):
+        dialog.layout().addWidget(QtWidgets.QLineEdit(dialog))
+    dialog.show()
+    QApplication.processEvents()
+    for field in dialog.findChildren(QtWidgets.QLineEdit):
+        field.clearFocus()
+    target = {"object_name": "dialog", "scope": "any"}
+    assert press_key({"text": "abc", "target": target})["error"] == "no_focus_widget"
+    assert dialog.isVisible()
+    assert press_key({"key": "Escape", "target": target})["success"] is True
+    assert not dialog.isVisible()
+
+
+def test_a_password_stays_hidden_after_the_space_key_shows_it(host: Any) -> None:
+    """その窓をまだ操作も snapshot もしていないときでも、表示する前に覚える。"""
+    field = QtWidgets.QLineEdit("s3cret", host)
+    field.setObjectName("password")
+    field.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
+    show = QtWidgets.QCheckBox("show", host)
+    show.toggled.connect(lambda _on: field.setEchoMode(QtWidgets.QLineEdit.EchoMode.Normal))
+    for widget in (field, show):
+        host.layout().addWidget(widget)
+    QApplication.setActiveWindow(host)
+    show.setFocus()
+    QApplication.processEvents()
+    assert press_key({"key": "Space", "target": "focus"})["success"] is True
+    assert show.isChecked()
+    assert "s3cret" not in str(snapshot_ui())
 
 
 def test_several_fields_are_refused(host: Any) -> None:

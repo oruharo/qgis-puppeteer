@@ -33,6 +33,10 @@ class _ActivationUnavailable(RuntimeError):
     pass
 
 
+class _WidgetGone(RuntimeError):
+    pass
+
+
 class _Widget:
     """受けたキーを ``got`` に残す部品。``on_key`` は、そのキーで起きること。"""
 
@@ -169,6 +173,8 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
         "is_index": lambda value: isinstance(value, int),
         "covered_point": lambda *_: None,
         "focus_like_a_click": click,
+        "WidgetGone": _WidgetGone,
+        "remember_secret_fields": lambda _window: None,
         "reveal": lambda _widget: None,
         "activate_window": lambda widget: w.activation(widget.window()),
         "WindowActivationUnavailable": _ActivationUnavailable,

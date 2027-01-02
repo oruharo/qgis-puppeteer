@@ -121,7 +121,9 @@ def read(state: dict[str, Any], what: str) -> Any:
         count = state.get("count")
         return UNKNOWN if count is None else count
     if status != "found":
-        return False if what == "visible" and state.get("count") == 0 else UNKNOWN
+        # 指した部品が無ければ見えていない。``index`` で指したとき、ほかの部品の数（count）は残る
+        gone = status == "not_found" or state.get("count") == 0
+        return False if what == "visible" and gone else UNKNOWN
     if what == "visible" and not state.get("visible") and "elsewhere" in _diagnostics(state):
         return UNKNOWN
     return state.get(what, UNKNOWN)

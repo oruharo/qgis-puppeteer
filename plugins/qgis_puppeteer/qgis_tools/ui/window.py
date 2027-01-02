@@ -12,7 +12,7 @@ from qgis.PyQt.QtWidgets import QApplication, QDockWidget, QMdiSubWindow, QWidge
 
 from qgis_puppeteer.errors import failure
 from qgis_puppeteer.qgis_tools import queued
-from qgis_puppeteer.qgis_tools.qt_objects import real
+from qgis_puppeteer.qgis_tools.qt_objects import real, watching
 from qgis_puppeteer.qgis_tools.ui.state import recheck_then, resolve_actionable_widget
 from qgis_puppeteer.qgis_tools.ui.widget import widget_summary
 
@@ -74,6 +74,13 @@ def close_widget(selector: dict, iface: Any = None, *, wait: bool = True) -> dic
     return result
 
 
+class WidgetGone(RuntimeError):
+    """フォーカスを移したら、前の欄が確定して画面が作り直され、操作する部品が消えた。"""
+
+    def __init__(self) -> None:
+        super().__init__("the widget was deleted when it took the focus")
+
+
 def focus_like_a_click(widget: Any) -> None:
     """人が ``widget`` を押したときと同じく、窓をアクティブにしてフォーカスを移す。
 
@@ -82,10 +89,23 @@ def focus_like_a_click(widget: Any) -> None:
     送られず、表のセルのエディタが確定しない）。そのうえで Qt と同じく、押された widget
     から親へたどり、``ClickFocus`` を受ける最初の widget にフォーカスを渡す（窓の境で
     止まる）。``click()`` / ``sendEvent`` ではこれが起きないので、ここで同じことをする。
+
+    Raises:
+        WidgetGone: その間に ``widget`` が消えた。C++ が作った部品は、消えたあとで触ると
+            QGIS ごと落ちる。
     """
-    if isinstance(widget, QWidget):
+    if not isinstance(widget, QWidget):
+        return
+    with watching(widget) as gone:
         activate_window(widget)
-    current = widget if isinstance(widget, QWidget) else None
+        if not gone[0]:
+            _take_click_focus(widget)
+    if gone[0]:
+        raise WidgetGone
+
+
+def _take_click_focus(widget: QWidget) -> None:
+    current: QWidget | None = widget
     while current is not None:
         if current.isEnabled() and current.focusPolicy() & Qt.FocusPolicy.ClickFocus:
             current.setFocus(Qt.FocusReason.MouseFocusReason)
@@ -153,19 +173,29 @@ def acting_as_a_person(widget: QWidget, *, restore: bool) -> Iterator[dict]:
     yield する dict に ``window``（アクティブにした窓の要約）、``restore=True`` なら
     ``restored``（戻したか）を入れる。結果に載せると、記録から ``scope="active_window"``
     の指す先が分かる。
+
+    Raises:
+        WidgetGone: 窓をアクティブにしたら ``widget`` が消えた。
     """
     before = real(QApplication.activeWindow())
     before_focus = real(before.focusWidget()) if before is not None else None
     modal = real(QApplication.activeModalWidget())
     popup = real(QApplication.activePopupWidget())
-    window = activate_window(widget)
-    info: dict[str, Any] = {"window": {**widget_summary(window), "title": window.windowTitle()}}
-    try:
-        yield info
-    finally:
-        if restore:
-            _settle(window)
-            info["restored"] = _give_back(before, before_focus, modal, popup, widget)
+    info: dict[str, Any] = {}
+    window: QWidget | None = None
+    with watching(widget) as gone:
+        try:
+            window = activate_window(widget)
+            if gone[0]:
+                raise WidgetGone
+            info["window"] = {**widget_summary(window), "title": window.windowTitle()}
+            yield info
+        finally:
+            if restore:
+                if window is not None and not gone[0]:
+                    _settle(window)
+                there = None if gone[0] else widget
+                info["restored"] = _give_back(before, before_focus, modal, popup, there)
 
 
 def _settle(window: QWidget) -> None:
@@ -208,7 +238,7 @@ def _give_back(before: Any, before_focus: Any, modal: Any, popup: Any, widget: A
         and _alive_and_shown(before_focus)
         and before_focus.isEnabled()
         and before_focus.window() is before
-        and not is_within(before_focus, widget)
+        and not (widget is not None and is_within(before_focus, widget))
     ):
         before_focus.setFocus(Qt.FocusReason.OtherFocusReason)
     return True

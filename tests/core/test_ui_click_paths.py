@@ -20,7 +20,14 @@ QtWidgets = pytest.importorskip("qgis.PyQt.QtWidgets")
 QtCore = pytest.importorskip("qgis.PyQt.QtCore")
 
 from qgis_puppeteer.qgis_tools import exception_recorder  # noqa: E402
-from qgis_puppeteer.qgis_tools.ui import click_widget, is_not_covered_by_modal, select  # noqa: E402
+from qgis_puppeteer.qgis_tools.canvas_tools import press_key  # noqa: E402
+from qgis_puppeteer.qgis_tools.ui import (  # noqa: E402
+    check,
+    click_widget,
+    fill,
+    is_not_covered_by_modal,
+    select,
+)
 
 QApplication = QtWidgets.QApplication
 Qt = QtCore.Qt
@@ -158,6 +165,60 @@ def test_an_action_behind_a_modal_is_covered_whoever_owns_it(host: Any, owner: s
         dialog.close()
         dialog.deleteLater()
     assert is_not_covered_by_modal(action) is True
+
+
+class _DeleteOnFocus(QtCore.QObject):
+    """フォーカスが来たら、部品が消えたのと同じ合図を出す（前の欄の確定での作り直し）。"""
+
+    def __init__(self, widget: Any) -> None:
+        super().__init__()
+        self.fired = False
+        widget.installEventFilter(self)
+
+    def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802 - Qt の名前
+        if event.type() == QtCore.QEvent.Type.FocusIn:
+            watched.removeEventFilter(self)
+            self.fired = True
+            watched.destroyed.emit()
+        return False
+
+
+def _check_box(host: Any) -> Any:
+    return _add(host, QtWidgets.QCheckBox("on"), "w")
+
+
+def _line(host: Any) -> Any:
+    return _add(host, QtWidgets.QLineEdit(), "w")
+
+
+def _combo(host: Any) -> Any:
+    combo = QtWidgets.QComboBox()
+    combo.addItems(["a", "b"])
+    return _add(host, combo, "w")
+
+
+@pytest.mark.parametrize(
+    ("make", "operate"),
+    [
+        (_check_box, click_widget),
+        (_combo, click_widget),
+        (_check_box, check),
+        (_line, lambda s: fill(s, "x")),
+        (_combo, lambda s: select(s, "b")),
+        (_line, lambda s: press_key({"text": "x", "target": s})),
+    ],
+    ids=["click a button", "click a combo", "check", "fill", "select", "press"],
+)
+def test_every_operation_notices_a_widget_deleted_by_the_focus(
+    host: Any, make: Any, operate: Any
+) -> None:
+    """消えた部品に触ると、C++ が作ったものでは QGIS ごと落ちる。"""
+    widget = make(host)
+    widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    watcher = _DeleteOnFocus(widget)
+    result = operate(_sel("w"))
+    assert watcher.fired
+    assert result["error"] == "widget_gone", result
 
 
 def test_a_widget_deleted_when_it_takes_the_focus(host: Any) -> None:

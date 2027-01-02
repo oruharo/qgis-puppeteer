@@ -193,3 +193,30 @@ run_until(lambda: False, 10000)
     assert result["main_visible"] is True
     assert 1 <= result["asked"] <= 10
     assert result["gave_up"] == 1
+
+
+def test_a_dialog_opened_while_layers_are_removed_is_closed() -> None:
+    """一時レイヤを外した合図で、ホストのプラグインが窓を exec() で出しても止まらない。"""
+    result: dict[str, Any] = run_in_qgis(
+        _SETUP
+        + """
+project = QgsProject.instance()
+project.addMapLayer(QgsVectorLayer("Point?field=n:integer", "temporary", "memory"))
+asked = []
+
+
+def ask(*_):
+    dlg = QDialog(main)
+    asked.append(dlg)
+    dlg.exec()
+
+
+project.layersRemoved.connect(ask)
+close_qgis(_Iface(), interval_ms=50)
+took = run_until(lambda: not main.isVisible(), 5000)
+RESULT = {"asked": len(asked), "main_visible": main.isVisible(), "took": took}
+""",
+        gui=True,
+    )
+    assert (result["asked"], result["main_visible"]) == (1, False)
+    assert result["took"] < 3.0

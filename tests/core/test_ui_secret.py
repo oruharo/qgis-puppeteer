@@ -16,11 +16,15 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 QtWidgets = pytest.importorskip("qgis.PyQt.QtWidgets")
+Qt = pytest.importorskip("qgis.PyQt.QtCore").Qt
 
+from qgis_puppeteer.qgis_tools import signal_spy  # noqa: E402
 from qgis_puppeteer.qgis_tools.ui import (  # noqa: E402
     check,
     click_widget,
+    find_widget,
     inspect_widget,
+    is_secret_widget,
     set_value,
     snapshot_ui,
 )
@@ -85,6 +89,53 @@ def _dialog_node(snap: dict) -> dict:
         if top.get("object_name") == "loginDialog":
             return top
     raise AssertionError("loginDialog not in the snapshot")
+
+
+def test_a_widget_whose_text_raises_does_not_stop_the_others(dialog: Any) -> None:
+    class _Broken(QtWidgets.QWidget):
+        def text(self) -> str:
+            raise AttributeError("not ready")
+
+    broken = _Broken(dialog)
+    broken.setObjectName("broken")
+    dialog.layout().addWidget(broken)
+    QApplication.processEvents()
+    assert "broken" in json.dumps(snapshot_ui())
+    found = inspect_widget({"text_contains": "alice", "root_object_name": "loginDialog"})
+    assert found["widget"]["object_name"] == "user"
+
+
+def test_a_modal_window_that_is_not_a_dialog_is_shown_once(app: Any) -> None:
+    window = QtWidgets.QWidget()
+    window.setObjectName("modalWindow")
+    window.setWindowModality(Qt.WindowModality.ApplicationModal)
+    window.show()
+    app.processEvents()
+    try:
+        shown = snapshot_ui()
+        assert shown["active_modal"]["object_name"] == "modalWindow"
+        assert shown["other_windows"] == []
+    finally:
+        window.close()
+        window.deleteLater()
+
+
+def test_a_spy_remembers_a_hidden_field(dialog: Any) -> None:
+    """始めたあとで「表示」に替わっても、打った文字を出さない。"""
+    field = dialog.findChild(QLineEdit, "password")
+    field.setProperty("_qpuppeteer_was_hidden", None)
+    spy = signal_spy.start_spy(
+        widget_resolver=find_widget,
+        selector={"object_name": "password", "root_object_name": "loginDialog"},
+        signal_name="textChanged",
+        is_secret=is_secret_widget,
+    )
+    try:
+        field.setEchoMode(QLineEdit.EchoMode.Normal)
+        field.setText("other-Pa55")
+        assert "other-Pa55" not in str(signal_spy.get_emissions(spy["spy_id"]))
+    finally:
+        signal_spy.stop_spy(spy["spy_id"])
 
 
 def test_snapshot_masks_every_secret_echo_mode(dialog: Any) -> None:

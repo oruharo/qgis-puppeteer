@@ -63,9 +63,17 @@ def test_typed_text(params: dict[str, Any], result: Any, expected: dict[str, Any
 
 def test_a_failed_field_that_is_known_is_kept() -> None:
     """無効な欄など、相手がパスワード欄でないと分かる失敗は、調べられるように残す。"""
-    failed = failure("widget_disabled", widget={"class": "QLineEdit"})
+    failed = failure("widget_disabled", widget={"class": "QLineEdit", "role": "EditableText"})
     params = {"text": "alice", "target": FIELD}
     assert redact_secret_value("qgis_press_key", params, failed) == params
+
+
+@pytest.mark.parametrize("error", ["no_focus_widget", "widget_disabled", "widget_gone"])
+def test_what_was_typed_into_a_panel_is_hidden(error: str) -> None:
+    """パネルの要約は、中にパスワード欄があるかを言わない。"""
+    failed = failure(error, widget={"class": "QWidget", "object_name": "login"})
+    params = {"text": "s3cret", "target": {"object_name": "login"}}
+    assert "s3cret" not in str(redact_secret_value("qgis_press_key", params, failed))
 
 
 def test_the_pytest_recorder_hides_a_typed_password() -> None:

@@ -77,6 +77,8 @@ def inspect_widget(
     ambiguous = place.get("reason") == "selector_ambiguous"
     if ambiguous and count and (place is not diagnostics or "root_object_name" in place):
         count = None  # 親や窓が決まらないので、その中は数えられない
+    elif place is not diagnostics and not ambiguous:
+        count = 0  # 親が無い。visible_count は、親の selector に当たった数
 
     elsewhere: dict[str, Any] = {}
     if count == 0 and operation is None and _may_be_elsewhere(selector, place):

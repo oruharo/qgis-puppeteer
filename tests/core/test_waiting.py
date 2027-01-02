@@ -44,6 +44,14 @@ _AMBIGUOUS_PARENT = _state(
 _IN_ANOTHER_WINDOW = _state("elsewhere", 1, reason="no_match", **_ELSEWHERE)
 
 
+def test_a_widget_picked_by_index_is_gone_while_others_remain() -> None:
+    """``index`` で指した 2 つ目が閉じた。残った 1 つのために「決められない」にしない。"""
+    gone = _state("not_found", 1, reason="index_out_of_range")
+    assert waiting.evaluate("hidden", gone)
+    assert not waiting.evaluate("visible", gone)
+    assert waiting.read(gone, "count") == 1
+
+
 class TestValidate:
     @pytest.mark.parametrize(
         ("until", "selector", "expected", "title_contains"),

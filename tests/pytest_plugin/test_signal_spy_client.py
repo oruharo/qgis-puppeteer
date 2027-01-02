@@ -144,11 +144,16 @@ def test_a_mistaken_selector_raises(qgis: _Qgis) -> None:
 def test_an_emission_of_a_deleted_widget_is_counted(qgis: _Qgis) -> None:
     """``destroyed`` のときなど。パスワード欄か確かめられないので、中身は伏せる。"""
 
+    alive = [True]
+
     def deleted(_widget: Any) -> bool:
+        if alive[0]:
+            return False
         raise RuntimeError("wrapped C/C++ object of type QLineEdit has been deleted")
 
     qgis.is_secret = deleted
     spy_id = qgis.signal_spy_start({"name": "combo"}, "changed")["spy_id"]
+    alive[0] = False
     qgis.widget.changed.emit("s3cret")
     read = qgis.signal_spy_get_emissions(spy_id)
     assert read["count"] == 1

@@ -41,7 +41,7 @@ from qgis_puppeteer.qgis_tools.ui.state import (
     visible_cell,
 )
 from qgis_puppeteer.qgis_tools.ui.widget import cell_summary, is_checkable_group, widget_summary
-from qgis_puppeteer.qgis_tools.ui.window import focus_like_a_click
+from qgis_puppeteer.qgis_tools.ui.window import WidgetGone, focus_like_a_click
 
 _CLICK_KINDS = ("left", "double", "right")
 
@@ -103,10 +103,7 @@ def click_widget(
 
         def click_button() -> None:
             reveal(button)
-            with watching(button) as gone:
-                focus_like_a_click(button)
-            if gone[0]:
-                raise RuntimeError("the button was deleted when it took the focus")
+            focus_like_a_click(button)
             if isinstance(button, QToolButton) and _opens_menu_at_once(button):
                 # click() は、メニューが閉じたあとにボタンの defaultAction も動かす。
                 # 人が押したときは、メニューが開くだけ
@@ -155,6 +152,7 @@ def click_widget(
     else:
         return failure("widget_not_clickable", widget=widget_summary(widget))
 
+    press = gone_is_failure(press)
     if not wait:
         queued.run_later(
             recheck_then(widget, "click", press), what="qgis_click_widget", target=widget
@@ -172,6 +170,18 @@ def click_widget(
         # scope="active_window" の指す先が記録から分かるように残す
         result["active_window"] = {**widget_summary(active), "title": active.windowTitle()}
     return result
+
+
+def gone_is_failure(press: Callable[[], Any]) -> Callable[[], Any]:
+    """``press`` がフォーカスを移して部品が消えたら、``widget_gone`` の失敗を返すようにする。"""
+
+    def run() -> Any:
+        try:
+            return press()
+        except WidgetGone as exc:
+            return failure("widget_gone", str(exc))
+
+    return run
 
 
 def _opens_menu_at_once(button: QToolButton) -> bool:
@@ -274,11 +284,7 @@ def _press_at(target: QWidget, pos: Any, kind: str, *, through: bool = True) -> 
     extra: dict[str, Any] = {}
     if hit is not target:
         extra["pressed_widget"] = widget_summary(hit)
-    with watching(hit) as gone:
-        focus_like_a_click(hit)
-    if gone[0]:
-        # 前の欄が確定して、画面が作り直された
-        return failure("widget_gone", "the widget was deleted when it took the focus")
+    focus_like_a_click(hit)
     if not send_mouse(hit, local, kind):
         extra["accepted"] = False
         extra["hint"] = (

@@ -47,6 +47,7 @@ def redact_secret_value(command: str | None, params: Any, result: Any) -> Any:
         return params
     masked = reports_masked(result)
     unknown = not masked and _failed_on_unknown_widget(result)
+    unknown_field = unknown or (not masked and _failed_outside_a_field(result))
     typed = _ANY_TYPED if command is None else TYPED_ARGUMENTS.get(command)
     if typed is None:
         typed = frozenset()
@@ -57,7 +58,7 @@ def redact_secret_value(command: str | None, params: Any, result: Any) -> Any:
     if "value" in typed and (masked or (unknown and not isinstance(params["value"], bool))):
         secret.add("value")
     keyed = {name for name in typed & {"text", "key"} if _stays_in_a_field(name, params[name])}
-    if keyed and (masked or _may_reach_an_unseen_field(params, result, unknown)):
+    if keyed and (masked or _may_reach_an_unseen_field(params, result, unknown_field)):
         secret |= keyed
     if "key" in typed and _is_text_given_as_a_key(params["key"]) and _failure(result) is not None:
         secret.add("key")
@@ -289,7 +290,20 @@ def reports_masked(result: Any) -> bool:
     return failed is not None and reports_masked(failed[1])
 
 
-_WRONG_KIND = ("unsupported_widget_type", "wrong_method")
+# 打った文字が入る部品の、要約の ``role``
+_FIELD_ROLES = ("EditableText", "SpinBox", "ComboBox")
+
+
+def _failed_outside_a_field(result: Any) -> bool:
+    """欄でない部品（パネルなど）の失敗か。その要約は、中のパスワード欄のことを言わない。"""
+    failed = _failure(result)
+    if failed is None:
+        return False
+    summary = failed[1].get("widget")
+    return not isinstance(summary, dict) or summary.get("role") not in _FIELD_ROLES
+
+
+_WRONG_KIND = ("unsupported_widget_type", "wrong_method", "no_focus_widget")
 
 
 def _failed_on_unknown_widget(result: Any) -> bool:

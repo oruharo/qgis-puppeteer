@@ -57,7 +57,7 @@ ENV_HUB_EXTRA_SYSPATH = "QPUPPETEER_HUB_EXTRA_SYSPATH"
 ENV_QT_DIALOGS = "QPUPPETEER_QT_DIALOGS"
 
 # QGIS 同梱の Python launcher (`python-qgis-ltr.bat` / `python-qgis.bat`) 探索ロジックは
-# `qgis_puppeteer.find_qgis_python_launcher()` に集約済み（OSS 公開 API）。
+# `qgis_puppeteer.qgis_env.find_qgis_python_launcher()` に集約済み。
 # `_resolve_hub_python` はそれを呼び、プラグイン固有のフォールバックを足す。
 
 # Python interpreter 推測時に「これは python 系バイナリ」と判定する stem 一覧。
@@ -121,7 +121,7 @@ def _resolve_hub_python() -> Path | None:
     PROJ がそのまま使える。
 
     優先順：
-        1. QGIS 同梱の bat — `qgis_puppeteer.find_qgis_python_launcher()`
+        1. QGIS 同梱の bat — `qgis_puppeteer.qgis_env.find_qgis_python_launcher()`
            に委譲。`QPUPPETEER_HUB_PYTHON` env 上書き → `OSGEO4W_ROOT/bin/` →
            `sys.executable` 兄弟、の順で探す（OSS 共通ロジック）
         2. `sys.executable` の basename が python 系なら → そのまま

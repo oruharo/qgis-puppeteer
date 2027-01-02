@@ -17,16 +17,18 @@ from tests.plugin.test_handlers import _install_fake_tools
 def test_a_signal_of_a_deleted_widget_ends_the_wait(gone: bool) -> None:
     widget = SimpleNamespace(destroyed=FakeSignal())
     quits: list[bool] = []
+    started = [False]
 
     class Loop:
         def quit(self) -> None:
             quits.append(True)
 
         def exec(self) -> None:
+            started[0] = True
             widget.destroyed.emit("arg")
 
     def is_secret(_: Any) -> bool:
-        if gone:
+        if gone and started[0]:
             raise RuntimeError("wrapped C/C++ object has been deleted")
         return False
 

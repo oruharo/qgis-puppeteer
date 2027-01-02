@@ -406,8 +406,8 @@ def text_of(widget: Any) -> str | None:
             value = widget.text()
             if isinstance(value, str):
                 return value
-        except TypeError:
-            return None
+        except Exception:  # noqa: BLE001 - ほかのプラグインの部品。1 つのために全部を失敗にしない
+            logger.debug("text() of %s failed", type(widget).__name__, exc_info=True)
     return None
 
 

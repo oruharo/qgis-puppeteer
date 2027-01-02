@@ -57,15 +57,20 @@ def close_qgis(
         interval_ms: 1 回ごとの間隔。モーダルが閉じて次の確認が出るのを待つ。
         max_rounds: 回数の上限。既定で約 10 秒。
     """
-    state = {"round": 0}
+    state = {"round": 0, "done": False}
 
     def step() -> None:
+        if state["done"]:
+            return
         state["round"] += 1
         if state["round"] > max_rounds:
             logger.warning(
                 "close_qgis: gave up after %d rounds; a dialog would not close", max_rounds
             )
             return
+        # 先に次の回を積む。変更を捨てたりレイヤを外したりした合図で、ホストのプラグインが
+        # 窓を exec() で出すと、その窓を閉じるまでここへ戻ってこない
+        QTimer.singleShot(interval_ms, step)
         discard_changes()
         app = QApplication.instance()
         modal = real(QApplication.activeModalWidget())
@@ -76,13 +81,12 @@ def close_qgis(
             QTimer.singleShot(0, closer)
         elif main is not None:
             if not main.isVisible():
+                state["done"] = True
                 return  # 閉じた（QGIS ならこの前にプロセスが終わっている）
             drop_temporary_layers()
             QTimer.singleShot(0, main.close)
         elif app is not None:
             QTimer.singleShot(0, app.quit)
-        # 閉じたつもりでも、確認が出て止まることがあるので、次の回で見直す
-        QTimer.singleShot(interval_ms, step)
 
     QTimer.singleShot(0, step)
 
@@ -91,11 +95,11 @@ def discard_changes() -> None:
     """保存とタスクの確認を出させない（プロジェクトとレイヤの変更を捨て、タスクを取り消す）。"""
     project = QgsProject.instance()
     for layer in project.mapLayers().values():
-        if isinstance(layer, QgsVectorLayer) and layer.isEditable():
-            try:
+        try:
+            if isinstance(layer, QgsVectorLayer) and layer.isEditable():
                 layer.rollBack()
-            except Exception:  # noqa: BLE001 - 1 つのレイヤで止めない
-                logger.debug("rollBack failed for %s", layer.id(), exc_info=True)
+        except Exception:  # noqa: BLE001 - 1 つのレイヤで止めない（もう消えたものも）
+            logger.debug("could not roll back a layer", exc_info=True)
     QgsApplication.taskManager().cancelAll()
     project.setDirty(False)
 

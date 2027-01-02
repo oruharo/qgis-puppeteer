@@ -26,8 +26,13 @@ from qgis_puppeteer.qgis_tools.ui.state import (
     resolve_actionable_widget,
 )
 from qgis_puppeteer.qgis_tools.ui.values import blur, check, fill, select, set_value, uncheck
-from qgis_puppeteer.qgis_tools.ui.widget import is_secret_widget, widget_summary
+from qgis_puppeteer.qgis_tools.ui.widget import (
+    is_secret_widget,
+    remember_secret_fields,
+    widget_summary,
+)
 from qgis_puppeteer.qgis_tools.ui.window import (
+    WidgetGone,
     WindowActivationUnavailable,
     activate_window,
     close_widget,
@@ -35,6 +40,7 @@ from qgis_puppeteer.qgis_tools.ui.window import (
 )
 
 __all__ = [
+    "WidgetGone",
     "WindowActivationUnavailable",
     "activate_menu_action",
     "activate_window",
@@ -53,6 +59,7 @@ __all__ = [
     "is_secret_widget",
     "qt_record",
     "read_rows",
+    "remember_secret_fields",
     "resolve_actionable_widget",
     "reveal",
     "select",

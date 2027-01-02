@@ -76,7 +76,7 @@ def prepare_fill(widget: Any, value: Any, *, commit: bool) -> dict:
             _type_over(field, text)
             refused = leave_field(widget, field) if commit else None
         keys = window_keys(info)
-        return {**refused, **keys} if refused is not None else keys
+        return add_details(refused, **keys) if refused is not None else keys
 
     prepared: dict[str, Any] = {"apply": apply, "expected": plan["expected"]}
     if "same" in plan:
@@ -343,7 +343,7 @@ def _by_hand(widget: Any, steps: Callable[[], dict | None]) -> Callable[[], dict
             reveal(widget)
             failed = steps()
         keys = window_keys(info)
-        return {**failed, **keys} if failed is not None else keys
+        return add_details(failed, **keys) if failed is not None else keys
 
     return apply
 

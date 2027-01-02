@@ -441,6 +441,7 @@ def build_test_handlers(iface: Any | None = None) -> dict[str, Handler]:
             raise ValueError(f"widget does not expose connectable signal {params['signal']!r}")
         timeout_ms = int(float(params.get("timeout_s", 5.0)) * 1000)
         captured: dict[str, Any] = {"fired": False, "args": None}
+        ui.is_secret_widget(widget)  # 伏せ字の欄を覚えておく。待つ間に「表示」に替わっても伏せる
         loop = QEventLoop()
 
         def _on_emit(*args: Any) -> None:

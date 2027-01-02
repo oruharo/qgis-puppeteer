@@ -152,7 +152,8 @@ def snapshot_ui(
 
     for top in map(real, QApplication.topLevelWidgets()):
         if (
-            not isinstance(top, QDialog)
+            top is not active_modal
+            and not isinstance(top, QDialog)
             and top.objectName() != _MAIN_WINDOW
             and top.windowType() not in _PASSING_WINDOWS
             and (include_invisible or top.isVisible())

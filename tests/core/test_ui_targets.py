@@ -383,6 +383,16 @@ def test_two_matches_in_front_stay_ambiguous(ui: ModuleType, two_windows: tuple[
 # ------------------------------------------------------------
 
 
+def test_children_of_a_parent_that_is_not_there_are_not_counted(
+    ui: ModuleType, window: Any
+) -> None:
+    """``index`` で指した 2 つ目の親が無い。子の数は 0 で、親の数ではない。"""
+    qt.QWidget(qt.QWidget(window, "panel"), "row")
+    panel = {"object_name": "panel"}
+    assert _count(ui, {"object_name": "row", "_scope_chain": [{**panel, "index": 1}]}) == 0
+    assert _count(ui, {"object_name": "row", "_scope_chain": [panel]}) == 1
+
+
 def _editor(window: Any, name: str) -> Any:
     """QGIS の画面。Python からは基底の型に見えても、Qt の型の名前は分かる。"""
     return type(name, (qt.QWidget,), {})(window, name)
