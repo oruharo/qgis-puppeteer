@@ -66,11 +66,15 @@ def test_a_request_cancelled_while_qgis_is_busy_never_runs() -> None:
             _spin_until(app, lambda: not worker.is_registered, timeout=3.0)
 
 
-@pytest.mark.parametrize("reads_sockets", [True, False])
-def test_waiting_requests_and_the_event_loop_of_a_handler(reads_sockets: bool) -> None:
-    """並んでいる request は、ダイアログの中では動き、ソケットを止めた待ちには割り込まない。"""
+@pytest.mark.parametrize("held", [False, True])
+def test_waiting_requests_and_the_event_loop_of_a_handler(held: bool) -> None:
+    """並んでいる request は、ダイアログの中では動き、止めている待ちには割り込まない。
+
+    止めている待ちでも、ここではソケットを読む（Linux の Qt は、止める指定を見ない）。
+    """
     log: list[str] = []
     loops: list[QEventLoop] = []
+    holding: list[int] = []
 
     def handler(params: dict[str, Any]) -> int:
         n = params["n"]
@@ -81,10 +85,9 @@ def test_waiting_requests_and_the_event_loop_of_a_handler(reads_sockets: bool) -
             loop = QEventLoop()
             loops.append(loop)
             QTimer.singleShot(1_000, loop.quit)
-            if reads_sockets:
-                loop.exec()
-            else:
-                loop.exec(QEventLoop.ProcessEventsFlag.ExcludeSocketNotifiers)  # type: ignore[arg-type]
+            holding.append(n)
+            loop.exec()
+            holding.remove(n)
         else:
             for loop in loops:
                 loop.quit()
@@ -93,7 +96,7 @@ def test_waiting_requests_and_the_event_loop_of_a_handler(reads_sockets: bool) -
 
     with _hub_subprocess(_get_free_port()):
         app = _qapp()
-        worker = Worker(pid=9022, label="e2e-nested")
+        worker = Worker(pid=9022, label="e2e-nested", hold_requests=lambda: held and bool(holding))
         worker.register_handler("work", handler)
         try:
             worker.connect_to_hub()
@@ -106,10 +109,10 @@ def test_waiting_requests_and_the_event_loop_of_a_handler(reads_sockets: bool) -
 
             _spin_while_thread(app, _asyncio_in_thread(scenario, holder))
             assert holder == [("ok", [1, 2, 3])]
-            if reads_sockets:
-                assert log == ["+1", "+2", "+3", "-3", "-2", "-1"]
-            else:
+            if held:
                 assert log == ["+1", "-1", "+2", "-2", "+3", "-3"]
+            else:
+                assert log == ["+1", "+2", "+3", "-3", "-2", "-1"]
         finally:
             worker.disconnect_from_hub()
             _spin_until(app, lambda: not worker.is_registered, timeout=3.0)

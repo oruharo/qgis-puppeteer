@@ -39,7 +39,9 @@ def held() -> Iterator[None]:
 
     操作の途中で Worker がイベントを処理する（窓のアクティブ化を届ける）とき、
     積んだ ``click`` などがその中で動いてモーダルを ``exec()`` すると、操作が
-    モーダルの閉じるまで返らない。積んだ順は変えない。
+    モーダルの閉じるまで返らない。積んだ順は変えない。Worker も、この間は次の request を
+    動かさない（:func:`is_held`）。``ExcludeSocketNotifiers`` だけでは足りない：Linux の
+    Qt（GLib のイベントループ）は、この指定を見ずにソケットを読む。
     """
     global _held
     _held += 1
@@ -47,6 +49,11 @@ def held() -> Iterator[None]:
         yield
     finally:
         _held -= 1
+
+
+def is_held() -> bool:
+    """:func:`held` の間か。Worker は、この間は次の request を動かさない。"""
+    return _held > 0
 
 
 def run_later(

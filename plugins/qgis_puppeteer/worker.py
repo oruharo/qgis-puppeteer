@@ -37,7 +37,7 @@ from __future__ import annotations
 import logging
 import os
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from qgis_puppeteer._qt import (
@@ -90,6 +90,8 @@ logger = logging.getLogger("qgis_puppeteer.worker")
 
 DEFAULT_ORIGIN: str = "http://localhost"
 DEFAULT_RECONNECT_DELAY_MS: int = 1_000
+# 止めている間（hold_requests）に来た request を、次に見るまでの間隔
+HOLD_RETRY_MS: int = 20
 # 応答の大きさの上限。クライアントはこれより大きいメッセージを受けると接続ごと切る
 MAX_RESPONSE_BYTES: int = DEFAULT_MAX_MESSAGE_BYTES
 
@@ -130,6 +132,7 @@ class Worker(QObject):
         hub_spawn_command: Sequence[str] | None = None,
         hub_spawn_env: dict[str, str] | None = None,
         hub_log_file: Path | None = None,
+        hold_requests: Callable[[], bool] | None = None,
         parent: QObject | None = None,
     ) -> None:
         """
@@ -141,6 +144,8 @@ class Worker(QObject):
                 None なら Hub ファイルを読むだけ（Hub は誰かが起こしている）
             hub_spawn_env: 起こす Hub に渡す環境変数。None なら親の環境を継承
             hub_log_file: 起こす Hub の標準出力・標準エラーの受け皿
+            hold_requests: True を返す間は、届いた request を動かさずに並べておく
+                （動かしている操作が、割り込まれてはいけない待ちの途中にいる）
         """
         super().__init__(parent)
         self._hub_file = resolve_hub_file_path(hub_file)
@@ -187,6 +192,7 @@ class Worker(QObject):
 
         # 届いて、まだ動かしていない request
         self._waiting: list[Request] = []
+        self._hold_requests = hold_requests
         # 動かしている最中の request の数（handler の中のイベントループで重なる）
         self._running: int = 0
         self._request_timer = QTimer(self)
@@ -539,6 +545,9 @@ class Worker(QObject):
     def _run_next(self) -> None:
         """並んでいる request のいちばん前を動かす。残りは、イベントループに戻ってから。"""
         if not self._waiting:
+            return
+        if self._hold_requests is not None and self._hold_requests():
+            self._request_timer.start(HOLD_RETRY_MS)
             return
         req = self._waiting.pop(0)
         if self._waiting or self._running:

@@ -1193,6 +1193,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A request that was already waiting when another one opened a dialog now runs, so
   it can close the dialog. Before, both could time out.
 
+- On Linux, a request that arrives while `qgis_screenshot` waits for the map no
+  longer runs in the middle of it.
+
 - QGIS is shown as active again as soon as it answers a long operation.
 
 - `press_sequentially` no longer types the text again after it stopped half way.

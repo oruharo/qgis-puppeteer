@@ -92,6 +92,7 @@ def qgis(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Qgis]:
     clipboard = MagicMock()
     stubs: dict[str, dict[str, object]] = {
         "qgis": {},
+        "qgis_puppeteer.qgis_tools.queued": {"is_held": lambda: False},
         "qgis.PyQt": {},
         "qgis.PyQt.QtCore": {
             n: MagicMock() for n in ("QCoreApplication", "QEventLoop", "Qt", "QTimer")

@@ -64,6 +64,25 @@ def test_a_loop_that_does_not_read_sockets_is_not_interrupted(qgis: _Qgis) -> No
     assert qgis.log == ["+1", "-1", "+2", "-2", "+3", "-3"]
 
 
+def test_a_wait_that_reads_the_socket_anyway_is_not_interrupted(qgis: _Qgis) -> None:
+    """Linux の Qt は、ソケットを止める指定を見ない。止めている印で、動かさずに待つ。"""
+    held = [False]
+    qgis.worker._hold_requests = lambda: held[0]
+
+    def wait() -> None:
+        held[0] = True
+        qgis.ws.answer_ping()  # 並んでいる 2 の合図
+        qgis.worker._request_timer.expire()
+        qgis.arrive(3)  # 待つ間に届く
+        qgis.worker._request_timer.expire()
+        held[0] = False
+
+    qgis.does[1] = wait
+    qgis.arrive(1, 2)
+    qgis.run_waiting()
+    assert qgis.log == ["+1", "-1", "+2", "-2", "+3", "-3"]
+
+
 def test_a_queued_operation_is_not_interrupted_either(qgis: _Qgis) -> None:
     """``wait=False`` の処理は、次の request より先に動き、途中で割り込まれない。"""
     qgis.arrive(1, 2)
