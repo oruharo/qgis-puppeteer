@@ -28,24 +28,56 @@ def _install(folder: Path, version: str = "0.1.0", python: str = sys.executable)
     return LauncherTarget(python=python, script=str(script), version=version)
 
 
-def _run(path: Path, *args: str) -> tuple[int, list[object]]:
-    command = ["cmd", "/c", str(path)] if sys.platform == "win32" else [str(path)]
-    r = subprocess.run([*command, *args], capture_output=True, timeout=60)
+# Windows の端末の文字コード。日本語の既定、UTF-8、英語の既定
+CONSOLES = [932, 65001, 437] if sys.platform == "win32" else [0]
+# 自分だけの（見えない）端末の文字コードを変えて、残りの引数を動かす
+_IN_CONSOLE = """
+import ctypes, subprocess, sys
+kernel32 = ctypes.windll.kernel32
+assert kernel32.SetConsoleCP(int(sys.argv[1])) and kernel32.SetConsoleOutputCP(int(sys.argv[1]))
+code = subprocess.run(sys.argv[2:]).returncode
+print(kernel32.GetConsoleOutputCP(), file=sys.stderr)
+sys.exit(code)
+"""
+
+
+def _run(path: Path, *args: str, console: int) -> tuple[int, list[object], str]:
+    """起動ファイルを動かす。終わったあとの端末の文字コードも返す。"""
+    command, flags = [str(path), *args], 0
+    if sys.platform == "win32":
+        command = [sys.executable, "-c", _IN_CONSOLE, str(console), "cmd", "/c", *command]
+        flags = subprocess.CREATE_NO_WINDOW
+    r = subprocess.run(command, capture_output=True, timeout=60, creationflags=flags)
     assert r.stdout, r.stderr
-    return r.returncode, json.loads(r.stdout)
+    return r.returncode, json.loads(r.stdout), r.stderr.decode().strip()
 
 
 class TestRunning:
+    @pytest.mark.parametrize("console", CONSOLES)
     @pytest.mark.parametrize("name", ODD_FOLDERS)
-    def test_runs_the_target_wherever_it_is(self, tmp_path: Path, name: str) -> None:
+    def test_runs_the_target_wherever_it_is(self, tmp_path: Path, name: str, console: int) -> None:
         mine = _install(tmp_path / name)
         path = tmp_path / "home" / "mcp.cmd"
         assert mcp_launcher.update_launcher(path, mine)
-        code, (script, args, isolated) = _run(path, "--x", "a b")
+        code, (script, args, isolated), after = _run(path, "--x", "a b", console=console)
         assert Path(str(script)) == Path(mine.script)
         assert args == ["--x", "a b"]
         assert isolated == (1 if sys.platform == "win32" else 0)
         assert code == 7  # gateway の終了コードがそのまま返る
+        assert after == (str(console) if sys.platform == "win32" else "")  # 利用者の端末を変えない
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="cmd reads the path of Python")
+    @pytest.mark.parametrize("console", [932, 65001, 437])
+    @pytest.mark.parametrize("name", ["地図 と空白", "한국어 中文简体"])
+    def test_runs_a_python_in_such_a_folder(self, tmp_path: Path, name: str, console: int) -> None:
+        folder = tmp_path / name
+        folder.mkdir()
+        python = Path(shutil.copy(sys.executable, folder))
+        shutil.copy(Path(sys.prefix) / "pyvenv.cfg", folder)
+        path = tmp_path / "mcp.cmd"
+        mcp_launcher.update_launcher(path, _install(tmp_path / "plugin", python=str(python)))
+        code, (_, args, _), _ = _run(path, "--x", "a b", console=console)
+        assert (code, args) == (7, ["--x", "a b"])
 
     @pytest.mark.parametrize("name", ODD_FOLDERS)
     def test_remembers_where_it_points(self, tmp_path: Path, name: str) -> None:

@@ -111,16 +111,44 @@ def render_launcher(target: LauncherTarget, platform: str = sys.platform) -> byt
         command = f"exec {shlex.quote(target.python)} -s {shlex.quote(target.script)}"
         clean = f"unset {' '.join(_PYTHON_ENV)}"
         return f'#!/bin/sh\n# {_MARK} {info}\n{clean}\n{command} "$@"\n'.encode()
-    python, script = (p.replace("%", "%%") for p in (target.python, target.script))
+    python = target.python.replace("%", "%%")
     # 実行中にこのファイルが書き換わっても、cmd が続きの行を読みに来ないように、
     # exit まで 1 行に書く（call は、終了コードを実行が終わってから読むため）
-    body = f'@"{python}" -I "{script}" %* & call exit /b %%errorlevel%%\r\n'
-    head = f"@rem {_MARK} {info}\r\n"
-    with contextlib.suppress(UnicodeError, LookupError):
-        encoded = body.encode("oem")  # cmd が読む文字コード
-        if encoded.decode("oem") == body:
-            return head.encode("ascii") + encoded
-    return head.encode("ascii") + b"@chcp 65001 >nul\r\n" + body.encode("utf-8")
+    body = f'@"{python}" -I {_script_argument(target.script)} %* & call exit /b %%errorlevel%%\r\n'
+    head = f"@rem {_MARK} {info}\r\n".encode("ascii")
+    if body.isascii():
+        return head + body.encode("ascii")
+    # Python のパスは cmd が読むので、ASCII では書けない。端末の文字コードは人や親の
+    # プロセスが変えていることがあるので、書いた文字コードに合わせてから読ませる
+    encoding, code_page = _oem_code_page()
+    with contextlib.suppress(UnicodeError):
+        encoded = body.encode(encoding)
+        if encoded.decode(encoding) == body:
+            return head + f"@chcp {code_page} >nul\r\n".encode("ascii") + encoded
+    return head + b"@chcp 65001 >nul\r\n" + body.encode("utf-8")
+
+
+def _script_argument(script: str) -> str:
+    """cmd に書く、Python に ``script`` を動かさせる引数。いつも ASCII。
+
+    cmd は、このファイルを端末の文字コードで読む。ASCII でない文字をそのまま書くと、
+    書いたときと違う文字コードの端末（UTF-8 にした端末など）では別の名前になるので、
+    Python の文字列の書き方（``\\u5730``）にして渡す。
+    """
+    if script.isascii():
+        return '"{}"'.format(script.replace("%", "%%"))
+    text = script.encode("unicode_escape").decode("ascii")
+    text = text.replace("'", r"\x27").replace("%", r"\x25")
+    return f"-c \"import runpy; runpy.run_path('{text}', run_name='__main__')\""
+
+
+def _oem_code_page() -> tuple[str, int]:
+    """Windows の既定の端末の文字コード。Windows のほかでは UTF-8。"""
+    if sys.platform != "win32":
+        return "utf-8", 65001
+    import ctypes
+
+    return "oem", ctypes.windll.kernel32.GetOEMCP()
 
 
 def read_target(path: Path) -> LauncherTarget | None:

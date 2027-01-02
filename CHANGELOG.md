@@ -1270,6 +1270,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The Hub started by pytest no longer keeps the current folder in use.
 
+- **The MCP launcher works from a folder with non-ASCII characters in any
+  console.** On Windows, Claude could not start the server when the plugin was in
+  such a folder (for example because of the user name) and the console used
+  another code page than the default, such as UTF-8.
 - **The MCP launcher no longer starts Python with `-I` on macOS and Linux**,
   which would keep the `python3` of QGIS for macOS from finding its standard
   library. Not yet checked on macOS.
