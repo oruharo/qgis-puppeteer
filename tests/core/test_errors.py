@@ -35,7 +35,7 @@ PASSED_ON = {"qgis_tools/ui/failures.py", "qgis_tools/ui/state.py"}
 def _dicts_of_failure(tree: ast.AST) -> Iterator[ast.Dict]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Dict):
-            for key, value in zip(node.keys, node.values, strict=True):
+            for key, value in zip(node.keys, node.values):  # noqa: B905 - 3.9
                 if (
                     isinstance(key, ast.Constant)
                     and key.value == "success"
