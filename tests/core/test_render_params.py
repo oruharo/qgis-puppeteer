@@ -36,6 +36,8 @@ class TestParseExtent:
             ([0, 1, "a", 3], "numbers"),
             ([2, 0, 1, 3], "xmin < xmax"),
             ([0, 3, 1, 3], "ymin < ymax"),
+            ([float("nan"), 0, 1, 1], "finite"),
+            ([0, 0, float("inf"), 1], "finite"),
         ],
     )
     def test_rejects_malformed_extents(self, value: object, message: str) -> None:

@@ -249,3 +249,22 @@ class TestHighLevelApi:
 
     def test_get_emissions_unknown_spy(self) -> None:
         assert signal_spy.get_emissions(999) == {"found": False, "emissions": [], "count": 0}
+
+
+def test_the_arguments_of_a_password_field_are_hidden() -> None:
+    signal = _FakeSignal()
+    widget = _FakeWidget(textChanged=signal)
+    secret = [True]
+    started = signal_spy.start_spy(
+        widget_resolver=lambda _selector: (widget, None),
+        selector={"object_name": "password"},
+        signal_name="textChanged",
+        is_secret=lambda w: w is widget and secret[0],
+    )
+    signal.emit("s3cret", hint="s3cret")
+    secret[0] = False
+    signal.emit("plain")
+    first, second = signal_spy.get_emissions(started["spy_id"])["emissions"]
+    assert first["masked"] is True
+    assert "s3cret" not in str(first)
+    assert second == {"args": ["plain"]}

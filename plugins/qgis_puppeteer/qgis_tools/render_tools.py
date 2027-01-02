@@ -33,6 +33,8 @@
 
 from __future__ import annotations
 
+import logging
+import math
 import os
 import tempfile
 import time
@@ -40,11 +42,19 @@ import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from . import image_output
+from .source_secrets import mask_secrets
+
+logger = logging.getLogger("qgis_puppeteer.qgis_tools.render_tools")
+
 # 1 辺の上限。誤って巨大な値を渡して GUI スレッドでメモリを食い潰さないため。
 MAX_SIDE_PX = 10_000
 DEFAULT_SIZE = (800, 600)
 DEFAULT_DPI = 96.0
 _INCH_IN_METERS = 0.0254
+# 範囲と件数を読んでも待たされないベクタのデータ元。データベースやサーバーは、範囲を
+# 求めるだけで全部を走査することがあるので、範囲の外かどうかを調べない
+_QUICK_VECTOR_PROVIDERS = frozenset({"ogr", "memory", "delimitedtext", "spatialite", "gpx"})
 
 
 class RenderParamError(ValueError):
@@ -75,6 +85,8 @@ def parse_extent(value: Any) -> tuple[float, float, float, float] | None:
         xmin, ymin, xmax, ymax = (float(v) for v in raw)
     except (TypeError, ValueError):
         raise RenderParamError("extent values must be numbers") from None
+    if not all(math.isfinite(v) for v in (xmin, ymin, xmax, ymax)):
+        raise RenderParamError("extent values must be finite numbers")
     if not (xmin < xmax and ymin < ymax):
         raise RenderParamError("extent must have xmin < xmax and ymin < ymax")
     return xmin, ymin, xmax, ymax
@@ -130,12 +142,13 @@ def render_map(
     antialiasing: bool = True,
     draw_labels: bool = True,
     draw_selection: bool = True,
+    overwrite: bool = False,
     iface: Any = None,
 ) -> dict[str, Any]:
     """指定した条件で地図を描画し、PNG に保存する。
 
     Args:
-        output_path: 保存先（省略時は一時ファイル）。
+        output_path: 保存先。``.png`` で終わる絶対パス（省略時は一時ファイル）。
         extent: ``[xmin, ymin, xmax, ymax]``（``crs`` の座標）。省略時はキャンバスの
             範囲（キャンバスが無ければレイヤ全体）。``crs`` だけ変えた場合は、元の
             範囲をその CRS に変換して使う。
@@ -148,14 +161,19 @@ def render_map(
         background_color: ``"#RRGGBB"`` / ``"#AARRGGBB"`` / 色名。省略時は
             キャンバス（無ければプロジェクト）の背景色。
         antialiasing / draw_labels / draw_selection: 描画フラグ。
+        overwrite: 既にあるファイルを置き換えるか。False なら ``file_exists`` で断る。
         iface: QGIS インターフェース（``None`` なら headless）。
 
     Returns:
         ``success``, ``path``, ``width``, ``height``, ``dpi``, ``crs``,
-        ``extent``（実際に描画した範囲）, ``layers``（描画したレイヤ ID）,
-        ``render_ms``, ``render_errors``（レイヤごとの描画エラー）。失敗時は
-        ``success: False`` と ``error``。
+        ``extent``（実際に描画した範囲）, ``layers``（描くように頼んだレイヤ ID）,
+        ``render_ms``, ``render_errors``（レイヤごとの描画エラー）,
+        ``skipped_layers``（そのうち描かれなかったレイヤと理由。:func:`skipped_layers`）。
+        失敗時は ``success: False`` と ``error``。
     """
+    refused = image_output.check_output_path(output_path, overwrite)
+    if refused is not None:
+        return refused
     try:
         size = parse_size(width, height)
         out_dpi = parse_dpi(dpi)
@@ -173,11 +191,11 @@ def render_map(
             draw_selection=draw_selection,
         )
     except RenderParamError as e:
-        return {"success": False, "error": str(e)}
+        return {"success": False, "error": mask_secrets(str(e))}
     except Exception as e:  # noqa: BLE001 - handler の戻り値で返す
         return {"success": False, "error": f"{type(e).__name__}: {e}"}
 
-    return _render_and_save(settings, output_path, out_dpi)
+    return _render_and_save(settings, output_path, out_dpi, overwrite, requested=layers)
 
 
 def _build_settings(
@@ -308,7 +326,117 @@ def _layers_extent(settings: Any, layers: Sequence[Any]) -> Any:
     return extent
 
 
-def _render_and_save(settings: Any, output_path: str | None, dpi: float) -> dict[str, Any]:
+_INVALID_LAYER = ("invalid_layer", "the layer is broken (its data source could not be opened)")
+
+
+def skipped_layers(
+    settings: Any, *, requested: Sequence[str] | None = None
+) -> list[dict[str, str]]:
+    """``settings`` で描いても画像に出ないと分かるレイヤと、その理由。
+
+    QGIS（``QgsMapRendererJob::prepareJobs``）は、壊れたレイヤと、縮尺・時間・高さの範囲の
+    外のレイヤを、描画エラーを残さずに飛ばす（壊れたレイヤのエラーは新しい版だけ）。同じ
+    条件をここで見る。レイヤの範囲が描く範囲の外のもの・地物が無いものも、すぐ分かれば足す。
+
+    Args:
+        requested: 名指しされたレイヤ ID。None なら、レイヤツリーで表示中のもの。
+
+    壊れたベクタと図形の無い表は、``setLayers`` が黙って除くので ``settings`` に残らない。
+    名指しされたか、表示中なら、除かれたものも入れる（表示中の表は、図形が無いのが
+    ふつうなので入れない）。
+    """
+    from qgis.core import QgsProject
+
+    project = QgsProject.instance()
+    layers = settings.layers()
+    found = []
+    kept = {layer.id() for layer in layers}
+    if requested is not None:
+        asked = [project.mapLayer(str(layer_id)) for layer_id in requested]
+    else:
+        asked = project.layerTreeRoot().checkedLayers()
+    for layer in asked:
+        if layer is None or layer.id() in kept:
+            continue
+        if not layer.isValid():
+            found.append((layer.id(), *_INVALID_LAYER))
+        elif requested is not None:
+            found.append((layer.id(), "no_geometry", "the layer has no geometry to draw"))
+    # まだ描けない設定（大きさや範囲が無い）では、縮尺も範囲も決まらない
+    for layer in layers if settings.hasValidSettings() else ():
+        try:
+            reason = _skip_reason(settings, layer)
+        except Exception:  # noqa: BLE001 - 付け足しの情報のために、画像ごと失敗にしない
+            logger.exception("could not tell whether layer %s is drawn", layer.id())
+            continue
+        if reason is not None:
+            found.append((layer.id(), *reason))
+    return [{"layer_id": i, "reason": code, "message": text} for i, code, text in found]
+
+
+def _skip_reason(settings: Any, layer: Any) -> tuple[str, str] | None:
+    """レイヤが描かれない理由の ``(コード, 説明)``。描かれる（か分からない）なら None。"""
+    if not layer.isValid():
+        return _INVALID_LAYER
+    scale = settings.scale()
+    if not layer.isInScaleRange(scale):
+        return "out_of_scale_range", f"the layer is not shown at this scale (1:{scale:.0f})"
+    temporal = layer.temporalProperties()
+    if (
+        settings.isTemporal()
+        and temporal is not None
+        and not temporal.isVisibleInTemporalRange(settings.temporalRange())
+    ):
+        return "out_of_temporal_range", "the layer is not shown in the time range of the map"
+    elevation = layer.elevationProperties()
+    z_range = settings.zRange()
+    if not z_range.isInfinite() and elevation is not None:
+        try:
+            visible = elevation.isVisibleInZRange(z_range, layer)
+        except TypeError:  # 古い QGIS は範囲だけを受ける
+            visible = elevation.isVisibleInZRange(z_range)
+        if not visible:
+            return "out_of_elevation_range", "the layer is not shown in the z range of the map"
+    return _nothing_in_extent(settings, layer)
+
+
+def _nothing_in_extent(settings: Any, layer: Any) -> tuple[str, str] | None:
+    """描く範囲に、そのレイヤのものが無いか。確かでなければ None。"""
+    from qgis.core import QgsCoordinateTransform, QgsRasterLayer, QgsVectorLayer
+
+    if isinstance(layer, QgsVectorLayer):
+        if layer.providerType() not in _QUICK_VECTOR_PROVIDERS:
+            return None
+        if layer.featureCount() == 0:
+            return "no_features", "the layer has no features"
+    elif not isinstance(layer, QgsRasterLayer):
+        return None
+    extent = layer.extent()
+    if extent.isNull():
+        return None
+    area = settings.visibleExtent()
+    area.grow(settings.extentBuffer())
+    try:
+        # QGIS と同じく、描く範囲をレイヤの CRS に直して比べる（レイヤ全体の範囲は、
+        # 出力の CRS の使える範囲を超えて、直せないことがある）
+        area = QgsCoordinateTransform(
+            settings.destinationCrs(), layer.crs(), settings.transformContext()
+        ).transformBoundingBox(area)
+    except Exception:  # noqa: BLE001 - QgsCsException。変換の失敗は描画エラーに出る
+        return None
+    if not area.isFinite() or area.intersects(extent):
+        return None
+    return "outside_extent", "the extent of the layer is outside the drawn extent"
+
+
+def _render_and_save(
+    settings: Any,
+    output_path: str | None,
+    dpi: float,
+    overwrite: bool,
+    *,
+    requested: Sequence[str] | None = None,
+) -> dict[str, Any]:
     from qgis.core import QgsMapRendererSequentialJob
 
     if output_path is None:
@@ -316,10 +444,7 @@ def _render_and_save(settings: Any, output_path: str | None, dpi: float) -> dict
         output_path = os.path.join(
             tempfile.gettempdir(), f"qgis_render_map-{os.getpid()}-{uuid.uuid4().hex[:8]}.png"
         )
-    directory = os.path.dirname(output_path)
-    if directory:
-        os.makedirs(directory, exist_ok=True)
-
+    skipped = skipped_layers(settings, requested=requested)
     started = time.perf_counter()
     job = QgsMapRendererSequentialJob(settings)
     job.start()
@@ -330,8 +455,17 @@ def _render_and_save(settings: Any, output_path: str | None, dpi: float) -> dict
     dpm = dots_per_meter(dpi)
     image.setDotsPerMeterX(dpm)
     image.setDotsPerMeterY(dpm)
-    if not image.save(output_path, "PNG"):
-        return {"success": False, "error": f"could not save the image to {output_path}"}
+    try:
+        with image_output.scratch_image(output_path) as scratch:
+            if not image.save(scratch, "PNG"):
+                return {"success": False, "error": f"could not save the image to {output_path}"}
+            # 描いている間にできたファイルも上書きしない
+            refused = image_output.check_output_path(output_path, overwrite)
+            if refused is not None:
+                return refused
+            image_output.put_in_place(scratch, output_path)
+    except OSError as e:
+        return {"success": False, "error": f"could not save the image to {output_path}: {e}"}
 
     visible = settings.visibleExtent()
     crs = settings.destinationCrs()
@@ -350,5 +484,9 @@ def _render_and_save(settings: Any, output_path: str | None, dpi: float) -> dict
         },
         "layers": [layer.id() for layer in settings.layers()],
         "render_ms": round(render_ms, 1),
-        "render_errors": [{"layer_id": e.layerID, "message": e.message} for e in job.errors()],
+        # データ元のエラーの文は、接続先の URL やパスワードを含むことがある
+        "render_errors": [
+            {"layer_id": e.layerID, "message": mask_secrets(e.message)} for e in job.errors()
+        ],
+        "skipped_layers": skipped,
     }

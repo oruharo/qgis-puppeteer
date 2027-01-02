@@ -53,11 +53,34 @@ QgsProject.instance().layerTreeRoot().findLayer(far.id()).setItemVisibilityCheck
 empty = QgsVectorLayer("Polygon?crs=EPSG:4326", "empty", "memory")
 QgsProject.instance().addMapLayer(empty)
 
+broken = QgsVectorLayer(os.path.join(OUT, "gone.shp"), "broken", "ogr")
+hidden_by_scale = QgsVectorLayer("Polygon?crs=EPSG:4326", "scale", "memory")
+hidden_by_scale.dataProvider().addFeatures([_g])
+hidden_by_scale.setScaleBasedVisibility(True)
+hidden_by_scale.setMinimumScale(2)
+hidden_by_scale.setMaximumScale(1)
+table = QgsVectorLayer("NoGeometry?field=a:integer", "table", "memory")
+for _l in (broken, hidden_by_scale, table):
+    QgsProject.instance().addMapLayer(_l, False)
+_asked = [layer, far, empty, broken, hidden_by_scale, table]
+
+def shot_with_broken_layer():
+    # 壊れたレイヤがレイヤツリーで表示中のとき（レイヤは名指ししない）。
+    shown = QgsVectorLayer(os.path.join(OUT, "lost.shp"), "lost", "ogr")
+    QgsProject.instance().addMapLayer(shown)
+    res = shot("lost", extent=box)
+    res["lost"] = shown.id()
+    QgsProject.instance().removeMapLayer(shown.id())
+    return res
+
 RESULT = {{
+    "skipped": shot("skipped", layers=[_l.id() for _l in _asked], extent=box),
+    "names": {{_l.id(): _l.name() for _l in _asked}},
     "far": shot("far", layers=[far.id()], width=64, height=64),
     "empty": shot("x", layers=[empty.id()]),
     "default_path_1": render_map(width=8, height=8),
     "default_path_2": render_map(width=8, height=8),
+    "broken_shown": shot_with_broken_layer(),
     "a": shot("a", extent=box, width=200, height=100, background_color="#ffffff"),
     "b": shot("b", extent=box, width=200, height=100, background_color="#ffffff"),
     "dpi": shot("dpi", extent=box, width=200, height=100, dpi=300),
@@ -116,6 +139,28 @@ def test_layers_and_crs_overrides(renders: dict[str, Any]) -> None:
 
 def test_render_errors_are_reported(renders: dict[str, Any]) -> None:
     assert renders["a"]["render_errors"] == []
+
+
+def test_layers_that_were_not_drawn_are_listed(renders: dict[str, Any]) -> None:
+    """QGIS は、壊れたレイヤなどを描画エラーを残さずに飛ばす。"""
+    res = renders["skipped"]
+    assert res["success"], res
+    reasons = {renders["names"][e["layer_id"]]: e["reason"] for e in res["skipped_layers"]}
+    assert reasons == {
+        "far": "outside_extent",
+        "empty": "no_features",
+        "broken": "invalid_layer",
+        "scale": "out_of_scale_range",
+        "table": "no_geometry",
+    }
+    # レイヤツリーで表示中の 2 つのうち、描かれなかったのは地物の無い方だけ
+    assert [e["reason"] for e in renders["a"]["skipped_layers"]] == ["no_features"]
+
+
+def test_a_broken_layer_that_is_shown_is_listed(renders: dict[str, Any]) -> None:
+    res = renders["broken_shown"]
+    reasons = {e["layer_id"]: e["reason"] for e in res["skipped_layers"]}
+    assert reasons[res["lost"]] == "invalid_layer"
 
 
 def test_headless_layers_without_extent_draw_those_layers(renders: dict[str, Any]) -> None:

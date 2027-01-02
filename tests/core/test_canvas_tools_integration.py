@@ -185,6 +185,39 @@ ANGLE = {"object_name": "angle", "root_object_name": "host"}
 R["text_selector"] = run(press_key, {"text": "45.5", "target": ANGLE})
 R["edit_text"] = edit.text()
 R["edit_focused"] = _app.focusWidget() is edit
+# Tab で移ったら、続きは移った先の欄に入る
+second = QLineEdit(host)
+second.setObjectName("second")
+lay.addWidget(second)
+second.show()
+QWidget.setTabOrder(edit, second)
+edit.clear()
+R["tabbed"] = run(press_key, {"text": "1\\t2", "target": ANGLE})
+R["tabbed_text"] = [edit.text(), second.text()]
+
+# モーダルの窓の裏のキャンバスと、モーダルの中のキャンバス
+from qgis.PyQt.QtWidgets import QDialog
+dialog = QDialog(host)
+inside = QgsMapCanvas(dialog)
+inside.setObjectName("inside")
+inside.resize(200, 150)
+dialog.resize(200, 150)
+dialog.setModal(True)
+exception_recorder.clear()
+queued_modal = canvas_mouse({"point": [10, 40], "pixel": True, "wait": False}, iface)
+dialog.show()
+tool.log = []
+for _ in range(5):
+    _app.processEvents()
+R["modal_later"] = {"result": queued_modal, "log": list(tool.log),
+                    "recorded": [r["message"] for r in exception_recorder.get_recent()]}
+R["modal_mouse"] = run(canvas_mouse, {"point": [10, 40], "pixel": True})
+R["modal_key"] = run(press_key, {"key": "a"})
+INSIDE = {"object_name": "inside"}
+R["modal_inside"] = run(canvas_mouse, {"point": [10, 40], "pixel": True, "canvas": INSIDE})
+dialog.close()
+_app.processEvents()
+
 R["bad_key"] = run(press_key, {"key": "NoSuchKey"})
 R["both"] = run(press_key, {"key": "Escape", "text": "x"})
 R["text_press"] = run(press_key, {"text": "x", "action": "press"})
@@ -341,6 +374,21 @@ def test_typing_sends_return_for_a_newline_and_shift_for_capitals(r: dict[str, A
     assert [(e[1], e[2]) for e in presses] == [(ord("A"), "a"), (ord("B"), "B"), (return_key, "\r")]
     assert presses[0][3] & shift == 0
     assert presses[1][3] & shift
+
+
+def test_typing_follows_the_focus(r: dict[str, Any]) -> None:
+    assert r["tabbed"]["result"]["success"] is True
+    assert r["tabbed_text"] == ["1", "2"]
+
+
+def test_a_canvas_behind_a_modal_is_refused(r: dict[str, Any]) -> None:
+    for name in ("modal_mouse", "modal_key"):
+        assert r[name]["result"]["error"] == "widget_covered", name
+        assert r[name]["log"] == []
+    assert r["modal_inside"]["result"]["success"] is True
+    assert r["modal_later"]["result"]["queued"] is True
+    assert r["modal_later"]["log"] == []
+    assert any("widget_covered" in m for m in r["modal_later"]["recorded"])
 
 
 def test_key_misuse_is_refused(r: dict[str, Any]) -> None:

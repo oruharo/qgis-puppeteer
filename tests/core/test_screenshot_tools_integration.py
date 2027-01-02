@@ -31,17 +31,29 @@ from qgis_puppeteer.qgis_tools.screenshot_tools import take_screenshot
 OUT = {str(out)!r}
 
 
-class _Canvas:
+from qgis.PyQt.QtCore import QObject, pyqtSignal
+
+
+class _Canvas(QObject):
     \"\"\"saveAsImage だけを持つキャンバスの代役。書く画像の大きさを決められる。\"\"\"
 
+    renderStarting = pyqtSignal()
+
     def __init__(self, size):
+        super().__init__()
         self.size = size
+
+    def isDrawing(self):
+        return False
 
     def isVisible(self):
         return True
 
     def mapSettings(self):
         return self
+
+    def layers(self):
+        return []
 
     def hasValidSettings(self):
         return True
@@ -75,7 +87,9 @@ RESULT = {{
     "headless_one_side": take_screenshot(os.path.join(OUT, "one.png"), 120, None),
     "gui": take_screenshot(os.path.join(OUT, "gui.png"), 800, 600, _Iface((123, 45))),
     "gui_not_written": take_screenshot(os.path.join(OUT, "none.png"), None, None, _Iface(None)),
-    "gui_stale": take_screenshot(stale, None, None, _Iface(None)),
+    "gui_stale": take_screenshot(stale, None, None, _Iface(None), overwrite=True),
+    "stale_width": QImage(stale).width(),
+    "gui_exists": take_screenshot(stale, None, None, _Iface((123, 45))),
     "default_1": take_screenshot(None, 8, 8),
     "default_2": take_screenshot(None, 8, 8),
 }}
@@ -115,6 +129,11 @@ def test_gui_says_so_when_nothing_was_written(shots: dict[str, Any]) -> None:
 def test_a_stale_file_is_not_reported_as_the_new_image(shots: dict[str, Any]) -> None:
     """saveAsImage が何も書かなかったら、古いファイルのサイズで成功にしない。"""
     assert shots["gui_stale"]["success"] is False
+    assert shots["stale_width"] == 10  # 撮れなかったら、元の画像は残る
+
+
+def test_an_existing_file_needs_overwrite(shots: dict[str, Any]) -> None:
+    assert shots["gui_exists"]["error"] == "file_exists"
 
 
 def test_default_paths_do_not_collide(shots: dict[str, Any]) -> None:
@@ -129,8 +148,13 @@ def canvas_shots(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
         f"""
 from qgis.PyQt.QtCore import QEventLoop, QTimer
 from qgis.PyQt.QtGui import QColor, QImage
+from qgis.core import QgsRectangle
 from qgis.gui import QgsMapCanvas
-from qgis_puppeteer.qgis_tools.screenshot_tools import take_screenshot
+from qgis_puppeteer.qgis_tools.screenshot_tools import (
+    get_canvas_extent,
+    set_canvas_extent,
+    take_screenshot,
+)
 
 OUT = {str(out)!r}
 
@@ -174,7 +198,16 @@ canvas.refresh()
 loop.exec()
 drawn = shot("drawn")
 
-RESULT = {{"hidden": hidden, "blank": blank, "drawn": drawn}}
+# 範囲を変えた直後に撮る。地物の外へ移すので、前の絵のままなら赤が写る
+canvas.setExtent(QgsRectangle(100, 100, 110, 110))
+canvas.refresh()
+moved = shot("moved")
+
+square = set_canvas_extent(0, 0, 10, 10, _Iface(canvas))
+now = get_canvas_extent(_Iface(canvas))
+
+RESULT = {{"hidden": hidden, "blank": blank, "drawn": drawn, "moved": moved,
+          "square": square, "now": now}}
 """,
         gui=True,
     )
@@ -204,3 +237,21 @@ def test_a_drawn_canvas_is_saved_as_drawn(canvas_shots: dict[str, Any]) -> None:
     assert res["success"], res
     assert res["center_rgba"] == "0xffff0000"  # 赤いポリゴン
     assert res["files"] == ["drawn.pgw", "drawn.png"]
+
+
+def test_set_extent_returns_what_the_canvas_shows(canvas_shots: dict[str, Any]) -> None:
+    """160 x 90 のキャンバスは、正方形の範囲を横に広げて映す。"""
+    res, now = canvas_shots["square"], canvas_shots["now"]
+    assert res["extent"] == {k: now[k] for k in ("xmin", "ymin", "xmax", "ymax")}
+    assert res["extent"]["xmax"] - res["extent"]["xmin"] > 15
+    assert res["requested_extent"] == {"xmin": 0, "ymin": 0, "xmax": 10, "ymax": 10}
+    assert res["crs"] == now["crs"] == "EPSG:4326"
+
+
+def test_the_image_shows_the_extent_that_was_just_set(canvas_shots: dict[str, Any]) -> None:
+    """refresh() は予約だけなので、待たずに撮ると前の絵が写る。"""
+    res = canvas_shots["moved"]
+    assert res["success"], res
+    assert res["complete"] is True
+    assert res["center_rgba"] == "0xff123456"  # 背景だけ
+    assert [e["reason"] for e in res["skipped_layers"]] == ["outside_extent"]

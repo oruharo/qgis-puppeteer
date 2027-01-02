@@ -48,10 +48,10 @@ PARAMETERS: dict[str, frozenset[str]] = {
         "qgis_execute_with_permission": "code permission",
         "qgis_get_whitelist": "",
         "qgis_clear_session_permissions": "",
-        "qgis_screenshot": "output_path width height",
+        "qgis_screenshot": "output_path width height overwrite",
         "qgis_render_map": (
             "output_path extent crs width height dpi layers background_color "
-            "antialiasing draw_labels draw_selection"
+            "antialiasing draw_labels draw_selection overwrite"
         ),
         "qgis_get_canvas_extent": "",
         "qgis_set_canvas_extent": "xmin ymin xmax ymax wait",
@@ -202,6 +202,7 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
         params.get("width"),
         params.get("height"),
         iface,
+        overwrite=params.get("overwrite", False),
     )
 
     handlers["qgis_render_map"] = lambda params: render_tools.render_map(
@@ -216,6 +217,7 @@ def build_handlers(iface: Any | None = None) -> dict[str, Handler]:
         antialiasing=params.get("antialiasing", True),
         draw_labels=params.get("draw_labels", True),
         draw_selection=params.get("draw_selection", True),
+        overwrite=params.get("overwrite", False),
         iface=iface,
     )
 
@@ -447,6 +449,7 @@ def build_test_handlers(iface: Any | None = None) -> dict[str, Handler]:
             selector=params["selector"],
             signal_name=params["signal"],
             max_emissions=params.get("max_emissions"),
+            is_secret=ui_tools._is_secret_widget,  # noqa: SLF001 - 内部 API 利用
         )
 
     def _signal_spy_get_emissions(params: dict[str, Any]) -> dict[str, Any]:
@@ -474,6 +477,7 @@ def build_test_handlers(iface: Any | None = None) -> dict[str, Handler]:
                 "timed_out": False,
                 "matched": False,
                 "diagnostics": dict(diag) if diag is not None else None,
+                **signal_spy.selector_failure(diag),
             }
         signal = getattr(widget, params["signal"], None)
         if signal is None or not hasattr(signal, "connect"):
@@ -484,8 +488,14 @@ def build_test_handlers(iface: Any | None = None) -> dict[str, Handler]:
 
         def _on_emit(*args: Any) -> None:
             captured["fired"] = True
-            captured["args"] = signal_spy.serialize_args(args)
-            loop.quit()
+            try:
+                try:
+                    secret = ui_tools._is_secret_widget(widget)  # noqa: SLF001 - 内部 API 利用
+                except RuntimeError:  # 部品がもう無い（destroyed など）。中身は伏せる
+                    secret = True
+                captured.update(signal_spy.emission_record(args, secret=secret))
+            finally:
+                loop.quit()
 
         signal.connect(_on_emit)
         QTimer.singleShot(timeout_ms, loop.quit)
@@ -497,6 +507,7 @@ def build_test_handlers(iface: Any | None = None) -> dict[str, Handler]:
             "args": captured["args"],
             "timed_out": not captured["fired"],
             "matched": True,
+            **({"masked": True} if captured.get("masked") else {}),
         }
 
     handlers["test.signal_spy_start"] = _signal_spy_start

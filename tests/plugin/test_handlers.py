@@ -286,8 +286,16 @@ class TestScreenshotHandlers:
         iface = object()
         handlers = build_handlers(iface)
         handlers["qgis_screenshot"]({"output_path": "/tmp/a.png", "width": 800, "height": 600})
-        args, _ = fake_tools["shot"].take_screenshot.calls[0]
+        args, kwargs = fake_tools["shot"].take_screenshot.calls[0]
         assert args == ("/tmp/a.png", 800, 600, iface)
+        assert kwargs == {"overwrite": False}
+
+    def test_overwrite_reaches_both_image_tools(self, fake_tools: dict[str, Any]) -> None:
+        handlers = _import_build_handlers()(None)
+        for command in ("qgis_screenshot", "qgis_render_map"):
+            handlers[command]({"output_path": "/tmp/a.png", "overwrite": True})
+        for tool in (fake_tools["shot"].take_screenshot, fake_tools["render"].render_map):
+            assert tool.calls[0][1]["overwrite"] is True
 
     def test_screenshot_defaults_all_to_none(self, fake_tools: dict[str, Any]) -> None:
         build_handlers = _import_build_handlers()
@@ -316,6 +324,7 @@ class TestScreenshotHandlers:
             "antialiasing": True,
             "draw_labels": False,
             "draw_selection": True,
+            "overwrite": False,
             "iface": iface,
         }
 

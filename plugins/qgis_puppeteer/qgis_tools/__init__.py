@@ -17,5 +17,7 @@ QGIS プラグイン（`qgis_plugin`）から `Worker` に登録される handle
 - `queued`            : 操作をイベントループに積んですぐ返す（`wait=False`）
 - `code_analyzer`     : `python_executor` が使うコード静的解析
 - `permission_manager`: `python_executor` が使う whitelist 永続化
+- `image_output`      : 画像の保存先の確かめと置き換え（既にあるファイルを失わない）
+- `source_secrets`    : レイヤのソースからパスワード・API キーを除く
 
 """

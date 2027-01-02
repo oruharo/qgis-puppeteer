@@ -47,3 +47,49 @@ RESULT = json.loads(sent)["result"]["features"][0]["attributes"]
         "none": None,
         "v": 0.5,
     }
+
+
+def test_names_expressions_and_sources() -> None:
+    result = run_in_qgis(
+        """
+from qgis.core import QgsFeature, QgsProject, QgsVectorLayer
+from qgis_puppeteer.qgis_tools.layer_tools import get_layer_info, list_layers, select_features
+
+layers = [QgsVectorLayer("None?field=name:string", "L", "memory") for _ in range(2)]
+feature = QgsFeature(layers[0].fields())
+feature.setAttributes(["a"])
+layers[0].dataProvider().addFeatures([feature])
+db = QgsVectorLayer(
+    "dbname='gis' host=127.0.0.1 port=1 user='me' key='id' table=\\"t\\" password='S3cret'",
+    "db",
+    "ogr",
+)
+QgsProject.instance().addMapLayers([*layers, db])
+first = layers[0].id()
+
+def error(expression):
+    return select_features(first, expression).get("error")
+
+RESULT = {
+    "ambiguous": get_layer_info("L"),
+    "by_id": select_features(first, "\\"NAME\\" = 'a'"),
+    "first": first,
+    "errors": [error(e) for e in ("name = ", "nothing = 1", "no_such_function(1)", "")],
+    "allowed": [error(e) for e in (
+        "attribute('name') = 'a'",
+        "$id > 0",
+        "count(1, filter:=name = 'a') = 1",
+        "aggregate('L', 'count', \\"other\\") = 1",
+    )],
+    "sources": [layer.get("source") for layer in list_layers()["layers"]],
+}
+""",
+    )
+    assert result["ambiguous"]["error"] == "layer_ambiguous"
+    assert len(result["ambiguous"]["candidates"]) == 2
+    assert result["by_id"]["selected_count"] == 1
+    assert result["by_id"]["layer_id"] == result["first"]
+    assert result["errors"] == ["invalid_expression"] * 4
+    assert result["allowed"] == [None] * 4
+    assert "S3cret" not in str(result["sources"])
+    assert any("dbname='gis'" in source for source in result["sources"])

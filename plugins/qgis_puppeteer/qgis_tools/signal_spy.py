@@ -16,7 +16,8 @@ Qt 依存（``QApplication`` / ``QObject`` / ``QEventLoop``）は本モジュー
 ## test 側 API（``handlers.py`` 経由）
 
 - ``test.signal_spy_start(selector, signal, scope?)`` → ``{spy_id, count}``
-- ``test.signal_spy_get_emissions(spy_id, since_index?)`` → ``{emissions, count}``
+- ``test.signal_spy_get_emissions(spy_id, since_index?)``
+  → ``{found, count, emissions, next_index, dropped}``
 - ``test.signal_spy_count(spy_id)`` → ``{count}``
 - ``test.signal_spy_stop(spy_id)`` → ``{ok}``
 - ``test.wait_for_signal(selector, signal, timeout_ms?, scope?)``
@@ -33,6 +34,8 @@ import itertools
 import logging
 from collections.abc import Callable
 from typing import Any
+
+from qgis_puppeteer.action_log import REDACTED
 
 logger = logging.getLogger("qgis_puppeteer.signal_spy")
 
@@ -57,6 +60,13 @@ def serialize_args(args: tuple[Any, ...]) -> list[Any]:
     return out
 
 
+def emission_record(args: tuple[Any, ...], *, secret: bool) -> dict[str, Any]:
+    """発火 1 回の記録。パスワード欄の信号なら、引数（入れた文字など）を伏せる。"""
+    if secret:
+        return {"args": [REDACTED] * len(args), "masked": True}
+    return {"args": serialize_args(args)}
+
+
 def _safe_repr(value: Any) -> str:
     try:
         return repr(value)
@@ -72,7 +82,8 @@ class Spy:
 
     ``emissions`` は dict のリスト（each: ``{"args": [...], "kwargs": {...}}``）。
     数千 emission オーダーまでは普通に保持する想定（必要なら ``max_emissions``
-    で上限を付けて古いものから drop することも可能）。
+    で上限を付けて古いものから drop することも可能）。``count`` は捨てた分も入れた
+    発火の回数、``dropped`` は捨てた数。
     """
 
     def __init__(
@@ -82,21 +93,37 @@ class Spy:
         selector: dict[str, Any],
         signal_name: str,
         max_emissions: int | None = None,
+        is_secret: Callable[[], bool] = lambda: False,
     ) -> None:
         self.spy_id = spy_id
+        # 発火のたびに確かめる（パスワード欄は、あとから表示に切り替えられる）
+        self._is_secret = is_secret
         self.selector = selector
         self.signal_name = signal_name
         self.max_emissions = max_emissions
         self.emissions: list[dict[str, Any]] = []
+        self.count = 0
         # disconnect 用に bound signal を保持（None なら未接続）
         self._signal: Any | None = None
 
+    @property
+    def dropped(self) -> int:
+        """上限を超えて捨てた数。``emissions[0]`` の通し番号（0 始まり）でもある。"""
+        return self.count - len(self.emissions)
+
     def handle(self, *args: Any, **kwargs: Any) -> None:
         """signal が emit された時に呼ばれる slot 本体。"""
-        record: dict[str, Any] = {"args": serialize_args(args)}
+        try:
+            secret = self._is_secret()
+        except RuntimeError:  # 部品がもう無い（destroyed など）。発火は数え、中身は伏せる
+            secret = True
+        record = emission_record(args, secret=secret)
         if kwargs:
-            record["kwargs"] = {str(k): _safe_repr(v) for k, v in kwargs.items()}
+            record["kwargs"] = {
+                str(k): REDACTED if secret else _safe_repr(v) for k, v in kwargs.items()
+            }
         self.emissions.append(record)
+        self.count += 1
         if self.max_emissions is not None and len(self.emissions) > self.max_emissions:
             # 先頭を drop（FIFO）。max_emissions=N なら N+1 になった瞬間 1 件捨てる
             self.emissions.pop(0)
@@ -130,6 +157,7 @@ class SpyRegistry:
         selector: dict[str, Any],
         signal_name: str,
         max_emissions: int | None = None,
+        is_secret: Callable[[], bool] = lambda: False,
     ) -> Spy:
         spy_id = next(self._counter)
         spy = Spy(
@@ -137,6 +165,7 @@ class SpyRegistry:
             selector=selector,
             signal_name=signal_name,
             max_emissions=max_emissions,
+            is_secret=is_secret,
         )
         self._by_id[spy_id] = spy
         return spy
@@ -176,21 +205,39 @@ def get_registry() -> SpyRegistry:
 # ============================================================
 
 
+def selector_failure(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
+    """部品が見つからなかった結果に足す項目。
+
+    selector の書き間違いなら失敗の印（``success`` / ``error`` / ``message``）。「今は無い」
+    だけなら何も足さない（``matched: False`` で分かる）。
+    """
+    if diagnostics is None or diagnostics.get("reason") != "invalid_selector":
+        return {}
+    return {
+        "success": False,
+        "error": "invalid_selector",
+        "message": diagnostics.get("message"),
+    }
+
+
 def start_spy(
     *,
     widget_resolver: Callable[[dict[str, Any]], Any],
     selector: dict[str, Any],
     signal_name: str,
     max_emissions: int | None = None,
+    is_secret: Callable[[Any], bool] = lambda _widget: False,
 ) -> dict[str, Any]:
     """selector で widget を解決し、``signal_name`` 属性に Spy を connect する。
 
     ``widget_resolver`` は ``ui_tools._find_widget(selector)`` 相当を期待する
     （戻り値は ``(widget, diagnostics)``）。テスト容易性のため依存注入。
+    ``is_secret`` が True を返す widget（パスワード欄）の発火は、引数を伏せて記録する。
 
     Returns:
         ``{"spy_id": int, "matched": bool, "diagnostics": dict | None}``
         widget 解決失敗時は ``matched=False`` で diagnostics を返す（spy_id は -1）。
+        selector の書き間違いなら ``success: False`` と ``error: "invalid_selector"`` も。
         signal 属性が無い場合は ``ValueError`` を raise する。
     """
     widget, diag = widget_resolver(selector)
@@ -199,6 +246,7 @@ def start_spy(
             "spy_id": -1,
             "matched": False,
             "diagnostics": dict(diag) if diag is not None else None,
+            **selector_failure(diag),
         }
     signal = getattr(widget, signal_name, None)
     if signal is None or not hasattr(signal, "connect"):
@@ -209,6 +257,7 @@ def start_spy(
         selector=selector,
         signal_name=signal_name,
         max_emissions=max_emissions,
+        is_secret=lambda: is_secret(widget),
     )
     spy.attach(signal)
     return {"spy_id": spy.spy_id, "matched": True, "diagnostics": None}
@@ -217,18 +266,20 @@ def start_spy(
 def get_emissions(spy_id: int, *, since_index: int = 0) -> dict[str, Any]:
     """spy_id の emissions のうち ``since_index`` 以降のものを返す。
 
-    ``since_index`` を使うことで前回照会以降の差分だけを取れる。
+    ``since_index`` に前回の ``next_index`` を渡すと、それ以降の差分だけを取れる。番号は
+    spy を始めてからの通し番号で、``max_emissions`` で古いものを捨てても変わらない。
+    ``count`` は捨てた分も入れた発火の回数、``dropped`` は捨てた数（``since_index`` より
+    大きければ、その差だけ読めなかった）。
     """
     spy = _REGISTRY.get(spy_id)
     if spy is None:
         return {"found": False, "emissions": [], "count": 0}
-    since = max(int(since_index), 0)
-    emissions = list(spy.emissions[since:])
     return {
         "found": True,
-        "count": len(spy.emissions),
-        "emissions": emissions,
-        "next_index": len(spy.emissions),
+        "count": spy.count,
+        "emissions": spy.emissions[max(int(since_index) - spy.dropped, 0) :],
+        "next_index": spy.count,
+        "dropped": spy.dropped,
     }
 
 
