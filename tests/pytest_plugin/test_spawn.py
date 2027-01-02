@@ -1267,7 +1267,7 @@ class TestForceKillPid:
 class TestShutdownRegisteredWorkers:
     def test_every_listed_worker_is_stopped(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """session の後片付けも、pid に taskkill /T ではなく同じ手順で閉じる。"""
-        from pytest_qgis_puppeteer.plugin import _shutdown_registered_workers
+        from pytest_qgis_puppeteer._plugin.fixtures_hub import shutdown_registered_workers
 
         stopped: list[tuple[str, int]] = []
         monkeypatch.setattr(
@@ -1279,7 +1279,7 @@ class TestShutdownRegisteredWorkers:
         )
         client = _FakeAutomationClient()
         client.feed([_FakeInstance("a", 111), _FakeInstance("b", 222)])
-        _shutdown_registered_workers(client)  # type: ignore[arg-type]
+        shutdown_registered_workers(client)  # type: ignore[arg-type]
         assert stopped == [("a", 111), ("b", 222)]
 
 

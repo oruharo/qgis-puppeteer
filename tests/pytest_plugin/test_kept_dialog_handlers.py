@@ -111,7 +111,7 @@ import types
 import pytest
 import pytest_qgis_puppeteer.spawn as spawn
 from pytest_qgis_puppeteer.automation_client import E2EAutomationClient
-from pytest_qgis_puppeteer.plugin import SessionQgis
+from pytest_qgis_puppeteer._plugin.state import SessionQgis
 from qgis_puppeteer.client import AutomationClient, RequestError
 from qgis_puppeteer.protocol import Error, ErrorCode
 

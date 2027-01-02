@@ -1,7 +1,7 @@
 """diagnostic bundle 出力ロジックの単体テスト（ADR-0002 §13、B4）。
 
 実 QGIS / Hub に依存せず、fake client / fake item で `_build_diag_meta` と
-``_dump_diagnostic_bundle`` の動作を検証する。``_drain_pipe_to_list`` の
+``dump_diagnostic_bundle`` の動作を検証する。``_drain_pipe_to_list`` の
 buffer truncate 挙動も合わせて確認。
 """
 
@@ -16,14 +16,13 @@ from typing import Any
 
 import pytest
 from pytest_qgis_puppeteer._environments import EnvironmentSpec
-from pytest_qgis_puppeteer.plugin import (
-    _CONFIG_ATTR_ACTIVE_ENV,
-    _CONFIG_ATTR_HUB_STDERR_BUF,
-    _CONFIG_ATTR_HUB_STDOUT_BUF,
-    _HUB_LOG_TAIL_LINES,
-    _build_diag_meta,
-    _drain_pipe_to_list,
-    _dump_diagnostic_bundle,
+from pytest_qgis_puppeteer._plugin.bundle import _build_diag_meta, dump_diagnostic_bundle
+from pytest_qgis_puppeteer._plugin.fixtures_hub import _drain_pipe_to_list
+from pytest_qgis_puppeteer._plugin.state import (
+    CONFIG_ATTR_ACTIVE_ENV,
+    CONFIG_ATTR_HUB_STDERR_BUF,
+    CONFIG_ATTR_HUB_STDOUT_BUF,
+    HUB_LOG_TAIL_LINES,
 )
 
 # ============================================================
@@ -175,18 +174,18 @@ class TestDrainPipeToList:
         assert len(buf) == 2
 
     def test_truncates_to_tail_limit(self) -> None:
-        # _HUB_LOG_TAIL_LINES + 100 行を流して、末尾だけ残ることを確認
-        n = _HUB_LOG_TAIL_LINES + 100
+        # HUB_LOG_TAIL_LINES + 100 行を流して、末尾だけ残ることを確認
+        n = HUB_LOG_TAIL_LINES + 100
         data = "".join(f"line {i}\n" for i in range(n))
         stream = io.BytesIO(data.encode())
         buf: list[str] = []
         _drain_pipe_to_list(stream, buf)
-        # 直近 _HUB_LOG_TAIL_LINES 行だけが残る
-        assert len(buf) == _HUB_LOG_TAIL_LINES
+        # 直近 HUB_LOG_TAIL_LINES 行だけが残る
+        assert len(buf) == HUB_LOG_TAIL_LINES
         # 最後の行は 末尾の line
         assert buf[-1] == f"line {n - 1}"
         # 最初の行は捨てられている
-        assert buf[0] == f"line {n - _HUB_LOG_TAIL_LINES}"
+        assert buf[0] == f"line {n - HUB_LOG_TAIL_LINES}"
 
     def test_does_not_raise_on_none_stream(self) -> None:
         # 念のため None 渡し（caller 側で stream が None になるケースの保険）
@@ -218,7 +217,7 @@ class TestBuildDiagMeta:
         active_env: EnvironmentSpec | None = None,
     ) -> _FakeItem:
         config = _FakeConfig(ini=ini)
-        setattr(config, _CONFIG_ATTR_ACTIVE_ENV, active_env)
+        setattr(config, CONFIG_ATTR_ACTIVE_ENV, active_env)
         return _FakeItem(
             nodeid="tests/test_x.py::test_y",
             config=config,
@@ -319,7 +318,7 @@ class TestBuildDiagMeta:
 
 
 # ============================================================
-# _dump_diagnostic_bundle: end-to-end output check
+# dump_diagnostic_bundle: end-to-end output check
 # ============================================================
 
 
@@ -339,10 +338,10 @@ class TestDumpDiagnosticBundle:
                 "qgis_diag_dir": str(tmp_path / "diag"),
             }
         )
-        setattr(config, _CONFIG_ATTR_ACTIVE_ENV, active_env)
+        setattr(config, CONFIG_ATTR_ACTIVE_ENV, active_env)
         if with_hub_logs:
-            setattr(config, _CONFIG_ATTR_HUB_STDOUT_BUF, ["hub-stdout-line-1"])
-            setattr(config, _CONFIG_ATTR_HUB_STDERR_BUF, ["err-line-1", "err-line-2"])
+            setattr(config, CONFIG_ATTR_HUB_STDOUT_BUF, ["hub-stdout-line-1"])
+            setattr(config, CONFIG_ATTR_HUB_STDERR_BUF, ["err-line-1", "err-line-2"])
         client = _FakeAutomationClient()
         item = _FakeItem(
             nodeid="tests/test_x.py::test_y",
@@ -356,7 +355,7 @@ class TestDumpDiagnosticBundle:
         report = _FakeReport(longrepr="my-traceback-text")
         call = _FakeCall(ValueError, "something went wrong")
 
-        _dump_diagnostic_bundle(item, report=report, call=call)  # type: ignore[arg-type]
+        dump_diagnostic_bundle(item, report=report, call=call)  # type: ignore[arg-type]
 
         # diagnostic dir 内のサブディレクトリを 1 つ取り出す
         diag_root = tmp_path / "diag"
@@ -395,7 +394,7 @@ class TestDumpDiagnosticBundle:
             client=None,
         )
         # automation_client fixture を要求していない → no-op で抜ける
-        _dump_diagnostic_bundle(item)  # type: ignore[arg-type]
+        dump_diagnostic_bundle(item)  # type: ignore[arg-type]
         assert not (tmp_path / "diag").exists()
 
     def test_env_partition_directory(self, tmp_path: Path) -> None:
@@ -403,7 +402,7 @@ class TestDumpDiagnosticBundle:
         env = EnvironmentSpec(name="auth", qgis_bin="env-qgis.exe")
         item, _, _ = self._make_setup(tmp_path, active_env=env)
         report = _FakeReport()
-        _dump_diagnostic_bundle(item, report=report)  # type: ignore[arg-type]
+        dump_diagnostic_bundle(item, report=report)  # type: ignore[arg-type]
 
         # diag root が "<tmp_path>/auth/diag" に切り替わっている
         env_dir = tmp_path / "auth" / "diag"
@@ -415,7 +414,7 @@ class TestDumpDiagnosticBundle:
         """hub_process が走っていない（dev mode 等）ケースは hub log を書かない。"""
         item, _, _ = self._make_setup(tmp_path, with_hub_logs=False)
         report = _FakeReport()
-        _dump_diagnostic_bundle(item, report=report)  # type: ignore[arg-type]
+        dump_diagnostic_bundle(item, report=report)  # type: ignore[arg-type]
 
         bundle = next((tmp_path / "diag").iterdir())
         assert not (bundle / "hub_stdout.log").exists()
@@ -426,7 +425,7 @@ class TestDumpDiagnosticBundle:
     def test_no_traceback_when_longrepr_none(self, tmp_path: Path) -> None:
         item, _, _ = self._make_setup(tmp_path)
         report = _FakeReport(longrepr=None)
-        _dump_diagnostic_bundle(item, report=report)  # type: ignore[arg-type]
+        dump_diagnostic_bundle(item, report=report)  # type: ignore[arg-type]
 
         bundle = next((tmp_path / "diag").iterdir())
         assert not (bundle / "traceback.txt").exists()
@@ -451,9 +450,9 @@ class TestActionsJsonlDump:
                 "qgis_diag_dir": str(tmp_path / "diag"),
             }
         )
-        setattr(config, _CONFIG_ATTR_ACTIVE_ENV, None)
-        setattr(config, _CONFIG_ATTR_HUB_STDOUT_BUF, [])
-        setattr(config, _CONFIG_ATTR_HUB_STDERR_BUF, [])
+        setattr(config, CONFIG_ATTR_ACTIVE_ENV, None)
+        setattr(config, CONFIG_ATTR_HUB_STDOUT_BUF, [])
+        setattr(config, CONFIG_ATTR_HUB_STDERR_BUF, [])
         client = _FakeAutomationClient()
         recorder = ActionRecorder()
         client.set_recorder(recorder)
@@ -482,7 +481,7 @@ class TestActionsJsonlDump:
         )
 
         report = _FakeReport(longrepr="tb")
-        _dump_diagnostic_bundle(item, report=report)  # type: ignore[arg-type]
+        dump_diagnostic_bundle(item, report=report)  # type: ignore[arg-type]
 
         bundle = next((tmp_path / "diag").iterdir())
         actions_path = bundle / "actions.jsonl"
@@ -509,7 +508,7 @@ class TestActionsJsonlDump:
         """recorder は attach されているが record が 1 件も無いケースは空 file。"""
         item, _client, _recorder = self._setup_with_recorder(tmp_path)
         report = _FakeReport()
-        _dump_diagnostic_bundle(item, report=report)  # type: ignore[arg-type]
+        dump_diagnostic_bundle(item, report=report)  # type: ignore[arg-type]
 
         bundle = next((tmp_path / "diag").iterdir())
         actions_path = bundle / "actions.jsonl"
@@ -525,9 +524,9 @@ class TestActionsJsonlDump:
                 "qgis_diag_dir": str(tmp_path / "diag"),
             }
         )
-        setattr(config, _CONFIG_ATTR_ACTIVE_ENV, None)
-        setattr(config, _CONFIG_ATTR_HUB_STDOUT_BUF, [])
-        setattr(config, _CONFIG_ATTR_HUB_STDERR_BUF, [])
+        setattr(config, CONFIG_ATTR_ACTIVE_ENV, None)
+        setattr(config, CONFIG_ATTR_HUB_STDOUT_BUF, [])
+        setattr(config, CONFIG_ATTR_HUB_STDERR_BUF, [])
         client = _FakeAutomationClient()  # recorder 未 attach（None のまま）
         item = _FakeItem(
             nodeid="tests/test_x.py::test_y",
@@ -535,7 +534,7 @@ class TestActionsJsonlDump:
             client=client,
         )
         report = _FakeReport()
-        _dump_diagnostic_bundle(item, report=report)  # type: ignore[arg-type]
+        dump_diagnostic_bundle(item, report=report)  # type: ignore[arg-type]
 
         bundle = next((tmp_path / "diag").iterdir())
         # recorder が None → actions.jsonl は出さない（他のファイルは出る）
@@ -563,9 +562,9 @@ class TestB5bScreenshotsRename:
                 "qgis_diag_dir": str(tmp_path / "diag"),
             }
         )
-        setattr(config, _CONFIG_ATTR_ACTIVE_ENV, None)
-        setattr(config, _CONFIG_ATTR_HUB_STDOUT_BUF, [])
-        setattr(config, _CONFIG_ATTR_HUB_STDERR_BUF, [])
+        setattr(config, CONFIG_ATTR_ACTIVE_ENV, None)
+        setattr(config, CONFIG_ATTR_HUB_STDOUT_BUF, [])
+        setattr(config, CONFIG_ATTR_HUB_STDERR_BUF, [])
         client = _FakeAutomationClient()
         recorder = ActionRecorder()
         client.set_recorder(recorder)
@@ -602,7 +601,7 @@ class TestB5bScreenshotsRename:
         (pending_dir / "0001.png").write_bytes(b"\x89PNG fake1")
 
         report = _FakeReport()
-        _dump_diagnostic_bundle(item, report=report)  # type: ignore[arg-type]
+        dump_diagnostic_bundle(item, report=report)  # type: ignore[arg-type]
 
         bundle = next((tmp_path / "diag").iterdir())
         # bundle 内に screenshots/ ができ、PNG 2 枚が在る
@@ -624,7 +623,7 @@ class TestB5bScreenshotsRename:
         recorder.record(command="cmd", params={})
 
         report = _FakeReport()
-        _dump_diagnostic_bundle(item, report=report)  # type: ignore[arg-type]
+        dump_diagnostic_bundle(item, report=report)  # type: ignore[arg-type]
 
         bundle = next((tmp_path / "diag").iterdir())
         assert not (bundle / "screenshots").exists()
@@ -634,7 +633,7 @@ class TestB5bScreenshotsRename:
         item, _client, recorder, pending_dir = self._setup(tmp_path, with_pending=True)
         assert pending_dir is not None
 
-        # bundle dir の生成は _dump_diagnostic_bundle がやるが、target を先回りで
+        # bundle dir の生成は dump_diagnostic_bundle がやるが、target を先回りで
         # 作って衝突を再現する。bundle dir 名は timestamp 込みなので分からない →
         # 先に PNG を pending に置いて 1 回 dump → 2 度目 dump で衝突を観測する手法
         # は複雑。ここでは fallback コードパスの最低限カバーで OK とする。
@@ -647,7 +646,7 @@ class TestB5bScreenshotsRename:
         )
 
         # 1 回目の dump で rename される
-        _dump_diagnostic_bundle(item, report=_FakeReport())  # type: ignore[arg-type]
+        dump_diagnostic_bundle(item, report=_FakeReport())  # type: ignore[arg-type]
         bundle1 = next((tmp_path / "diag").iterdir())
         assert (bundle1 / "screenshots" / "0000.png").exists()
         # pending は消えた
@@ -668,7 +667,7 @@ class TestSpawnLogsInBundle:
     def _setup_with_active_worker(
         self, tmp_path: Path, *, stdout_lines: list[str], stderr_lines: list[str]
     ) -> _FakeItem:
-        from pytest_qgis_puppeteer.plugin import _CONFIG_ATTR_ACTIVE_FRESH_WORKERS
+        from pytest_qgis_puppeteer._plugin.state import CONFIG_ATTR_ACTIVE_FRESH_WORKERS
         from pytest_qgis_puppeteer.spawn import SpawnedWorker
 
         config = _FakeConfig(
@@ -677,15 +676,15 @@ class TestSpawnLogsInBundle:
                 "qgis_diag_dir": str(tmp_path / "diag"),
             }
         )
-        setattr(config, _CONFIG_ATTR_ACTIVE_ENV, None)
-        setattr(config, _CONFIG_ATTR_HUB_STDOUT_BUF, [])
-        setattr(config, _CONFIG_ATTR_HUB_STDERR_BUF, [])
+        setattr(config, CONFIG_ATTR_ACTIVE_ENV, None)
+        setattr(config, CONFIG_ATTR_HUB_STDOUT_BUF, [])
+        setattr(config, CONFIG_ATTR_HUB_STDERR_BUF, [])
 
         worker = SpawnedWorker(instance_id="fresh-1", pid=99999, label="fresh")
         worker._captured_stdout.extend(stdout_lines)
         worker._captured_stderr.extend(stderr_lines)
         nodeid = "tests/test_x.py::test_y"
-        setattr(config, _CONFIG_ATTR_ACTIVE_FRESH_WORKERS, {nodeid: worker})
+        setattr(config, CONFIG_ATTR_ACTIVE_FRESH_WORKERS, {nodeid: worker})
 
         client = _FakeAutomationClient()
         return _FakeItem(nodeid=nodeid, config=config, client=client)
@@ -696,7 +695,7 @@ class TestSpawnLogsInBundle:
             stdout_lines=["spawn out 1", "spawn out 2"],
             stderr_lines=["GDAL warn", "PROJ info"],
         )
-        _dump_diagnostic_bundle(item, report=_FakeReport())  # type: ignore[arg-type]
+        dump_diagnostic_bundle(item, report=_FakeReport())  # type: ignore[arg-type]
 
         bundle = next((tmp_path / "diag").iterdir())
         assert (bundle / "spawn_stdout.log").exists()
@@ -711,7 +710,7 @@ class TestSpawnLogsInBundle:
 
     def test_no_spawn_logs_when_no_active_worker(self, tmp_path: Path) -> None:
         """active worker dict が空 / 該当 nodeid が居ない → spawn_*.log は出さない。"""
-        from pytest_qgis_puppeteer.plugin import _CONFIG_ATTR_ACTIVE_FRESH_WORKERS
+        from pytest_qgis_puppeteer._plugin.state import CONFIG_ATTR_ACTIVE_FRESH_WORKERS
 
         config = _FakeConfig(
             ini={
@@ -719,14 +718,14 @@ class TestSpawnLogsInBundle:
                 "qgis_diag_dir": str(tmp_path / "diag"),
             }
         )
-        setattr(config, _CONFIG_ATTR_ACTIVE_ENV, None)
-        setattr(config, _CONFIG_ATTR_HUB_STDOUT_BUF, [])
-        setattr(config, _CONFIG_ATTR_HUB_STDERR_BUF, [])
-        setattr(config, _CONFIG_ATTR_ACTIVE_FRESH_WORKERS, {})  # 空
+        setattr(config, CONFIG_ATTR_ACTIVE_ENV, None)
+        setattr(config, CONFIG_ATTR_HUB_STDOUT_BUF, [])
+        setattr(config, CONFIG_ATTR_HUB_STDERR_BUF, [])
+        setattr(config, CONFIG_ATTR_ACTIVE_FRESH_WORKERS, {})  # 空
         client = _FakeAutomationClient()
         item = _FakeItem(nodeid="tests/test_x.py::test_y", config=config, client=client)
 
-        _dump_diagnostic_bundle(item, report=_FakeReport())  # type: ignore[arg-type]
+        dump_diagnostic_bundle(item, report=_FakeReport())  # type: ignore[arg-type]
 
         bundle = next((tmp_path / "diag").iterdir())
         # active worker が居ないので spawn_*.log は出ない（他は出る）
@@ -738,7 +737,7 @@ class TestSpawnLogsInBundle:
     def test_spawn_logs_empty_when_buffers_empty(self, tmp_path: Path) -> None:
         """worker は active だが drain buffer が空 → 空 file を生成。"""
         item = self._setup_with_active_worker(tmp_path, stdout_lines=[], stderr_lines=[])
-        _dump_diagnostic_bundle(item, report=_FakeReport())  # type: ignore[arg-type]
+        dump_diagnostic_bundle(item, report=_FakeReport())  # type: ignore[arg-type]
 
         bundle = next((tmp_path / "diag").iterdir())
         # ファイルは出る（「在る = 試行成功」と分かる方が運用が楽）が中身は空
@@ -761,7 +760,7 @@ class TestBundleQgisMessages:
 
         config = _FakeConfig(ini={"qgis_diag_dir": str(tmp_path / "diag")})
         item = _FakeItem(nodeid="tests/test_x.py::test_y", config=config, client=_Client())
-        _dump_diagnostic_bundle(item, report=_FakeReport())  # type: ignore[arg-type]
+        dump_diagnostic_bundle(item, report=_FakeReport())  # type: ignore[arg-type]
 
         [bundle] = list((tmp_path / "diag").iterdir())
         lines = (bundle / "qgis_messages.jsonl").read_text(encoding="utf-8").splitlines()
@@ -773,7 +772,7 @@ class TestBundleQgisMessages:
         item = _FakeItem(
             nodeid="tests/test_x.py::test_y", config=config, client=_FakeAutomationClient()
         )
-        _dump_diagnostic_bundle(item, report=_FakeReport())  # type: ignore[arg-type]
+        dump_diagnostic_bundle(item, report=_FakeReport())  # type: ignore[arg-type]
         [bundle] = list((tmp_path / "diag").iterdir())
         assert (bundle / "meta.json").exists()
         assert not (bundle / "qgis_messages.jsonl").exists()

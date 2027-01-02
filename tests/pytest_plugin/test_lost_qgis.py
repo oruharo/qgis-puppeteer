@@ -22,7 +22,7 @@ import types
 
 import pytest
 import pytest_qgis_puppeteer.spawn as spawn
-from pytest_qgis_puppeteer.plugin import SessionQgis
+from pytest_qgis_puppeteer._plugin.state import SessionQgis
 from qgis_puppeteer.client import RequestError
 from qgis_puppeteer.protocol import Error, ErrorCode
 
@@ -171,10 +171,10 @@ def test_before(qgis): qgis.ping()
 def test_fresh(qgis): qgis.ping()
 
 def test_after(qgis, automation_client, request):
-    from pytest_qgis_puppeteer.plugin import _CONFIG_ATTR_ACTIVE_FRESH_WORKERS
+    from pytest_qgis_puppeteer._plugin.state import CONFIG_ATTR_ACTIVE_FRESH_WORKERS
     assert automation_client.default == "lost-test-1"  # session の QGIS
     assert automation_client.states["lost-test-2"] == "crashed"  # 止めてある
-    assert getattr(request.config, _CONFIG_ATTR_ACTIVE_FRESH_WORKERS) == {}
+    assert getattr(request.config, CONFIG_ATTR_ACTIVE_FRESH_WORKERS) == {}
     qgis.ping()
 """,
         conftest="""
@@ -342,8 +342,8 @@ def test_3(qgis, qgis_process): assert qgis_process.start_count == 1
 def test_1(qgis): pass
 
 def test_2(request):
-    from pytest_qgis_puppeteer.plugin import _CONFIG_ATTR_RESTART_SESSION_QGIS
-    assert not getattr(request.config, _CONFIG_ATTR_RESTART_SESSION_QGIS, False)
+    from pytest_qgis_puppeteer._plugin.state import CONFIG_ATTR_RESTART_SESSION_QGIS
+    assert not getattr(request.config, CONFIG_ATTR_RESTART_SESSION_QGIS, False)
 """,
             conftest="""
 @pytest.fixture(scope="session")

@@ -1770,11 +1770,11 @@ class TestReleaseDialogHandlersAtTheEndOfATest:
 
     class _Item:
         def __init__(self, *, failed: bool) -> None:
-            from pytest_qgis_puppeteer.plugin import _CALL_FAILED_KEY
+            from pytest_qgis_puppeteer._plugin.state import CALL_FAILED_KEY
 
             self.nodeid = "test_x.py::test_save"
             self.stash = pytest.Stash()
-            self.stash[_CALL_FAILED_KEY] = failed
+            self.stash[CALL_FAILED_KEY] = failed
 
     def _client(self) -> E2EAutomationClient:
         ok = {"success": True}
@@ -1784,17 +1784,17 @@ class TestReleaseDialogHandlersAtTheEndOfATest:
         return e2e
 
     def test_an_unused_once_handler_warns_with_the_test_name(self) -> None:
-        from pytest_qgis_puppeteer.plugin import _release_dialog_handlers
+        from pytest_qgis_puppeteer._plugin.checks import release_dialog_handlers
 
         with pytest.warns(QgisUnusedDialogHandlerWarning) as record:
-            _release_dialog_handlers(self._Item(failed=False), self._client())  # type: ignore[arg-type]
+            release_dialog_handlers(self._Item(failed=False), self._client())  # type: ignore[arg-type]
         assert len(record) == 1
         message = str(record[0].message)
         assert message.startswith("test_x.py::test_save: dialog handler 'unused'")
         assert "button='No'" in message
 
     def test_a_failed_test_does_not_warn(self, recwarn: pytest.WarningsRecorder) -> None:
-        from pytest_qgis_puppeteer.plugin import _release_dialog_handlers
+        from pytest_qgis_puppeteer._plugin.checks import release_dialog_handlers
 
-        _release_dialog_handlers(self._Item(failed=True), self._client())  # type: ignore[arg-type]
+        release_dialog_handlers(self._Item(failed=True), self._client())  # type: ignore[arg-type]
         assert not [w for w in recwarn if w.category is QgisUnusedDialogHandlerWarning]

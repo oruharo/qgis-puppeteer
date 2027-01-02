@@ -16,7 +16,9 @@ from typing import Any
 
 import pytest
 from pytest_qgis_puppeteer import plugin, spawn
-from pytest_qgis_puppeteer.plugin import SessionQgis
+from pytest_qgis_puppeteer._plugin import fixtures_hub
+from pytest_qgis_puppeteer._plugin.state import SessionQgis
+from pytest_qgis_puppeteer._settings import ENV_DEV_MODE
 from qgis_puppeteer.client import NotConnectedError
 
 _SLEEP = [sys.executable, "-c", "import time; time.sleep(60)"]
@@ -33,7 +35,7 @@ def procs(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[subprocess.Popen[byt
             super().__init__(*args, **kwargs)
             started.append(self)
 
-    monkeypatch.delenv(plugin.ENV_DEV_MODE, raising=False)
+    monkeypatch.delenv(ENV_DEV_MODE, raising=False)
     monkeypatch.setattr(subprocess, "Popen", _Popen)
     yield started
     for proc in started:
@@ -154,8 +156,8 @@ class TestHubProcess:
         """``hub_process`` fixture の中身を、眠るだけの「Hub」で動かす。"""
         script = tmp_path / "fake_hub.py"
         script.write_text("import time; time.sleep(60)", encoding="utf-8")
-        monkeypatch.setattr(plugin, "_hub_bootstrap_path", lambda: script)
-        monkeypatch.setattr(plugin, "_resolve_hub_qgis_python", lambda *a: sys.executable)
+        monkeypatch.setattr(fixtures_hub, "_hub_bootstrap_path", lambda: script)
+        monkeypatch.setattr(fixtures_hub, "_resolve_hub_qgis_python", lambda *a: sys.executable)
 
         def _run() -> None:
             class _Config:
@@ -173,7 +175,7 @@ class TestHubProcess:
         def _interrupt(*_args: Any, **_kwargs: Any) -> None:
             raise KeyboardInterrupt
 
-        monkeypatch.setattr(plugin, "_wait_hub_ready", _interrupt)
+        monkeypatch.setattr(fixtures_hub, "_wait_hub_ready", _interrupt)
         with pytest.raises(KeyboardInterrupt):
             run()
         assert procs[0].poll() is not None
@@ -181,7 +183,7 @@ class TestHubProcess:
     def test_a_second_interrupt_does_not_leave_the_hub(
         self, run: Any, procs: list[subprocess.Popen[bytes]], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        real = plugin._stop_hub
+        real = fixtures_hub._stop_hub
         calls: list[int] = []
 
         def _interrupt(*_args: Any, **_kwargs: Any) -> None:
@@ -193,8 +195,8 @@ class TestHubProcess:
                 raise KeyboardInterrupt
             real(proc, **kwargs)
 
-        monkeypatch.setattr(plugin, "_wait_hub_ready", _interrupt)
-        monkeypatch.setattr(plugin, "_stop_hub", _stop)
+        monkeypatch.setattr(fixtures_hub, "_wait_hub_ready", _interrupt)
+        monkeypatch.setattr(fixtures_hub, "_stop_hub", _stop)
         with pytest.raises(KeyboardInterrupt):
             run()
         assert procs[0].poll() is not None

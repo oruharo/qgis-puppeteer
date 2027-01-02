@@ -16,8 +16,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pytest_qgis_puppeteer import _process_guard, plugin, spawn
+from pytest_qgis_puppeteer import _process_guard, spawn
+from pytest_qgis_puppeteer._plugin import fixtures_hub
 from pytest_qgis_puppeteer._process_guard import guard
+from pytest_qgis_puppeteer._settings import ENV_DEV_MODE
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Job Object は Windows だけ")
 
@@ -207,7 +209,7 @@ class _Client:
 class TestCtrlCWhileClosing:
     @pytest.fixture(autouse=True)
     def _not_dev(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv(plugin.ENV_DEV_MODE, raising=False)
+        monkeypatch.delenv(ENV_DEV_MODE, raising=False)
 
     @pytest.mark.parametrize("job", [True, False])
     def test_spawn_qgis_kills_at_once(
@@ -269,7 +271,7 @@ class TestCtrlCWhileClosing:
             ]
         )
         with pytest.raises(KeyboardInterrupt):
-            plugin._shutdown_registered_workers(client)  # type: ignore[arg-type]
+            fixtures_hub.shutdown_registered_workers(client)  # type: ignore[arg-type]
         assert killed == [1002]  # 1001 は stop_registered_worker が止める
 
     def test_the_hub_is_killed_at_once(
@@ -284,9 +286,9 @@ class TestCtrlCWhileClosing:
             if len(calls) == 1:
                 raise KeyboardInterrupt
 
-        monkeypatch.setattr(plugin, "_stop_hub", _stop)
+        monkeypatch.setattr(fixtures_hub, "_stop_hub", _stop)
         with pytest.raises(KeyboardInterrupt):
-            plugin._stop_hub_now_if_interrupted(proc, guard(proc), hub_port=1, hub_pid=2)
+            fixtures_hub._stop_hub_now_if_interrupted(proc, guard(proc), hub_port=1, hub_pid=2)
         assert calls == [(1, 2), (None, None)]
         proc.wait(timeout=10)
         assert _wait_for(lambda: _gone(pid))
@@ -295,7 +297,7 @@ class TestCtrlCWhileClosing:
 def test_spawn_qgis_leaves_no_guard_and_no_target_behind(
     sleepers: _Sleepers, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv(plugin.ENV_DEV_MODE, raising=False)
+    monkeypatch.delenv(ENV_DEV_MODE, raising=False)
     client = _Client()
     client.default = "before"
     with spawn.spawn_qgis(

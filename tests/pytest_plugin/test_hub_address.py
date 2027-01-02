@@ -15,8 +15,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pytest_qgis_puppeteer import automation_client as automation_client_module
+from pytest_qgis_puppeteer._plugin.settings import hub_address
+from pytest_qgis_puppeteer._settings import ENV_DEV_MODE
 from pytest_qgis_puppeteer.automation_client import E2EAutomationClient
-from pytest_qgis_puppeteer.plugin import ENV_DEV_MODE, _hub_address
 from qgis_puppeteer.hub_file import ENV_HUB_FILE, HubFileInfo
 
 pytest_plugins = ["pytester"]
@@ -34,22 +35,22 @@ class _Config:
 
 
 # ============================================================
-# _hub_address
+# hub_address
 # ============================================================
 
 
 class TestHubAddress:
     def test_none_when_not_given(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(ENV_DEV_MODE, raising=False)
-        assert _hub_address(_Config(None)) is None  # type: ignore[arg-type]
+        assert hub_address(_Config(None)) is None  # type: ignore[arg-type]
 
     def test_the_address_in_dev_mode(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(ENV_DEV_MODE, "1")
-        assert _hub_address(_Config("192.0.2.1:8765")) == "192.0.2.1:8765"  # type: ignore[arg-type]
+        assert hub_address(_Config("192.0.2.1:8765")) == "192.0.2.1:8765"  # type: ignore[arg-type]
 
     def test_a_bracketed_ipv6_address_is_accepted(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(ENV_DEV_MODE, "1")
-        assert _hub_address(_Config("[::1]:8765")) == "[::1]:8765"  # type: ignore[arg-type]
+        assert hub_address(_Config("[::1]:8765")) == "[::1]:8765"  # type: ignore[arg-type]
 
     @pytest.mark.parametrize("address", ["192.0.2.1", "192.0.2.1:", "host:port"])
     def test_an_address_without_a_port_is_a_usage_error(
@@ -57,12 +58,12 @@ class TestHubAddress:
     ) -> None:
         monkeypatch.setenv(ENV_DEV_MODE, "1")
         with pytest.raises(pytest.UsageError, match="--qgis-hub-address"):
-            _hub_address(_Config(address))  # type: ignore[arg-type]
+            hub_address(_Config(address))  # type: ignore[arg-type]
 
     def test_outside_dev_mode_is_a_usage_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(ENV_DEV_MODE, raising=False)
         with pytest.raises(pytest.UsageError, match="dev mode"):
-            _hub_address(_Config("192.0.2.1:8765"))  # type: ignore[arg-type]
+            hub_address(_Config("192.0.2.1:8765"))  # type: ignore[arg-type]
 
 
 # ============================================================

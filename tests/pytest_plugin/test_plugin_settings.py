@@ -1,6 +1,6 @@
 """pytest-qgis-puppeteer plugin の設定解決ロジックの単体テスト。
 
-`_resolve_qgis_command()` 等は純粋に config / env を参照するだけなので、
+`resolve_qgis_command()` 等は純粋に config / env を参照するだけなので、
 fake config / monkeypatch で挙動を検証する。fixture 自体（subprocess を
 spawn するもの）は実 QGIS が要るので別経路（integration test）で扱う。
 """
@@ -11,20 +11,24 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pytest_qgis_puppeteer.plugin import (
+from pytest_qgis_puppeteer._plugin.bundle import (
+    pending_screenshot_dir,
+    resolve_diag_capture_screenshots,
+)
+from pytest_qgis_puppeteer._plugin.checks import format_uncaught_exceptions
+from pytest_qgis_puppeteer._plugin.fixtures_hub import _resolve_hub_qgis_python
+from pytest_qgis_puppeteer._plugin.restart import resolve_auto_fresh_after_failure
+from pytest_qgis_puppeteer._plugin.settings import (
+    _resolve_setting,
+    resolve_fail_on_uncaught_exception,
+    resolve_qgis_args,
+    resolve_qgis_command,
+)
+from pytest_qgis_puppeteer._plugin.state import (
     ENV_QGIS_ARGS,
     ENV_QGIS_BIN,
     ENV_QGIS_COMMAND,
     ENV_QGIS_PYTHON,
-    _format_uncaught_exceptions,
-    _pending_screenshot_dir,
-    _resolve_auto_fresh_after_failure,
-    _resolve_diag_capture_screenshots,
-    _resolve_fail_on_uncaught_exception,
-    _resolve_hub_qgis_python,
-    _resolve_qgis_args,
-    _resolve_qgis_command,
-    _resolve_setting,
 )
 from qgis_puppeteer import __version__
 
@@ -62,7 +66,7 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # ============================================================
-# _resolve_qgis_command
+# resolve_qgis_command
 # ============================================================
 
 
@@ -71,11 +75,11 @@ class TestResolveQgisCommand:
 
     def test_returns_empty_when_nothing_set(self) -> None:
         config = _FakeConfig()
-        assert _resolve_qgis_command(config) == []  # type: ignore[arg-type]
+        assert resolve_qgis_command(config) == []  # type: ignore[arg-type]
 
     def test_cli_string_is_split(self) -> None:
         config = _FakeConfig(options={"qgis_command": "launcher.bat --config abc"})
-        assert _resolve_qgis_command(config) == [  # type: ignore[arg-type]
+        assert resolve_qgis_command(config) == [  # type: ignore[arg-type]
             "launcher.bat",
             "--config",
             "abc",
@@ -83,7 +87,7 @@ class TestResolveQgisCommand:
 
     def test_cli_list_passes_through(self) -> None:
         config = _FakeConfig(options={"qgis_command": ["launcher.bat", "--config", "abc"]})
-        assert _resolve_qgis_command(config) == [  # type: ignore[arg-type]
+        assert resolve_qgis_command(config) == [  # type: ignore[arg-type]
             "launcher.bat",
             "--config",
             "abc",
@@ -92,7 +96,7 @@ class TestResolveQgisCommand:
     def test_env_used_when_cli_unset(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(ENV_QGIS_COMMAND, 'launcher.bat --config "ab c"')
         config = _FakeConfig()
-        assert _resolve_qgis_command(config) == [  # type: ignore[arg-type]
+        assert resolve_qgis_command(config) == [  # type: ignore[arg-type]
             "launcher.bat",
             "--config",
             "ab c",
@@ -100,7 +104,7 @@ class TestResolveQgisCommand:
 
     def test_ini_used_when_cli_and_env_unset(self) -> None:
         config = _FakeConfig(ini={"qgis_command": ["launcher.bat", "--config", "abc"]})
-        assert _resolve_qgis_command(config) == [  # type: ignore[arg-type]
+        assert resolve_qgis_command(config) == [  # type: ignore[arg-type]
             "launcher.bat",
             "--config",
             "abc",
@@ -112,16 +116,16 @@ class TestResolveQgisCommand:
             options={"qgis_command": "from-cli.bat"},
             ini={"qgis_command": ["from-ini.bat"]},
         )
-        assert _resolve_qgis_command(config) == ["from-cli.bat"]  # type: ignore[arg-type]
+        assert resolve_qgis_command(config) == ["from-cli.bat"]  # type: ignore[arg-type]
 
     def test_env_wins_over_ini(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(ENV_QGIS_COMMAND, "from-env.bat")
         config = _FakeConfig(ini={"qgis_command": ["from-ini.bat"]})
-        assert _resolve_qgis_command(config) == ["from-env.bat"]  # type: ignore[arg-type]
+        assert resolve_qgis_command(config) == ["from-env.bat"]  # type: ignore[arg-type]
 
 
 # ============================================================
-# _resolve_qgis_args / _resolve_setting
+# resolve_qgis_args / _resolve_setting
 # ============================================================
 
 
@@ -130,12 +134,12 @@ class TestResolveQgisArgs:
 
     def test_empty_returns_empty(self) -> None:
         config = _FakeConfig()
-        assert _resolve_qgis_args(config) == []  # type: ignore[arg-type]
+        assert resolve_qgis_args(config) == []  # type: ignore[arg-type]
 
     def test_env_split(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(ENV_QGIS_ARGS, "--profile foo --noversioncheck")
         config = _FakeConfig()
-        assert _resolve_qgis_args(config) == [  # type: ignore[arg-type]
+        assert resolve_qgis_args(config) == [  # type: ignore[arg-type]
             "--profile",
             "foo",
             "--noversioncheck",
@@ -192,7 +196,7 @@ class TestResolveSetting:
 
 
 # ============================================================
-# B5b: _resolve_diag_capture_screenshots / _pending_screenshot_dir
+# B5b: resolve_diag_capture_screenshots / pending_screenshot_dir
 # ============================================================
 
 
@@ -202,11 +206,11 @@ class TestResolveDiagCaptureScreenshots:
     def test_default_true_when_unset(self) -> None:
         config = _FakeConfig(ini={})
         # 未設定（_FakeConfig.getini が "" を返す）→ 既定 True
-        assert _resolve_diag_capture_screenshots(config) is True  # type: ignore[arg-type]
+        assert resolve_diag_capture_screenshots(config) is True  # type: ignore[arg-type]
 
     def test_empty_string_is_default_true(self) -> None:
         config = _FakeConfig(ini={"qgis_diag_capture_screenshots": ""})
-        assert _resolve_diag_capture_screenshots(config) is True  # type: ignore[arg-type]
+        assert resolve_diag_capture_screenshots(config) is True  # type: ignore[arg-type]
 
     @pytest.mark.parametrize(
         "value",
@@ -214,7 +218,7 @@ class TestResolveDiagCaptureScreenshots:
     )
     def test_truthy_values(self, value: str) -> None:
         config = _FakeConfig(ini={"qgis_diag_capture_screenshots": value})
-        assert _resolve_diag_capture_screenshots(config) is True  # type: ignore[arg-type]
+        assert resolve_diag_capture_screenshots(config) is True  # type: ignore[arg-type]
 
     @pytest.mark.parametrize(
         "value",
@@ -222,13 +226,13 @@ class TestResolveDiagCaptureScreenshots:
     )
     def test_falsy_values(self, value: str) -> None:
         config = _FakeConfig(ini={"qgis_diag_capture_screenshots": value})
-        assert _resolve_diag_capture_screenshots(config) is False  # type: ignore[arg-type]
+        assert resolve_diag_capture_screenshots(config) is False  # type: ignore[arg-type]
 
     @pytest.mark.parametrize("value", ["ture", "anything-else", "2", "none"])
     def test_a_misspelled_value_is_refused(self, value: str) -> None:
         config = _FakeConfig(ini={"qgis_diag_capture_screenshots": value})
         with pytest.raises(pytest.UsageError, match="qgis_diag_capture_screenshots must be"):
-            _resolve_diag_capture_screenshots(config)  # type: ignore[arg-type]
+            resolve_diag_capture_screenshots(config)  # type: ignore[arg-type]
 
 
 class TestPendingScreenshotDir:
@@ -240,7 +244,7 @@ class TestPendingScreenshotDir:
         class _StubNode:
             nodeid = "tests/test_x.py::test_y"
 
-        path = _pending_screenshot_dir(config, _StubNode())  # type: ignore[arg-type]
+        path = pending_screenshot_dir(config, _StubNode())  # type: ignore[arg-type]
         # 親は <diag_root>/_pending
         assert path.parent == (tmp_path / "diag" / "_pending")
         # leaf は safe_filename(nodeid) + "_" + timestamp
@@ -253,7 +257,7 @@ class TestPendingScreenshotDir:
             # コロン / スラッシュ / 山括弧などは _ に置換される
             nodeid = "tests/foo<bar>::baz[param=1]"
 
-        path = _pending_screenshot_dir(config, _StubNode())  # type: ignore[arg-type]
+        path = pending_screenshot_dir(config, _StubNode())  # type: ignore[arg-type]
         # path-safe な leaf 名（特殊記号は _ に置換）
         leaf = path.name
         for ch in (":", "<", ">", "[", "]", "="):
@@ -271,32 +275,32 @@ class TestResolveAutoFreshAfterFailure:
     def test_default_off_when_unset(self) -> None:
         config = _FakeConfig(ini={})
         # 未設定（_FakeConfig.getini が "" を返す）→ 既定 off（opt-in）
-        assert _resolve_auto_fresh_after_failure(config) is None  # type: ignore[arg-type]
+        assert resolve_auto_fresh_after_failure(config) is None  # type: ignore[arg-type]
 
     def test_empty_string_is_off(self) -> None:
         config = _FakeConfig(ini={"qgis_auto_fresh_after_failure": ""})
-        assert _resolve_auto_fresh_after_failure(config) is None  # type: ignore[arg-type]
+        assert resolve_auto_fresh_after_failure(config) is None  # type: ignore[arg-type]
 
     @pytest.mark.parametrize("value", ["true", "True", "1", "yes", "on", "  TRUE  "])
     def test_truthy_values_mean_the_next_test(self, value: str) -> None:
         config = _FakeConfig(ini={"qgis_auto_fresh_after_failure": value})
-        assert _resolve_auto_fresh_after_failure(config) == "test"  # type: ignore[arg-type]
+        assert resolve_auto_fresh_after_failure(config) == "test"  # type: ignore[arg-type]
 
     @pytest.mark.parametrize("value", ["session", "Session", "  SESSION "])
     def test_session(self, value: str) -> None:
         config = _FakeConfig(ini={"qgis_auto_fresh_after_failure": value})
-        assert _resolve_auto_fresh_after_failure(config) == "session"  # type: ignore[arg-type]
+        assert resolve_auto_fresh_after_failure(config) == "session"  # type: ignore[arg-type]
 
     @pytest.mark.parametrize("value", ["false", "0", "no", "off"])
     def test_falsy_values(self, value: str) -> None:
         config = _FakeConfig(ini={"qgis_auto_fresh_after_failure": value})
-        assert _resolve_auto_fresh_after_failure(config) is None  # type: ignore[arg-type]
+        assert resolve_auto_fresh_after_failure(config) is None  # type: ignore[arg-type]
 
     @pytest.mark.parametrize("value", ["ture", "anything-else", "2", "none"])
     def test_a_misspelled_value_is_refused(self, value: str) -> None:
         config = _FakeConfig(ini={"qgis_auto_fresh_after_failure": value})
         with pytest.raises(pytest.UsageError, match="qgis_auto_fresh_after_failure must be"):
-            _resolve_auto_fresh_after_failure(config)  # type: ignore[arg-type]
+            resolve_auto_fresh_after_failure(config)  # type: ignore[arg-type]
 
 
 class TestPytestRuntestSetupAutoFresh:
@@ -328,32 +332,28 @@ class TestPytestRuntestSetupAutoFresh:
         assert item._added_markers == []
 
     def test_adds_marker_when_flag_true(self) -> None:
-        from pytest_qgis_puppeteer.plugin import (
-            _CONFIG_ATTR_PRIOR_TEST_FAILED,
-            pytest_runtest_setup,
-        )
+        from pytest_qgis_puppeteer._plugin.state import CONFIG_ATTR_PRIOR_TEST_FAILED
+        from pytest_qgis_puppeteer.plugin import pytest_runtest_setup
 
         item = self._make_item(has_marker=False)
-        setattr(item.config, _CONFIG_ATTR_PRIOR_TEST_FAILED, True)
+        setattr(item.config, CONFIG_ATTR_PRIOR_TEST_FAILED, True)
         pytest_runtest_setup(item)  # type: ignore[arg-type]
         assert len(item._added_markers) == 1
         # flag はクリアされる（次の test で再付与しない）
-        assert getattr(item.config, _CONFIG_ATTR_PRIOR_TEST_FAILED) is False
+        assert getattr(item.config, CONFIG_ATTR_PRIOR_TEST_FAILED) is False
 
     def test_no_op_when_marker_already_present(self) -> None:
         """既に明示 fresh_qgis marker が付いている test では追加しない。"""
-        from pytest_qgis_puppeteer.plugin import (
-            _CONFIG_ATTR_PRIOR_TEST_FAILED,
-            pytest_runtest_setup,
-        )
+        from pytest_qgis_puppeteer._plugin.state import CONFIG_ATTR_PRIOR_TEST_FAILED
+        from pytest_qgis_puppeteer.plugin import pytest_runtest_setup
 
         item = self._make_item(has_marker=True)
-        setattr(item.config, _CONFIG_ATTR_PRIOR_TEST_FAILED, True)
+        setattr(item.config, CONFIG_ATTR_PRIOR_TEST_FAILED, True)
         pytest_runtest_setup(item)  # type: ignore[arg-type]
         # 既存 marker があるので追加されない
         assert item._added_markers == []
         # flag はクリアされる（明示 marker でも flag は消費）
-        assert getattr(item.config, _CONFIG_ATTR_PRIOR_TEST_FAILED) is False
+        assert getattr(item.config, CONFIG_ATTR_PRIOR_TEST_FAILED) is False
 
 
 # ============================================================
@@ -367,31 +367,31 @@ class TestResolveFailOnUncaughtException:
     def test_default_true_when_unset(self) -> None:
         config = _FakeConfig(ini={})
         # 未設定（_FakeConfig.getini が "" を返す）→ 既定 True（opt-out 方式）
-        assert _resolve_fail_on_uncaught_exception(config) is True  # type: ignore[arg-type]
+        assert resolve_fail_on_uncaught_exception(config) is True  # type: ignore[arg-type]
 
     def test_empty_string_is_true(self) -> None:
         config = _FakeConfig(ini={"qgis_fail_on_uncaught_exception": ""})
-        assert _resolve_fail_on_uncaught_exception(config) is True  # type: ignore[arg-type]
+        assert resolve_fail_on_uncaught_exception(config) is True  # type: ignore[arg-type]
 
     @pytest.mark.parametrize("value", ["true", "True", "1", "yes", "on"])
     def test_truthy_values(self, value: str) -> None:
         config = _FakeConfig(ini={"qgis_fail_on_uncaught_exception": value})
-        assert _resolve_fail_on_uncaught_exception(config) is True  # type: ignore[arg-type]
+        assert resolve_fail_on_uncaught_exception(config) is True  # type: ignore[arg-type]
 
     @pytest.mark.parametrize("value", ["false", "0", "no", "off"])
     def test_falsy_values(self, value: str) -> None:
         config = _FakeConfig(ini={"qgis_fail_on_uncaught_exception": value})
-        assert _resolve_fail_on_uncaught_exception(config) is False  # type: ignore[arg-type]
+        assert resolve_fail_on_uncaught_exception(config) is False  # type: ignore[arg-type]
 
     @pytest.mark.parametrize("value", ["ture", "anything-else", "2", "none"])
     def test_a_misspelled_value_is_refused(self, value: str) -> None:
         config = _FakeConfig(ini={"qgis_fail_on_uncaught_exception": value})
         with pytest.raises(pytest.UsageError, match="qgis_fail_on_uncaught_exception must be"):
-            _resolve_fail_on_uncaught_exception(config)  # type: ignore[arg-type]
+            resolve_fail_on_uncaught_exception(config)  # type: ignore[arg-type]
 
 
 class TestFormatUncaughtExceptions:
-    """``_format_uncaught_exceptions`` の出力形式。"""
+    """``format_uncaught_exceptions`` の出力形式。"""
 
     def test_single_exception_renders_header_and_traceback(self) -> None:
         excs = [
@@ -403,7 +403,7 @@ class TestFormatUncaughtExceptions:
                 "traceback": "Traceback...\nValueError: boom",
             }
         ]
-        out = _format_uncaught_exceptions(excs)
+        out = format_uncaught_exceptions(excs)
         assert "1 uncaught exception(s)" in out
         assert "[1] ValueError @ 2026-05-01T10:00:00.000 (MainThread)" in out
         assert "boom" in out
@@ -414,13 +414,13 @@ class TestFormatUncaughtExceptions:
             {"ts": "t1", "thread": "T1", "type": "A", "message": "m1", "traceback": "tb1"},
             {"ts": "t2", "thread": "T2", "type": "B", "message": "m2", "traceback": "tb2"},
         ]
-        out = _format_uncaught_exceptions(excs)
+        out = format_uncaught_exceptions(excs)
         assert "[1] A @ t1 (T1)" in out
         assert "[2] B @ t2 (T2)" in out
 
     def test_missing_fields_use_placeholders(self) -> None:
         excs = [{}]
-        out = _format_uncaught_exceptions(excs)
+        out = format_uncaught_exceptions(excs)
         assert "<unknown>" in out
         assert "<no-ts>" in out
         assert "<no-thread>" in out
@@ -463,12 +463,12 @@ class TestPluginFingerprintCheck:
     ) -> list[Any]:
         import warnings
 
-        from pytest_qgis_puppeteer.plugin import _check_plugin_fingerprint
+        from pytest_qgis_puppeteer._plugin.version_check import check_plugin_fingerprint
 
         client = self._Client(fingerprint, hub_version=hub_version, worker_version=worker_version)
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            _check_plugin_fingerprint(client, "w-1")  # type: ignore[arg-type]
+            check_plugin_fingerprint(client, "w-1")  # type: ignore[arg-type]
         return caught
 
     def test_matching_plugin_is_quiet(self) -> None:

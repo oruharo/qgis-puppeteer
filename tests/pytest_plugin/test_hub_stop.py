@@ -11,7 +11,7 @@ import sys
 from typing import Any
 
 import pytest
-from pytest_qgis_puppeteer import plugin
+from pytest_qgis_puppeteer._plugin import fixtures_hub
 from qgis_puppeteer.hub_spawn import windows_tool_path
 
 # 日本語版 Windows の netstat。状態の語は言語で訳されることがある（独語版は ABHÖREN）
@@ -47,37 +47,37 @@ class _Proc:
 
 class TestParseListeningPid:
     def test_finds_the_listener_whatever_the_state_word(self) -> None:
-        assert plugin._parse_listening_pid(_NETSTAT, 60150) == 17700
+        assert fixtures_hub._parse_listening_pid(_NETSTAT, 60150) == 17700
 
     def test_ignores_connections_and_other_ports(self) -> None:
-        assert plugin._parse_listening_pid(_NETSTAT, 60151) is None
-        assert plugin._parse_listening_pid(_NETSTAT, 1234) is None
+        assert fixtures_hub._parse_listening_pid(_NETSTAT, 60151) is None
+        assert fixtures_hub._parse_listening_pid(_NETSTAT, 1234) is None
 
 
 class TestStopHub:
     @pytest.fixture
     def runs(self, monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         calls: list[list[str]] = []
-        monkeypatch.setattr(plugin.subprocess, "run", lambda cmd, **kwargs: calls.append(cmd))
+        monkeypatch.setattr(fixtures_hub.subprocess, "run", lambda cmd, **kwargs: calls.append(cmd))
         return calls
 
     def test_windows_kills_the_whole_tree(
         self, monkeypatch: pytest.MonkeyPatch, runs: list[list[str]]
     ) -> None:
-        monkeypatch.setattr(plugin.sys, "platform", "win32")
-        monkeypatch.setattr(plugin, "_wait_port_closed", lambda port, timeout_s: True)
-        plugin._stop_hub(_Proc(), hub_port=60150)  # type: ignore[arg-type]
+        monkeypatch.setattr(fixtures_hub.sys, "platform", "win32")
+        monkeypatch.setattr(fixtures_hub, "_wait_port_closed", lambda port, timeout_s: True)
+        fixtures_hub._stop_hub(_Proc(), hub_port=60150)  # type: ignore[arg-type]
         assert runs == [[windows_tool_path("taskkill"), "/PID", "4242", "/T", "/F"]]
 
     def test_a_hub_left_after_its_launcher_died_is_found_by_port(
         self, monkeypatch: pytest.MonkeyPatch, runs: list[list[str]]
     ) -> None:
         """起動用の cmd が先に終わっていても、ポートで待ち受けている Hub を止める。"""
-        monkeypatch.setattr(plugin.sys, "platform", "win32")
+        monkeypatch.setattr(fixtures_hub.sys, "platform", "win32")
         closed = iter([False, True])
-        monkeypatch.setattr(plugin, "_wait_port_closed", lambda port, timeout_s: next(closed))
-        monkeypatch.setattr(plugin, "_listening_pid", lambda port: 17700)
-        plugin._stop_hub(_Proc(alive=False), hub_port=60150, hub_pid=17700)  # type: ignore[arg-type]
+        monkeypatch.setattr(fixtures_hub, "_wait_port_closed", lambda port, timeout_s: next(closed))
+        monkeypatch.setattr(fixtures_hub, "_listening_pid", lambda port: 17700)
+        fixtures_hub._stop_hub(_Proc(alive=False), hub_port=60150, hub_pid=17700)  # type: ignore[arg-type]
         assert runs == [[windows_tool_path("taskkill"), "/PID", "17700", "/T", "/F"]]
 
     @pytest.mark.parametrize("hub_pid", [5555, None])
@@ -89,10 +89,10 @@ class TestStopHub:
         hub_pid: int | None,
     ) -> None:
         """Hub が先に落ち、ほかのプログラムが同じポートを使っている。"""
-        monkeypatch.setattr(plugin.sys, "platform", "win32")
-        monkeypatch.setattr(plugin, "_wait_port_closed", lambda port, timeout_s: False)
-        monkeypatch.setattr(plugin, "_listening_pid", lambda port: 17700)
-        plugin._stop_hub(_Proc(alive=False), hub_port=60150, hub_pid=hub_pid)  # type: ignore[arg-type]
+        monkeypatch.setattr(fixtures_hub.sys, "platform", "win32")
+        monkeypatch.setattr(fixtures_hub, "_wait_port_closed", lambda port, timeout_s: False)
+        monkeypatch.setattr(fixtures_hub, "_listening_pid", lambda port: 17700)
+        fixtures_hub._stop_hub(_Proc(alive=False), hub_port=60150, hub_pid=hub_pid)  # type: ignore[arg-type]
         assert runs == []
         assert "another process (pid=17700" in caplog.text
 
@@ -102,10 +102,10 @@ class TestStopHub:
         runs: list[list[str]],
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        monkeypatch.setattr(plugin.sys, "platform", "win32")
-        monkeypatch.setattr(plugin, "_wait_port_closed", lambda port, timeout_s: False)
-        monkeypatch.setattr(plugin, "_listening_pid", lambda port: None)
-        plugin._stop_hub(_Proc(alive=False), hub_port=60150)  # type: ignore[arg-type]
+        monkeypatch.setattr(fixtures_hub.sys, "platform", "win32")
+        monkeypatch.setattr(fixtures_hub, "_wait_port_closed", lambda port, timeout_s: False)
+        monkeypatch.setattr(fixtures_hub, "_listening_pid", lambda port: None)
+        fixtures_hub._stop_hub(_Proc(alive=False), hub_port=60150)  # type: ignore[arg-type]
         assert runs == []
         assert "still open" in caplog.text
 
@@ -114,9 +114,9 @@ class TestStopHub:
         import signal
 
         sent: list[tuple[int, Any]] = []
-        monkeypatch.setattr(plugin.os, "killpg", lambda pid, sig: sent.append((pid, sig)))
-        monkeypatch.setattr(plugin, "_wait_port_closed", lambda port, timeout_s: True)
-        plugin._stop_hub(_Proc(), hub_port=60150)  # type: ignore[arg-type]
+        monkeypatch.setattr(fixtures_hub.os, "killpg", lambda pid, sig: sent.append((pid, sig)))
+        monkeypatch.setattr(fixtures_hub, "_wait_port_closed", lambda port, timeout_s: True)
+        fixtures_hub._stop_hub(_Proc(), hub_port=60150)  # type: ignore[arg-type]
         assert sent == [(4242, signal.SIGTERM)]
 
 
@@ -128,10 +128,10 @@ def test_a_hub_stopped_before_it_was_up_skips_the_port_check(
     def _no_port_check(port: int, timeout_s: float) -> bool:
         raise AssertionError("the port must not be checked")
 
-    monkeypatch.setattr(plugin.subprocess, "run", lambda cmd, **kwargs: None)
-    monkeypatch.setattr(plugin.os, "killpg", lambda pid, sig: None, raising=False)
-    monkeypatch.setattr(plugin, "_wait_port_closed", _no_port_check)
-    plugin._stop_hub(_Proc(), hub_port=None)  # type: ignore[arg-type]
+    monkeypatch.setattr(fixtures_hub.subprocess, "run", lambda cmd, **kwargs: None)
+    monkeypatch.setattr(fixtures_hub.os, "killpg", lambda pid, sig: None, raising=False)
+    monkeypatch.setattr(fixtures_hub, "_wait_port_closed", _no_port_check)
+    fixtures_hub._stop_hub(_Proc(), hub_port=None)  # type: ignore[arg-type]
 
 
 def test_wait_port_closed_on_a_free_port() -> None:
@@ -140,7 +140,7 @@ def test_wait_port_closed_on_a_free_port() -> None:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    assert plugin._wait_port_closed(port, timeout_s=0.5) is True
+    assert fixtures_hub._wait_port_closed(port, timeout_s=0.5) is True
 
 
 def test_wait_port_closed_while_listening() -> None:
@@ -150,4 +150,4 @@ def test_wait_port_closed_while_listening() -> None:
         s.bind(("127.0.0.1", 0))
         s.listen()
         port = s.getsockname()[1]
-        assert plugin._wait_port_closed(port, timeout_s=0.3) is False
+        assert fixtures_hub._wait_port_closed(port, timeout_s=0.3) is False

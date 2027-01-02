@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pytest_qgis_puppeteer import plugin, spawn
+from pytest_qgis_puppeteer import spawn
+from pytest_qgis_puppeteer._plugin import fixtures_hub, settings, state
 from pytest_qgis_puppeteer._settings import (
     environment_table,
     locate_program,
@@ -276,8 +277,8 @@ class TestProgramPath:
         if from_cli:
             args += ["--qgis-bin", "tools/qgis.bat"]
         config = pytester.parseconfig(*args)
-        found = plugin._locate_setting(
-            config, "tools/qgis.bat", option="qgis_bin", env_var=plugin.ENV_QGIS_BIN
+        found = settings.locate_setting(
+            config, "tools/qgis.bat", option="qgis_bin", env_var=state.ENV_QGIS_BIN
         )
         base = pytester.path / "sub" if from_cli else pytester.path
         assert Path(found) == base / "tools" / "qgis.bat"
@@ -347,7 +348,7 @@ class TestStartedPrograms:
         seen = json.loads((pytester.path / "seen.json").read_text())
         assert Path(seen["cmd"][0]) == python
         assert Path(seen["cmd"][seen["cmd"].index("--hub-file") + 1]).is_absolute()
-        assert Path(seen["cwd"]) == plugin._hub_bootstrap_path().parent
+        assert Path(seen["cwd"]) == fixtures_hub._hub_bootstrap_path().parent
 
 
 _BUFFERED = """

@@ -13,11 +13,8 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from pytest_qgis_puppeteer.plugin import (
-    _CONFIG_ATTR_RESTART_SESSION_QGIS,
-    SessionQgis,
-    _restart_session_qgis,
-)
+from pytest_qgis_puppeteer._plugin.restart import restart_session_qgis
+from pytest_qgis_puppeteer._plugin.state import CONFIG_ATTR_RESTART_SESSION_QGIS, SessionQgis
 
 pytest_plugins = ["pytester"]
 
@@ -78,25 +75,25 @@ class TestRestartSessionQgis:
         session = SessionQgis(spawn)
         session.start()
         config = _Config()
-        setattr(config, _CONFIG_ATTR_RESTART_SESSION_QGIS, True)
-        _restart_session_qgis(config, session, "t.py::test_b")  # type: ignore[arg-type]
+        setattr(config, CONFIG_ATTR_RESTART_SESSION_QGIS, True)
+        restart_session_qgis(config, session, "t.py::test_b")  # type: ignore[arg-type]
         assert session.worker is not None
         assert session.worker.instance_id == "w-2"
-        assert getattr(config, _CONFIG_ATTR_RESTART_SESSION_QGIS) is False
+        assert getattr(config, CONFIG_ATTR_RESTART_SESSION_QGIS) is False
 
     def test_failed_restart_keeps_the_flag_for_the_next_test(self) -> None:
         spawn = _FakeSpawn()
         session = SessionQgis(spawn)
         session.start()
         config = _Config()
-        setattr(config, _CONFIG_ATTR_RESTART_SESSION_QGIS, True)
+        setattr(config, CONFIG_ATTR_RESTART_SESSION_QGIS, True)
         spawn.fail_next = True
         with pytest.raises(TimeoutError):
-            _restart_session_qgis(config, session, "t.py::test_b")  # type: ignore[arg-type]
-        assert getattr(config, _CONFIG_ATTR_RESTART_SESSION_QGIS) is True
+            restart_session_qgis(config, session, "t.py::test_b")  # type: ignore[arg-type]
+        assert getattr(config, CONFIG_ATTR_RESTART_SESSION_QGIS) is True
         assert session.worker is None  # 古い QGIS は閉じた
         # 次のテストで起こし直せる
-        _restart_session_qgis(config, session, "t.py::test_c")  # type: ignore[arg-type]
+        restart_session_qgis(config, session, "t.py::test_c")  # type: ignore[arg-type]
         restarted: Any = session.worker
         assert restarted.instance_id == "w-2"
 
@@ -105,10 +102,10 @@ class TestRestartSessionQgis:
         self, session: Any, caplog: pytest.LogCaptureFixture
     ) -> None:
         config = _Config()
-        setattr(config, _CONFIG_ATTR_RESTART_SESSION_QGIS, True)
-        with caplog.at_level(logging.WARNING, logger="pytest_qgis_puppeteer.plugin"):
-            _restart_session_qgis(config, session, "t.py::test_b")  # type: ignore[arg-type]
-        assert getattr(config, _CONFIG_ATTR_RESTART_SESSION_QGIS) is False
+        setattr(config, CONFIG_ATTR_RESTART_SESSION_QGIS, True)
+        with caplog.at_level(logging.WARNING, logger="pytest_qgis_puppeteer._plugin"):
+            restart_session_qgis(config, session, "t.py::test_b")  # type: ignore[arg-type]
+        assert getattr(config, CONFIG_ATTR_RESTART_SESSION_QGIS) is False
         assert "has no effect" in caplog.text
 
 
@@ -130,7 +127,7 @@ def test_failure_sets_the_restart_flag_unless_the_test_ran_on_a_fresh_qgis(
             f"""
             import pytest
 
-            FLAG = {_CONFIG_ATTR_RESTART_SESSION_QGIS!r}
+            FLAG = {CONFIG_ATTR_RESTART_SESSION_QGIS!r}
 
             @pytest.mark.fresh_qgis
             def test_1_fresh_fails():
@@ -166,7 +163,7 @@ class TestReadyHookAndRestartMarker:
         assert session.start_count == 2
 
     def test_marker_asks_for_a_restart_unless_the_test_is_fresh(self) -> None:
-        from pytest_qgis_puppeteer.plugin import _wants_session_restart
+        from pytest_qgis_puppeteer._plugin.restart import wants_session_restart
 
         class _Item:
             def __init__(self, marked: bool) -> None:
@@ -175,9 +172,9 @@ class TestReadyHookAndRestartMarker:
             def get_closest_marker(self, name: str) -> Any:
                 return object() if self.marked and name == "qgis_restart_before" else None
 
-        assert _wants_session_restart(None, _Item(True), fresh=False)  # type: ignore[arg-type]
-        assert not _wants_session_restart(None, _Item(True), fresh=True)  # type: ignore[arg-type]
-        assert not _wants_session_restart(None, _Item(False), fresh=False)  # type: ignore[arg-type]
+        assert wants_session_restart(None, _Item(True), fresh=False)  # type: ignore[arg-type]
+        assert not wants_session_restart(None, _Item(True), fresh=True)  # type: ignore[arg-type]
+        assert not wants_session_restart(None, _Item(False), fresh=False)  # type: ignore[arg-type]
 
 
 class _HookConfig:
@@ -218,9 +215,9 @@ class _Client:
 
 
 def _capture(config: _HookConfig, client: _Client, kind: str = "restart") -> Any:
-    from pytest_qgis_puppeteer.plugin import _capture_startup_messages
+    from pytest_qgis_puppeteer._plugin.startup import capture_startup_messages
 
-    return _capture_startup_messages(
+    return capture_startup_messages(
         config,  # type: ignore[arg-type]
         client,  # type: ignore[arg-type]
         key="w-2",
@@ -306,7 +303,7 @@ class _SpawnHookConfig:
 
 
 def _extras(config: Any, spawn_kwargs: dict[str, Any], env: dict[str, str] | None = None) -> Any:
-    from pytest_qgis_puppeteer.plugin import _with_spawn_extras
+    from pytest_qgis_puppeteer._plugin.fixtures_qgis import _with_spawn_extras
 
     return _with_spawn_extras(config, "session", spawn_kwargs, env)
 
@@ -368,7 +365,7 @@ class TestBeforeSpawnHook:
 
     def test_session_spawn_asks_session_then_restart(self) -> None:
         """起こすたびに聞き、2 回目からは kind="restart"。"""
-        from pytest_qgis_puppeteer.plugin import _with_spawn_extras
+        from pytest_qgis_puppeteer._plugin.fixtures_qgis import _with_spawn_extras
 
         config = _SpawnHookConfig({"args": ["--x"]})
         seen: list[tuple[str, Any]] = []
@@ -394,7 +391,7 @@ class TestBeforeSpawnHook:
                     raise RuntimeError("could not make the profile")
 
         spawn = _FakeSpawn()
-        from pytest_qgis_puppeteer.plugin import _with_spawn_extras
+        from pytest_qgis_puppeteer._plugin.fixtures_qgis import _with_spawn_extras
 
         def spawn_session() -> Any:
             _with_spawn_extras(_Failing(), "session", {"qgis_bin": "q"}, None)  # type: ignore[arg-type]

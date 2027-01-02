@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from pytest_qgis_puppeteer import plugin
+from pytest_qgis_puppeteer._plugin import hooks, state
 
 pytest_plugins = ["pytester"]
 
@@ -25,15 +26,13 @@ def _session(**config: Any) -> Any:
 def parent_work(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """親の仕事が呼ばれたら、その名前を積む。"""
     called: list[str] = []
-    monkeypatch.setattr(
-        plugin, "_run_envs_and_aggregate", lambda *a, **k: called.append("envs") or 0
-    )
-    monkeypatch.setattr(plugin, "_write_env_stats", lambda *a, **k: called.append("stats"))
+    monkeypatch.setattr(hooks, "run_envs_and_aggregate", lambda *a, **k: called.append("envs") or 0)
+    monkeypatch.setattr(hooks, "write_env_stats", lambda *a, **k: called.append("stats"))
     return called
 
 
 def test_a_worker_does_not_run_the_envs(parent_work: list[str]) -> None:
-    config = {plugin._CONFIG_ATTR_META_ENVS: ("a", "b")}
+    config = {state.CONFIG_ATTR_META_ENVS: ("a", "b")}
     plugin.pytest_sessionfinish(_session(workerinput={}, workeroutput={}, **config), 0)
     assert parent_work == []
     plugin.pytest_sessionfinish(_session(option=types.SimpleNamespace(), **config), 0)
@@ -50,7 +49,7 @@ def test_a_worker_does_not_write_the_stats(parent_work: list[str]) -> None:
 def test_startup_problems_reach_the_parent(parent_work: list[str]) -> None:
     problem = {"qgis": "session QGIS", "level": "critical", "messages": [{"message": "boom"}]}
     output: dict[str, Any] = {}
-    attr = plugin._CONFIG_ATTR_STARTUP_PROBLEMS
+    attr = state.CONFIG_ATTR_STARTUP_PROBLEMS
     plugin.pytest_sessionfinish(
         _session(workerinput={}, workeroutput=output, **{attr: [problem]}), 0
     )
@@ -77,7 +76,7 @@ def test_startup_problems_reach_the_parent(parent_work: list[str]) -> None:
 def test_a_worker_that_crashed_has_no_output() -> None:
     config = types.SimpleNamespace()
     plugin.pytest_testnodedown(types.SimpleNamespace(config=config), "crashed")
-    assert not hasattr(config, plugin._CONFIG_ATTR_STARTUP_PROBLEMS)
+    assert not hasattr(config, state.CONFIG_ATTR_STARTUP_PROBLEMS)
 
 
 def test_the_plugin_loads_without_xdist(pytester: pytest.Pytester) -> None:

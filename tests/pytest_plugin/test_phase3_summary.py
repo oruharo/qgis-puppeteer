@@ -16,22 +16,24 @@ import pytest
 from pytest_qgis_puppeteer._environments import (
     EnvironmentSpec,
 )
-from pytest_qgis_puppeteer.plugin import (
-    _CONFIG_ATTR_ACTIVE_ENV,
-    _CONFIG_ATTR_ENV_STATS,
-    _SUMMARY_SCHEMA_VERSION,
-    _child_junit_path,
-    _empty_env_stats,
-    _ensure_env_session_start,
+from pytest_qgis_puppeteer._plugin.env_report import (
+    EnvJunitEntry,
     _env_output_dir,
-    _EnvJunitEntry,
-    _junit_target,
-    _merge_env_junit_reports,
-    _not_run_reason,
     _outputs_root,
-    _read_child_stats,
-    _write_env_stats,
-    _write_summary_json,
+    child_junit_path,
+    empty_env_stats,
+    ensure_env_session_start,
+    merge_env_junit_reports,
+    read_child_stats,
+    requested_junit_path,
+    why_not_run,
+    write_env_stats,
+    write_summary_json,
+)
+from pytest_qgis_puppeteer._plugin.state import (
+    CONFIG_ATTR_ACTIVE_ENV,
+    CONFIG_ATTR_ENV_STATS,
+    SUMMARY_SCHEMA_VERSION,
 )
 
 
@@ -97,24 +99,24 @@ class TestOutputsPaths:
 
 
 # ============================================================
-# _empty_env_stats
+# empty_env_stats
 # ============================================================
 
 
 class TestEmptyEnvStats:
     def test_skipped_due_to_maxfail_shape(self) -> None:
-        stats = _empty_env_stats("auth", exitcode=0, reason="not_run_due_to_cumulative_maxfail")
+        stats = empty_env_stats("auth", exitcode=0, reason="not_run_due_to_cumulative_maxfail")
         assert stats["env_name"] == "auth"
         assert stats["exitcode"] == 0
         assert stats["counts"]["passed"] == 0
         assert stats["counts"]["failed"] == 0
         assert stats["failed_tests"] == []
         assert stats["skipped_reason"] == "not_run_due_to_cumulative_maxfail"
-        assert stats["schema_version"] == _SUMMARY_SCHEMA_VERSION
+        assert stats["schema_version"] == SUMMARY_SCHEMA_VERSION
 
 
 # ============================================================
-# _write_env_stats / _read_child_stats
+# write_env_stats / read_child_stats
 # ============================================================
 
 
@@ -122,14 +124,14 @@ class TestWriteEnvStats:
     def test_no_active_env_writes_nothing(self, tmp_path: Path) -> None:
         config = _FakeConfig(diag_dir=str(tmp_path / "outputs" / "diagnostics"))
         # active_env 未設定（getattr default = None）
-        _write_env_stats(config, exitstatus=0)  # type: ignore[arg-type]
+        write_env_stats(config, exitstatus=0)  # type: ignore[arg-type]
         assert not (tmp_path / "outputs").exists()
 
     def test_writes_json_for_active_env(self, tmp_path: Path) -> None:
         config = _FakeConfig(diag_dir=str(tmp_path / "outputs" / "diagnostics"))
-        setattr(config, _CONFIG_ATTR_ACTIVE_ENV, _spec("smoke"))
+        setattr(config, CONFIG_ATTR_ACTIVE_ENV, _spec("smoke"))
         # session start を初期化（duration_s 計算に使う）
-        _ensure_env_session_start(config)  # type: ignore[arg-type]
+        ensure_env_session_start(config)  # type: ignore[arg-type]
         # terminalreporter を inject して count を作る
         config.pluginmanager._terminalreporter = _FakeTerminalReporter(  # type: ignore[attr-defined]
             stats={
@@ -138,7 +140,7 @@ class TestWriteEnvStats:
                 "error": [_FakeReport("tests/test_z.py::test_w")],
             }
         )
-        _write_env_stats(config, exitstatus=1)  # type: ignore[arg-type]
+        write_env_stats(config, exitstatus=1)  # type: ignore[arg-type]
         out_path = tmp_path / "outputs" / "smoke" / "_env_stats.json"
         assert out_path.is_file()
         payload = json.loads(out_path.read_text(encoding="utf-8"))
@@ -150,28 +152,28 @@ class TestWriteEnvStats:
         # failed_tests は call-failed と setup/teardown errored の両方
         assert "tests/test_x.py::test_y" in payload["failed_tests"]
         assert "tests/test_z.py::test_w" in payload["failed_tests"]
-        assert payload["schema_version"] == _SUMMARY_SCHEMA_VERSION
+        assert payload["schema_version"] == SUMMARY_SCHEMA_VERSION
 
     def test_read_child_stats_returns_none_if_missing(self, tmp_path: Path) -> None:
         config = _FakeConfig(diag_dir=str(tmp_path / "outputs" / "diagnostics"))
-        assert _read_child_stats(config, "smoke") is None  # type: ignore[arg-type]
+        assert read_child_stats(config, "smoke") is None  # type: ignore[arg-type]
 
     def test_read_child_stats_round_trip(self, tmp_path: Path) -> None:
         config = _FakeConfig(diag_dir=str(tmp_path / "outputs" / "diagnostics"))
-        setattr(config, _CONFIG_ATTR_ACTIVE_ENV, _spec("smoke"))
-        _ensure_env_session_start(config)  # type: ignore[arg-type]
+        setattr(config, CONFIG_ATTR_ACTIVE_ENV, _spec("smoke"))
+        ensure_env_session_start(config)  # type: ignore[arg-type]
         config.pluginmanager._terminalreporter = _FakeTerminalReporter(  # type: ignore[attr-defined]
             stats={"passed": [_FakeReport("a"), _FakeReport("b")]},
         )
-        _write_env_stats(config, exitstatus=0)  # type: ignore[arg-type]
-        stats = _read_child_stats(config, "smoke")  # type: ignore[arg-type]
+        write_env_stats(config, exitstatus=0)  # type: ignore[arg-type]
+        stats = read_child_stats(config, "smoke")  # type: ignore[arg-type]
         assert stats is not None
         assert stats["env_name"] == "smoke"
         assert stats["counts"]["passed"] == 2
 
 
 # ============================================================
-# _write_summary_json
+# write_summary_json
 # ============================================================
 
 
@@ -206,7 +208,7 @@ class TestWriteSummaryJson:
                 "failed_tests": ["tests/test_login.py::test_x"],
             },
         ]
-        _write_summary_json(
+        write_summary_json(
             config,  # type: ignore[arg-type]
             env_results=env_results,
             aggregated_exit=1,
@@ -215,7 +217,7 @@ class TestWriteSummaryJson:
         out = tmp_path / "outputs" / "summary.json"
         assert out.is_file()
         payload = json.loads(out.read_text(encoding="utf-8"))
-        assert payload["schema_version"] == _SUMMARY_SCHEMA_VERSION
+        assert payload["schema_version"] == SUMMARY_SCHEMA_VERSION
         assert payload["exit_code"] == 1
         assert len(payload["envs"]) == 2
         assert payload["totals"]["passed"] == 8
@@ -226,7 +228,7 @@ class TestWriteSummaryJson:
 
 
 # ============================================================
-# _merge_env_junit_reports
+# merge_env_junit_reports
 # ============================================================
 
 
@@ -257,10 +259,10 @@ class TestMergeEnvJunitReports:
     def test_one_testsuite_per_env_with_prefixed_classnames(self, tmp_path: Path) -> None:
         _write_child_junit(tmp_path / "smoke.xml", ["tests.test_x", "tests.test_y"])
         _write_child_junit(tmp_path / "auth.xml", ["tests.test_login"])
-        root = _merge_env_junit_reports(
+        root = merge_env_junit_reports(
             [
-                _EnvJunitEntry("smoke", tmp_path / "smoke.xml", exitcode=1),
-                _EnvJunitEntry("auth", tmp_path / "auth.xml", exitcode=1),
+                EnvJunitEntry("smoke", tmp_path / "smoke.xml", exitcode=1),
+                EnvJunitEntry("auth", tmp_path / "auth.xml", exitcode=1),
             ]
         ).getroot()
 
@@ -277,10 +279,10 @@ class TestMergeEnvJunitReports:
     def test_totals_on_testsuites(self, tmp_path: Path) -> None:
         _write_child_junit(tmp_path / "smoke.xml", ["a", "b"])
         _write_child_junit(tmp_path / "auth.xml", ["c"])
-        root = _merge_env_junit_reports(
+        root = merge_env_junit_reports(
             [
-                _EnvJunitEntry("smoke", tmp_path / "smoke.xml", exitcode=1),
-                _EnvJunitEntry("auth", tmp_path / "auth.xml", exitcode=1),
+                EnvJunitEntry("smoke", tmp_path / "smoke.xml", exitcode=1),
+                EnvJunitEntry("auth", tmp_path / "auth.xml", exitcode=1),
             ]
         ).getroot()
 
@@ -292,8 +294,8 @@ class TestMergeEnvJunitReports:
 
     def test_child_with_bare_testsuite_root(self, tmp_path: Path) -> None:
         _write_child_junit(tmp_path / "smoke.xml", ["tests.test_x"], wrapped=False)
-        root = _merge_env_junit_reports(
-            [_EnvJunitEntry("smoke", tmp_path / "smoke.xml", exitcode=1)]
+        root = merge_env_junit_reports(
+            [EnvJunitEntry("smoke", tmp_path / "smoke.xml", exitcode=1)]
         ).getroot()
 
         assert [s.get("name") for s in root] == ["smoke"]
@@ -301,8 +303,8 @@ class TestMergeEnvJunitReports:
 
     def test_empty_classname_becomes_env_name(self, tmp_path: Path) -> None:
         _write_child_junit(tmp_path / "smoke.xml", [""])
-        root = _merge_env_junit_reports(
-            [_EnvJunitEntry("smoke", tmp_path / "smoke.xml", exitcode=1)]
+        root = merge_env_junit_reports(
+            [EnvJunitEntry("smoke", tmp_path / "smoke.xml", exitcode=1)]
         ).getroot()
 
         assert [tc.get("classname") for tc in root.iter("testcase")] == ["smoke"]
@@ -314,7 +316,7 @@ class TestMergeEnvJunitReports:
         path = tmp_path / "smoke.xml"
         if content is not None:
             path.write_text(content, encoding="utf-8")
-        root = _merge_env_junit_reports([_EnvJunitEntry("smoke", path, exitcode=3)]).getroot()
+        root = merge_env_junit_reports([EnvJunitEntry("smoke", path, exitcode=3)]).getroot()
 
         (suite,) = list(root)
         assert suite.get("name") == "smoke"
@@ -328,9 +330,9 @@ class TestMergeEnvJunitReports:
     def test_not_run_env_becomes_skipped(self, tmp_path: Path) -> None:
         # 回さなかった env は、古いファイルが残っていても読まない
         _write_child_junit(tmp_path / "auth.xml", ["stale"])
-        root = _merge_env_junit_reports(
+        root = merge_env_junit_reports(
             [
-                _EnvJunitEntry(
+                EnvJunitEntry(
                     "auth",
                     tmp_path / "auth.xml",
                     exitcode=0,
@@ -350,43 +352,43 @@ class TestMergeEnvJunitReports:
 
 class TestNotRunReason:
     def test_not_run_reason_is_returned(self) -> None:
-        stats = _empty_env_stats("auth", exitcode=0, reason="not_run_due_to_cumulative_maxfail")
-        assert _not_run_reason(stats) == "not_run_due_to_cumulative_maxfail"
+        stats = empty_env_stats("auth", exitcode=0, reason="not_run_due_to_cumulative_maxfail")
+        assert why_not_run(stats) == "not_run_due_to_cumulative_maxfail"
 
     @pytest.mark.parametrize("reason", [None, "env_stats_missing"])
     def test_other_reasons_are_none(self, reason: str | None) -> None:
         stats: dict[str, Any] = {"env_name": "smoke", "exitcode": 0}
         if reason is not None:
             stats["skipped_reason"] = reason
-        assert _not_run_reason(stats) is None
+        assert why_not_run(stats) is None
 
 
 class TestJunitPaths:
     def test_junit_target_none_without_xmlpath(self) -> None:
-        assert _junit_target(_FakeConfig()) is None  # type: ignore[arg-type]
+        assert requested_junit_path(_FakeConfig()) is None  # type: ignore[arg-type]
 
     def test_junit_target_is_absolute(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
         config = _FakeConfig(option=_FakeOption(xmlpath="reports/junit.xml"))
-        assert _junit_target(config) == tmp_path / "reports" / "junit.xml"  # type: ignore[arg-type]
+        assert requested_junit_path(config) == tmp_path / "reports" / "junit.xml"  # type: ignore[arg-type]
 
     def test_child_junit_path_is_under_env_output_dir(self, tmp_path: Path) -> None:
         config = _FakeConfig(diag_dir=str(tmp_path / "outputs" / "diagnostics"))
-        path = _child_junit_path(config, "smoke")  # type: ignore[arg-type]
+        path = child_junit_path(config, "smoke")  # type: ignore[arg-type]
         assert path == tmp_path / "outputs" / "smoke" / "junit.xml"
 
 
-# Smoke test for _CONFIG_ATTR_ENV_STATS being set after _ensure_env_session_start.
+# Smoke test for CONFIG_ATTR_ENV_STATS being set after ensure_env_session_start.
 def test_ensure_env_session_start_idempotent(tmp_path: Path) -> None:
     config = _FakeConfig()
-    a = _ensure_env_session_start(config)  # type: ignore[arg-type]
-    b = _ensure_env_session_start(config)  # type: ignore[arg-type]
+    a = ensure_env_session_start(config)  # type: ignore[arg-type]
+    b = ensure_env_session_start(config)  # type: ignore[arg-type]
     assert a is b  # 同じ dict が返る
     assert "started_at" in a and "started_monotonic" in a
     # config attribute としても保存されている
-    assert getattr(config, _CONFIG_ATTR_ENV_STATS) is a
+    assert getattr(config, CONFIG_ATTR_ENV_STATS) is a
 
 
 def _unused() -> Any:
@@ -400,15 +402,15 @@ def _unused() -> Any:
 
 
 class TestPrintEnvsAndExit:
-    """``_print_envs_and_exit`` は pytest.exit を呼ぶので catch する形でテスト。"""
+    """``print_envs_and_exit`` は pytest.exit を呼ぶので catch する形でテスト。"""
 
     def test_prints_nothing_without_an_environments_toml(
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        from pytest_qgis_puppeteer.plugin import _print_envs_and_exit
+        from pytest_qgis_puppeteer._plugin.env_runs import print_envs_and_exit
 
         with pytest.raises(pytest.exit.Exception):  # type: ignore[attr-defined]
-            _print_envs_and_exit(None)
+            print_envs_and_exit(None)
         assert capsys.readouterr().out == ""
 
     def test_prints_name_and_description(self, capsys: pytest.CaptureFixture[str]) -> None:
@@ -416,7 +418,7 @@ class TestPrintEnvsAndExit:
             DefaultEnvironmentConfig,
             EnvironmentsConfig,
         )
-        from pytest_qgis_puppeteer.plugin import _print_envs_and_exit
+        from pytest_qgis_puppeteer._plugin.env_runs import print_envs_and_exit
 
         config = EnvironmentsConfig(
             environments=(
@@ -426,7 +428,7 @@ class TestPrintEnvsAndExit:
             default=DefaultEnvironmentConfig(strategy="named", default_name="smoke"),
         )
         with pytest.raises(pytest.exit.Exception):  # type: ignore[attr-defined]
-            _print_envs_and_exit(config)
+            print_envs_and_exit(config)
         captured = capsys.readouterr()
         # description ありは tab 区切り、無しは name のみ
         assert "smoke\tquick run" in captured.out

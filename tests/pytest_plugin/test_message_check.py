@@ -13,6 +13,8 @@ from typing import Any
 import pytest
 from pytest_qgis_puppeteer import _message_check as mc
 from pytest_qgis_puppeteer import plugin
+from pytest_qgis_puppeteer._plugin import hooks, startup, state
+from pytest_qgis_puppeteer._settings import ENV_DEV_MODE
 
 # ============================================================
 # 部品
@@ -177,8 +179,8 @@ class _Outcome:
 @pytest.fixture
 def dumped(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     calls: list[Any] = []
-    monkeypatch.setattr(plugin, "_dump_diagnostic_bundle", lambda item, **kw: calls.append(item))
-    monkeypatch.delenv(plugin.ENV_DEV_MODE, raising=False)
+    monkeypatch.setattr(hooks, "dump_diagnostic_bundle", lambda item, **kw: calls.append(item))
+    monkeypatch.delenv(ENV_DEV_MODE, raising=False)
     return calls
 
 
@@ -266,7 +268,7 @@ class TestMakereport:
     def test_dev_mode_skips_the_check(
         self, dumped: list[Any], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv(plugin.ENV_DEV_MODE, "1")
+        monkeypatch.setenv(ENV_DEV_MODE, "1")
         client = _Client([CRITICAL])
         assert _makereport(_Item(LEVEL, client), _Report()).passed
         assert client.asked_levels == []
@@ -311,7 +313,7 @@ class TestRuntestCall:
     def test_leaves_them_alone_in_dev_mode(
         self, dumped: list[Any], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv(plugin.ENV_DEV_MODE, "1")
+        monkeypatch.setenv(ENV_DEV_MODE, "1")
         client = _Client()
         self._run(_Item(LEVEL, client))
         assert client.cleared == 0
@@ -405,10 +407,10 @@ class _StartupClient(_Client):
 class TestCaptureStartupMessages:
     @pytest.fixture(autouse=True)
     def _not_dev(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv(plugin.ENV_DEV_MODE, raising=False)
+        monkeypatch.delenv(ENV_DEV_MODE, raising=False)
 
     def _capture(self, config: _Config, client: _StartupClient, key: str = "w-1") -> Any:
-        return plugin._capture_startup_messages(
+        return startup.capture_startup_messages(
             config,  # type: ignore[arg-type]
             client,  # type: ignore[arg-type]
             key=key,
@@ -431,14 +433,14 @@ class TestCaptureStartupMessages:
             {"qgis_fail_on_message_level": "warning", "qgis_message_allowlist": ["slow"]}
         )
         self._capture(config, _StartupClient([CRITICAL, WARNING, INFO]))
-        [problem] = getattr(config, plugin._CONFIG_ATTR_STARTUP_PROBLEMS)
+        [problem] = getattr(config, state.CONFIG_ATTR_STARTUP_PROBLEMS)
         assert problem["messages"] == [CRITICAL]
         assert problem["level"] == "warning"
 
     def test_nothing_is_judged_when_the_check_is_off(self) -> None:
         config = _Config({})
         self._capture(config, _StartupClient([CRITICAL]))
-        assert getattr(config, plugin._CONFIG_ATTR_STARTUP_PROBLEMS, None) is None
+        assert getattr(config, state.CONFIG_ATTR_STARTUP_PROBLEMS, None) is None
 
     def test_a_failed_read_does_not_stop_the_test(self, caplog: pytest.LogCaptureFixture) -> None:
         config = _Config(LEVEL)
@@ -446,7 +448,7 @@ class TestCaptureStartupMessages:
         assert "Could not read the startup messages" in caplog.text
 
     def test_dev_mode_has_no_startup(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv(plugin.ENV_DEV_MODE, "1")
+        monkeypatch.setenv(ENV_DEV_MODE, "1")
         client = _StartupClient([CRITICAL])
         assert self._capture(_Config(LEVEL), client) == []
         assert client.instances == []
@@ -462,7 +464,7 @@ def test_startup_problems_fail_the_session_without_failing_a_test(
     pytester.makeconftest(
         f"""
         def pytest_configure(config):
-            setattr(config, {plugin._CONFIG_ATTR_STARTUP_PROBLEMS!r}, [
+            setattr(config, {state.CONFIG_ATTR_STARTUP_PROBLEMS!r}, [
                 {{"qgis": "session QGIS (w-1)", "level": "warning",
                   "messages": [{{"level": "critical", "tag": "Proj", "message": "could not open",
                                  "ts": "t", "source": "log"}}]}}

@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 from pytest_qgis_puppeteer._environments import EnvironmentSpec
-from pytest_qgis_puppeteer.plugin import _resolve_fresh_qgis_spawn
+from pytest_qgis_puppeteer._plugin.fixtures_qgis import _resolve_fresh_qgis_spawn
 
 pytest_plugins = ["pytester"]
 
@@ -251,13 +251,13 @@ class TestFreshLabel:
     """fresh_qgis の QGIS のラベルは Hub の上限に収まり、人にも読める。"""
 
     def test_short_test_name_is_used_as_is(self, pytester: pytest.Pytester) -> None:
-        from pytest_qgis_puppeteer.plugin import _fresh_label
+        from pytest_qgis_puppeteer._plugin.fixtures_qgis import _fresh_label
 
         [item] = pytester.getitems("def test_login(): pass")
         assert _fresh_label(item) == "fresh-test_login"
 
     def test_long_parameters_become_their_numbers(self, pytester: pytest.Pytester) -> None:
-        from pytest_qgis_puppeteer.plugin import _fresh_label
+        from pytest_qgis_puppeteer._plugin.fixtures_qgis import _fresh_label
         from qgis_puppeteer.hub_state import LABEL_MAX_LENGTH, validate_label
 
         long_path = "C:/data/projects/2026/survey/" + "very_long_folder_name/" * 6 + "p.gpkg"
@@ -283,7 +283,7 @@ class TestFreshLabel:
         assert "fresh-test_open_project[short.gpkg-read]" in labels
 
     def test_a_huge_function_name_is_cut(self, pytester: pytest.Pytester) -> None:
-        from pytest_qgis_puppeteer.plugin import _fresh_label
+        from pytest_qgis_puppeteer._plugin.fixtures_qgis import _fresh_label
         from qgis_puppeteer.hub_state import LABEL_MAX_LENGTH
 
         name = "test_" + "x" * 200
