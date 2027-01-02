@@ -731,6 +731,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed (breaking)
 
+- In recordings and test reports, arguments of commands added by other plugins are
+  no longer hidden because they are called `value`, `text`, `key` or `expected`.
+  Names such as `password` are still hidden. A command that handles a secret field
+  returns `"masked": true`, and then all its arguments except `selector` and the
+  like are hidden.
+
 - **Actions, checks and reads find widgets in the same way**, so a test reads the
   widget that it clicks.
   - `get_text()`, `get_value()`, `snapshot()` and the value checks of `expect`
@@ -1226,6 +1232,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Hub's `pid`.
 
 ### Fixed
+
+- Unloading the plugin stops the recording of the message log, disconnects every
+  signal spy, lets go of held keys and ends a screenshot that is waiting for the
+  map. Before, messages were recorded twice after a reload.
 
 - `expect(...).to_be_hidden()` and `to_have_count(0)` no longer pass when the
   parent or the window in the selector matches several widgets.

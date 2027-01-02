@@ -12,7 +12,7 @@ stderr に出るだけで「テストの pass/fail」には反映されない（
 ## 公開 API
 
 - ``install_excepthook()`` — 1 度だけ呼ぶ。previous hook を chain して保持する
-- ``uninstall_excepthook()`` — 3 つの hook を元に戻す（プラグインを外すとき）
+- ``release()`` — 3 つの hook を元に戻す（プラグインを外すとき）
 - ``get_recent(limit=None)`` — 蓄積した例外レコードを古い順に返す
 - ``record(type_name, message, traceback_text="")`` — hook を通らない失敗を積む
   （後で動かす処理の中で握った例外など。``queued.run_later`` が使う）
@@ -135,7 +135,7 @@ def install_excepthook() -> bool:
     return True
 
 
-def uninstall_excepthook() -> bool:
+def release() -> bool:
     """入れた hook を元に戻す。溜めたレコードは残す。入れていなければ ``False``。"""
     global _INSTALLED
     if not _INSTALLED:

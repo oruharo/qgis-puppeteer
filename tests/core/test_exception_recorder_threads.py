@@ -30,7 +30,7 @@ def seen() -> Iterator[list[str]]:
         setattr(owner, name, previous(label))
     er.clear()
     yield calls
-    er.uninstall_excepthook()
+    er.release()
     for (owner, name), hook in zip(HOOKS, saved):  # noqa: B905
         setattr(owner, name, hook)
     er.clear()
@@ -85,10 +85,10 @@ def test_ending_a_thread_with_system_exit_is_not_an_error(seen: list[str]) -> No
 
 def test_uninstall_puts_the_hooks_back() -> None:
     before = [getattr(owner, name) for owner, name in HOOKS]
-    assert er.uninstall_excepthook() is False
+    assert er.release() is False
     er.install_excepthook()
     assert er.install_excepthook() is False
-    assert er.uninstall_excepthook() is True
+    assert er.release() is True
     assert [getattr(owner, name) for owner, name in HOOKS] == before
     assert er.is_installed() is False
     _run_in_thread(ValueError("after"))
@@ -104,7 +104,7 @@ def test_a_hook_put_on_top_of_ours_survives_uninstall_and_reinstall(seen: list[s
         ours(args)
 
     threading.excepthook = on_top
-    er.uninstall_excepthook()
+    er.release()
     assert threading.excepthook is on_top
     _run_in_thread(ValueError("between"))
     assert er.get_recent() == []

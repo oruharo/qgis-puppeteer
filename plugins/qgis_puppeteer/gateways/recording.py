@@ -140,7 +140,7 @@ class McpRecorder:
         if self._file is None:
             return
         given = {k: v for k, v in params.items() if v is not None}
-        shown = redact_secret_value(given, _body_of(result, is_error=is_error))
+        shown = redact_secret_value(command, given, _body_of(result, is_error=is_error))
         # 切り詰める前に伏せる。切れ目にかかった値は、前半だけでは見つからない
         text = redact_echoes(_text_of(result), given, shown)
         rec = ActionRecord(

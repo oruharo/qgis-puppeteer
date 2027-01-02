@@ -446,7 +446,7 @@ class TestUnsureValue:
         from pytest_qgis_puppeteer._report_secrets import hidden_values
 
         params = {"selector": {"object_name": "layer"}, "value": "points"}
-        found = hidden_values(params, {"error": {"details": None}})
+        found = hidden_values("qgis_fill", params, {"error": {"details": None}})
         assert (found.known, found.unsure) == (set(), {"points"})
 
     def test_a_missing_widget(self, run: Any) -> None:

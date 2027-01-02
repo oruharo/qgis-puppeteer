@@ -1651,6 +1651,7 @@ expect(table).to_have_row_count(2500)            # 行の数を待つ
 - 値の操作（`qgis_fill` / `qgis_set_value` など）は入れられる。戻り値の `prior_value` / `value_after` は `null`、`masked` は `true`（`value_not_applied` で失敗しても、頼んだ値と入った値は返さない）
 - 入れた値（`value`）と、打った文字（`qgis_press_key` / `press_sequentially()` の `text` と 1 文字の `key`）は、pytest の `actions.jsonl` と MCP の操作記録では `"***"` に置き換える。時間切れや切断、widget が見つからないなど、相手がパスワード欄だったか分からない失敗でも置き換える（ふつうの欄に入れた値も、そのときは記録に残らない）。Tab や改行を含む `text`、途中で止まった `text`、`wait=False` で積んだだけの文字も、パスワード欄へ入ったかもしれないので置き換える。地図に打った文字（`target="canvas"`）は残す
 - 通らなかった、キーの名前でない `key`（`text` との書き間違い）、満たさなかった `qgis_wait_for` の `expected` で、欄の値が見えなかったもの、名前が秘密の引数（`password` / `api_key` など）も `"***"` にする。`code`・`path`・`selector` などは、手順を読み返せるように残す
+- ほかのプラグインが足したコマンドの引数は、名前が秘密のものだけを `"***"` にする。秘密の欄を扱うコマンドは、結果（失敗なら `details`）に `"masked": true` を入れる。そうすると、`selector` などを除く全部の引数を伏せる
 
 pytest の失敗の報告（端末、JUnit XML、診断バンドルの文字のファイル）でも、同じ値を `"***"` に
 置き換える。`--showlocals` や `--tb=long` で変数を表示しても、Ctrl+C で止めても、QGIS の

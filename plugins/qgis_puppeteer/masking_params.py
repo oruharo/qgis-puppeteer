@@ -10,11 +10,19 @@ import json
 import re
 from typing import Any
 
+from qgis_puppeteer.commands import TYPED_ARGUMENTS
 from qgis_puppeteer.masking import MASK, is_secret_name
 
+_ANY_TYPED = frozenset().union(*TYPED_ARGUMENTS.values())
 
-def redact_secret_value(params: Any, result: Any) -> Any:
+
+def redact_secret_value(command: str | None, params: Any, result: Any) -> Any:
     """パスワード欄に入れた値と打った文字を、記録に残す前に伏せる（#10）。
+
+    どの引数に打った文字が入るかは、命令の表の印（``Param.typed``）で決める。``command`` が
+    分からなければ（None）、どれかの命令で印の付いた名前を全部見る。表に無い命令（ほかの
+    プラグインが足したもの）の引数は分からないので、結果が ``masked`` と言ったときだけ、
+    ``selector`` などのほかを全部伏せる。
 
     相手がパスワード欄かは、値を入れる前には分からない。Worker は相手が
     パスワード欄なら結果に ``masked: true``（または widget の要約に
@@ -39,15 +47,21 @@ def redact_secret_value(params: Any, result: Any) -> Any:
         return params
     masked = reports_masked(result)
     unknown = not masked and _failed_on_unknown_widget(result)
-    secret: set[str] = set()
-    if "value" in params and (masked or (unknown and not isinstance(params["value"], bool))):
+    typed = _ANY_TYPED if command is None else TYPED_ARGUMENTS.get(command)
+    if typed is None:
+        typed = frozenset()
+        secret = {name for name in params if name not in _KEPT_IN_RESULTS} if masked else set()
+    else:
+        typed = typed & params.keys()
+        secret = set[str]()
+    if "value" in typed and (masked or (unknown and not isinstance(params["value"], bool))):
         secret.add("value")
-    typed = {name for name in ("text", "key") if _is_typed_text(name, params.get(name))}
-    if typed and (masked or _may_reach_an_unseen_field(params, result, unknown)):
-        secret |= typed
-    if _is_text_given_as_a_key(params) and _failure(result) is not None:
+    keyed = {name for name in typed & {"text", "key"} if _stays_in_a_field(name, params[name])}
+    if keyed and (masked or _may_reach_an_unseen_field(params, result, unknown)):
+        secret |= keyed
+    if "key" in typed and _is_text_given_as_a_key(params["key"]) and _failure(result) is not None:
         secret.add("key")
-    if "expected" in params and _waited_for_an_unseen_value(params, result):
+    if "expected" in typed and _waited_for_an_unseen_value(params, result):
         secret.add("expected")
     return {
         name: MASK if name in secret else _hide_named_secrets(name, value)
@@ -185,7 +199,7 @@ def _hide_named_secrets(name: Any, value: Any) -> Any:
     return value
 
 
-def _is_typed_text(name: str, value: Any) -> bool:
+def _stays_in_a_field(name: str, value: Any) -> bool:
     """欄に残る文字か。``key`` は 1 文字のときだけ。"""
     return isinstance(value, str) and (len(value) == 1 if name == "key" else bool(value))
 
@@ -201,16 +215,9 @@ _KEY_NAME = re.compile(
 )
 
 
-_PRESS_KEY_ARGUMENTS = frozenset(
-    ("key", "text", "action", "modifiers", "target", "canvas", "wait", "instance")
-)
-
-
-def _is_text_given_as_a_key(params: dict[str, Any]) -> bool:
-    key = params.get("key")
-    if not isinstance(key, str) or not params.keys() <= _PRESS_KEY_ARGUMENTS:
-        return False  # ほかのコマンドの ``key``（設定の名前など）
-    return len(key) > 1 and _KEY_NAME.fullmatch(key) is None
+def _is_text_given_as_a_key(key: Any) -> bool:
+    """キーの名前でない、2 文字以上の ``key``。``text`` と間違えたとみなす。"""
+    return isinstance(key, str) and len(key) > 1 and _KEY_NAME.fullmatch(key) is None
 
 
 def _failure(result: Any) -> tuple[Any, dict[str, Any]] | None:

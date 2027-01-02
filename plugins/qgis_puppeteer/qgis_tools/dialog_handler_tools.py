@@ -61,6 +61,12 @@ _next_modal_key = 0
 _watchers: dict[str, _ShowingWatcher] = {}
 
 
+def release() -> None:
+    """登録を全部消し、窓の見張りを外す（プラグインを外すとき）。"""
+    _REGISTRY.clear()
+    _drop_watchers(lambda _key, _watcher: True)
+
+
 def get_registry() -> DialogHandlerRegistry:
     """singleton ``DialogHandlerRegistry`` を取得する。"""
     return _REGISTRY

@@ -20,19 +20,25 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from qgis_puppeteer.commands import TYPED_ARGUMENTS
 from qgis_puppeteer.masking import MASK
 from qgis_puppeteer.masking_params import redact_secret_value, reports_masked
 
 # 値を拾うフレームのモジュール（この名前か、その下）
 _OUR_PACKAGES = ("qgis_puppeteer", "pytest_qgis_puppeteer")
 
-# 送る params を作る前の関数。引数の名前は params と同じ（value / text / key）
-_INPUT_FUNCTIONS = frozenset(
-    {"fill", "select", "set_value", "press", "press_sequentially", "press_key"}
-)
+# 送る params を作る前の関数と、その命令。引数の名前は params と同じ（value / text / key）
+_INPUT_FUNCTIONS = {
+    "fill": "qgis_fill",
+    "select": "qgis_select",
+    "set_value": "qgis_set_value",
+    "press": "qgis_press_key",
+    "press_sequentially": "qgis_press_key",
+    "press_key": "qgis_press_key",
+}
 
-# 入力した値の引数の名前（`redact_secret_value` が相手を見て伏せるもの）
-_INPUT_NAMES = frozenset({"value", "text", "key", "expected"})
+# 利用者が打った文字が入る引数の名前（命令の表の印）
+_INPUT_NAMES = frozenset().union(*TYPED_ARGUMENTS.values())
 
 # spawn の周りで、QGIS に渡す環境変数を持つローカル変数
 _ENV_LOCALS = ("env", "user_env", "spawn_env", "env_vars", "extra_env", "base")
@@ -136,12 +142,12 @@ def _outcome(exc: BaseException) -> Any:
     return {"error": {"details": getattr(exc, "details", None)}}
 
 
-def hidden_values(params: Any, outcome: Any) -> Secrets:
+def hidden_values(command: str | None, params: Any, outcome: Any) -> Secrets:
     """送った引数のうち、`redact_secret_value` が記録から伏せる値。"""
     found = Secrets()
     if not isinstance(params, Mapping):
         return found
-    redacted = redact_secret_value(params, outcome)
+    redacted = redact_secret_value(command, params, outcome)
     masked = reports_masked(outcome)
     for name, value in params.items():
         after = redacted.get(name)
@@ -165,13 +171,14 @@ def _hidden_inside(before: Any, after: Any) -> Iterator[str]:
 
 
 def _secrets_of_call(function: str, names: Mapping[str, Any], outcome: Any) -> Secrets:
+    command = names.get("command", _INPUT_FUNCTIONS.get(function))
     candidates = [names[n] for n in ("params", "actual_params") if isinstance(names.get(n), dict)]
     if function in _INPUT_FUNCTIONS:
-        given = {n: names[n] for n in ("value", "text", "key", "wait") if n in names}
+        given = {n: names[n] for n in (*_INPUT_NAMES, "wait") if n in names}
         candidates.append({**given, "target": names.get("target", "widget")})
     found = Secrets()
     for params in candidates:
-        found.add(hidden_values(params, outcome))
+        found.add(hidden_values(command if isinstance(command, str) else None, params, outcome))
     return found
 
 

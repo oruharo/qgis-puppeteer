@@ -32,6 +32,8 @@ _DRAW_CHECK_MS = 20
 
 # _wait_until_drawn の中か
 _waiting = False
+# 待っている撮影に、やめるように言ったか（release）
+_released = False
 
 
 def take_screenshot(
@@ -142,6 +144,12 @@ def take_screenshot(
         return unexpected(e)
 
 
+def release() -> None:
+    """地図が描き終わるのを待っている撮影をやめさせる（プラグインを外すとき）。"""
+    global _released
+    _released = _waiting
+
+
 def _wait_until_drawn(canvas: QgsMapCanvas, timeout_s: float) -> bool:
     """キャンバスが描き終わるまで、上限つきで待つ。描き終わっていれば True。
 
@@ -153,7 +161,7 @@ def _wait_until_drawn(canvas: QgsMapCanvas, timeout_s: float) -> bool:
     操作も動かさない。どれも、撮影の途中で地図を変えたり、モーダルを開いて撮影を
     止めたりしうる。
     """
-    global _waiting
+    global _waiting, _released
     if _waiting:
         # 描画の準備の中で QGIS が自分のイベントループを回すと（WCS など）、次の request が
         # 読まれて、ここへ入れ子で来ることがある。内側で待つと外側が進めない
@@ -169,7 +177,7 @@ def _wait_until_drawn(canvas: QgsMapCanvas, timeout_s: float) -> bool:
     )
     deadline = time.monotonic() + timeout_s
     canvas.renderStarting.connect(on_start)
-    _waiting = True
+    _waiting, _released = True, False
     try:
         with queued.held():
             while True:
@@ -180,7 +188,7 @@ def _wait_until_drawn(canvas: QgsMapCanvas, timeout_s: float) -> bool:
                     return False  # QGIS が終わるところ
                 if started[0] == seen and not canvas.isDrawing():
                     return True
-                if time.monotonic() >= deadline:
+                if _released or time.monotonic() >= deadline:
                     return False
     finally:
         _waiting = False

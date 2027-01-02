@@ -22,7 +22,7 @@ def _reset_module_state() -> Iterator[None]:
     saved_hook = sys.excepthook
     er.clear()
     yield
-    er.uninstall_excepthook()
+    er.release()
     sys.excepthook = saved_hook
     er.clear()
 

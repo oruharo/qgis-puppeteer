@@ -70,6 +70,7 @@ Processing のタスク等）。購読先はロックしてバッファに積む
 
 from __future__ import annotations
 
+import contextlib
 import threading
 from collections import deque
 from collections.abc import Iterable
@@ -143,6 +144,19 @@ def install() -> bool:
     _MESSAGE_BAR_TAGS = frozenset({"Messages", translated})
     QgsApplication.messageLog().messageReceived.connect(record)
     _INSTALLED = True
+    return True
+
+
+def release() -> bool:
+    """購読をやめる（プラグインを外すとき）。溜めたレコードは残す。購読していなければ ``False``。"""
+    global _INSTALLED
+    if not _INSTALLED:
+        return False
+    from qgis.core import QgsApplication
+
+    _INSTALLED = False
+    with contextlib.suppress(TypeError, RuntimeError):  # もう切れている
+        QgsApplication.messageLog().messageReceived.disconnect(record)
     return True
 
 

@@ -56,7 +56,7 @@ TIMED_OUT = {"error": {"code": "instance_timeout", "details": {}}}
 )
 def test_typed_text(params: dict[str, Any], result: Any, expected: dict[str, Any]) -> None:
     before = dict(params)
-    redacted = redact_secret_value(params, result)
+    redacted = redact_secret_value("qgis_press_key", params, result)
     assert {k: v for k, v in redacted.items() if k not in ("target", "wait")} == expected
     assert params == before  # 渡したものは書き換えない
 
@@ -65,7 +65,7 @@ def test_a_failed_field_that_is_known_is_kept() -> None:
     """無効な欄など、相手がパスワード欄でないと分かる失敗は、調べられるように残す。"""
     failed = failure("widget_disabled", widget={"class": "QLineEdit"})
     params = {"text": "alice", "target": FIELD}
-    assert redact_secret_value(params, failed) == params
+    assert redact_secret_value("qgis_press_key", params, failed) == params
 
 
 def test_the_pytest_recorder_hides_a_typed_password() -> None:

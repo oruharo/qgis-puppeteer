@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import importlib
 import logging
 import os
 import sys
@@ -64,6 +65,17 @@ logger = logging.getLogger(__name__)
 
 # プラグインメニューの中の、このプラグインの欄の名前
 MENU_NAME = "QGIS Puppeteer"
+
+# 状態を持つ道具（``qgis_tools`` の中のモジュール）。外すときに、この順で ``release()`` を呼ぶ。
+# 押したままのキーと待っている撮影を先に、記録をやめるのは最後（片付けの失敗も記録に残る）
+STATEFUL_TOOLS = (
+    "screenshot_tools",
+    "canvas_tools",
+    "dialog_handler_tools",
+    "signal_spy",
+    "message_recorder",
+    "exception_recorder",
+)
 
 # ==============================================================
 # 環境変数キー
@@ -369,14 +381,20 @@ class QgisPuppeteerPlugin:
         `aboutToQuit` での graceful close と両方走ることがあるが、
         `Worker.disconnect_from_hub` は冪等に動く（closing フラグで保護）。
         """
-        # Dialog handler の polling timer を停止して registry をクリア。
-        # 再 load 時に古い handler が残らないように。
+        # 新しい命令が来なくなってから、道具を片付ける
         self._stop_dialog_handler_polling()
         self._remove_menu()
         self._close_worker()
-        from qgis_puppeteer.qgis_tools import exception_recorder
+        self._release_tools()
 
-        exception_recorder.uninstall_excepthook()
+    @staticmethod
+    def _release_tools() -> None:
+        """状態を持つ道具を全部片付ける（ADR-0009 D10）。1 つの失敗で、残りをやめない。"""
+        for name in STATEFUL_TOOLS:
+            try:
+                importlib.import_module(f"qgis_puppeteer.qgis_tools.{name}").release()
+            except Exception:  # noqa: BLE001 - QGIS が終わるところでは、もう使えないものもある
+                logger.warning("Could not release %s", name, exc_info=True)
 
     # ------------------------------------------------------------
     # 内部：Dialog handler polling
@@ -406,7 +424,7 @@ class QgisPuppeteerPlugin:
         logger.debug("Dialog handler polling started (interval=250ms)")
 
     def _stop_dialog_handler_polling(self) -> None:
-        """Polling timer を止め、registry をクリア。"""
+        """Polling timer を止める。"""
         timer = getattr(self, "_dialog_timer", None)
         if timer is not None:
             try:
@@ -414,14 +432,6 @@ class QgisPuppeteerPlugin:
             except Exception:  # noqa: BLE001
                 logger.debug("Failed to stop dialog timer", exc_info=True)
             self._dialog_timer = None
-        try:
-            from qgis_puppeteer.qgis_tools import (  # type: ignore[import-not-found]
-                dialog_handler_tools,
-            )
-
-            dialog_handler_tools.get_registry().clear()
-        except ImportError:
-            pass
 
     # ------------------------------------------------------------
     # 内部：初期化ヘルパ

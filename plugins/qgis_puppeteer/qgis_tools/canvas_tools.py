@@ -399,6 +399,12 @@ def _modifiers_given_back(modifiers: Any) -> Iterator[None]:
         give_back()
 
 
+def release() -> None:
+    """押したままのキーを離したことにする（プラグインを外すとき）。修飾キーが残らない。"""
+    for key in reversed(list(_held_keys)):
+        _let_go(key)
+
+
 def _let_go(key: int) -> None:
     """``action="press"`` で押したままのキーを離したことにし、修飾キーを戻す。"""
     modifiers = _held_keys.pop(key, None)

@@ -50,6 +50,8 @@ class Param:
     type: Any
     default: Any = REQUIRED
     description: str | None = None
+    typed: bool = False
+    """利用者が打った文字が入る。パスワードかもしれない（伏せるかは ``masking_params``）。"""
 
     @property
     def required(self) -> bool:
@@ -123,7 +125,7 @@ VERIFY = Param("verify", bool, True)
 
 CELL = Param("cell", Optional[Union[dict[str, Any], int]], None)
 
-VALUE = Param("value", Any)
+VALUE = Param("value", Any, typed=True)
 
 _ALL = (
     Command(
@@ -403,8 +405,8 @@ canvas はメイン以外のキャンバスの selector。
     Command(
         "qgis_press_key",
         (
-            Param("key", Optional[str], None),
-            Param("text", Optional[str], None),
+            Param("key", Optional[str], None, typed=True),
+            Param("text", Optional[str], None, typed=True),
             Param("action", Literal["tap", "press", "release"], "tap"),
             Param("modifiers", Optional[list[Literal["shift", "ctrl", "alt", "meta"]]], None),
             Param("target", Union[Literal["canvas", "focus"], dict[str, Any]], "canvas"),
@@ -859,3 +861,13 @@ seq / ts / level / tag / message / source / thread、結果の last_seq は
 )
 
 COMMANDS: dict[str, Command] = {command.name: command for command in _ALL}
+
+TYPED_ARGUMENTS: dict[str, frozenset[str]] = {
+    **{
+        name: frozenset(param.name for param in command.params if param.typed)
+        for name, command in COMMANDS.items()
+    },
+    # gateway のツール。見える値と比べるので、打った文字と同じものが入る
+    "qgis_wait_for": frozenset({"expected"}),
+}
+"""命令とツールごとの、利用者が打った文字が入る引数の名前。"""

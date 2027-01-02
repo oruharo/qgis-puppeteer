@@ -198,8 +198,8 @@ class ActionRecorder:
         outcome = result
         if error is not None:
             outcome = {"error": {"details": getattr(error, "details", None)}}
-        redacted = redact_secret_value(params, outcome)
-        hidden = hidden_values(params, outcome)
+        redacted = redact_secret_value(command, params, outcome)
+        hidden = hidden_values(command, params, outcome)
         selector = params.get("selector") if isinstance(params, dict) else None
         if selector is not None and reports_masked(outcome):
             self._password_fields.append(selector)

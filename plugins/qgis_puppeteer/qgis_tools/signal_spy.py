@@ -201,6 +201,11 @@ def get_registry() -> SpyRegistry:
     return _REGISTRY
 
 
+def release() -> None:
+    """全部の spy を signal から外す（プラグインを外すとき）。"""
+    _REGISTRY.clear()
+
+
 # ============================================================
 # 公開 helper（handlers.py から呼ぶ薄い wrapper）
 # ============================================================
