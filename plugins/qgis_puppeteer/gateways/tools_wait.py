@@ -133,7 +133,8 @@ def register(tool: ToolDecorator) -> None:
                     "になる。count は見えている widget の数が expected になる（0 で全部"
                     "閉じた。複数に当たる selector でよい）。text / text_contains は"
                     "文字が expected と一致する / を含む。value は値が expected になる。"
-                    "checked / unchecked（チェックの状態が無い部品はどちらも満たさない）。"
+                    "checked / unchecked（チェックの状態が無い部品と、一部だけチェックの部品"
+                    '（checked が "partial"）は、どちらも満たさない）。'
                     "row_count は表・ツリー・リストの行数が expected。"
                     "text から row_count までは widget が無ければ満たさない"
                     "（observed.found=false）。"

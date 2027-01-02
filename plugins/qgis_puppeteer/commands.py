@@ -1,4 +1,4 @@
-"""命令の一覧：名前・引数・型・既定値・説明（ADR-0009 D2）。
+"""命令の一覧：名前・引数・型・既定値・説明。
 
 ここが元になる所：
 
@@ -37,7 +37,7 @@ ARBITRARY = "arbitrary"
 WIDGET_VALUE = "widget_value"
 """2 度目は何も変えないが、signal 経由で任意の処理が走りうる（qgis_set_value / qgis_blur）。"""
 WIDGET_INPUT = "widget_input"
-"""人の操作の段の値の操作。同じ値でも毎回、人の操作の合図（activated・確定）が出る。"""
+"""人と同じ道で値を入れる操作。同じ値でも毎回、人の操作の合図（activated・確定）が出る。"""
 STANDING_RULE = "standing_rule"
 """以後のダイアログを自動で操作する規則を登録する。登録は冪等だが、効果は将来に及ぶ。"""
 
@@ -488,8 +488,8 @@ elsewhere（前の窓には無いが、ほかの見えている窓にある。sc
 not_covered（モーダルに隠れていないか）/ editable（読み取り専用でないか）/
 actionable（operation のツールが今それを受け付けるか。click は visible と enabled と
 not_covered、値の操作は editable も、set_value は visible と not_covered を要らない）と、
-部品にあれば value / text / checked / row_count を返す。パスワード欄は値を返さない
-（masked）。見つからない・複数に当たった理由と候補は diagnostics。
+部品にあれば value / text / checked（一部だけのチェックは "partial"）/ row_count を
+返す。パスワード欄は値を返さない（masked）。見つからない・複数に当たった理由と候補は diagnostics。
 状態が変わるのを待つなら qgis_wait_for。
 """,
     ),

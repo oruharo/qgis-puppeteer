@@ -1,14 +1,15 @@
-"""``select`` / ``check`` / ``uncheck`` は人と同じ道で選ぶ（ADR-0007 D2.8・D3）。
+"""``select`` / ``check`` / ``uncheck`` は人と同じ道で選ぶ。
 
 setter と違い、人の操作の合図（``activated``・``clicked``・``tabBarClicked`` など）が出る。
 人が選べない項目（無効・隠れている）は断る。すでに望む状態の ``check`` / ``uncheck`` は
-何もしない。窓がアクティブでない状態から始め、Windows 系と fusion のスタイルで試す（D9）。
+何もしない。窓がアクティブでない状態から始め、Windows 系と fusion のスタイルで試す。
 ``qgis.PyQt`` が import できる環境（QGIS の Python、``scripts/qt_tests.py``）でだけ走る。
 無ければ全件 skip。
 """
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Iterator
 from typing import Any
@@ -24,7 +25,7 @@ QtTest = pytest.importorskip("qgis.PyQt.QtTest")
 
 from qgis_puppeteer.errors import RETRYABLE_ERRORS  # noqa: E402
 from qgis_puppeteer.qgis_tools import exception_recorder  # noqa: E402
-from qgis_puppeteer.qgis_tools.ui import check, select, uncheck  # noqa: E402
+from qgis_puppeteer.qgis_tools.ui import check, inspect_widget, select, snapshot_ui, uncheck  # noqa: E402
 
 QApplication = QtWidgets.QApplication
 Qt = QtCore.Qt
@@ -105,7 +106,7 @@ def test_a_combo_item_is_chosen_from_its_list(host: Any) -> None:
 
 
 def test_the_combo_list_does_not_open_again_after_its_animation(host: Any) -> None:
-    """開くアニメーションがあると、一覧が約 150ms 後に現れて残っていた。"""
+    """開くアニメーションは約 150ms 続く。閉じた一覧が、そのあとで現れて残らない。"""
     combo = _combo(host)
     # UI_General が off だと、どの効果も効かない（offscreen の既定）
     QApplication.setEffectEnabled(Qt.UIEffect.UI_General, True)
@@ -160,6 +161,9 @@ def test_a_tristate_check_box_is_clicked_until_it_is_checked(host: Any) -> None:
     assert result["success"] is True
     assert box.checkState() == Qt.CheckState.Checked
     box.setCheckState(Qt.CheckState.PartiallyChecked)
+    state = inspect_widget(_sel())
+    assert (state["checked"], state["value"]) == ("partial", "partial")
+    assert '"checked": "partial"' in json.dumps(snapshot_ui())
     assert uncheck(_sel())["prior_value"] == "partial"
     assert box.checkState() == Qt.CheckState.Unchecked
 

@@ -1051,7 +1051,7 @@
   {
     "name": "qgis_inspect_widget",
     "title": "部品の状態と値を読む",
-    "description": "selector の部品を 1 つ探し、今の状態と値を 1 回だけ読む（待たない）。\n\nstatus は found / not_found / ambiguous（複数に当たった。親や窓の指定も） /\nelsewhere（前の窓には無いが、ほかの見えている窓にある。scope か root_object_name を\n足す）。count は当たった見えている部品の数。found なら visible / enabled /\nnot_covered（モーダルに隠れていないか）/ editable（読み取り専用でないか）/\nactionable（operation のツールが今それを受け付けるか。click は visible と enabled と\nnot_covered、値の操作は editable も、set_value は visible と not_covered を要らない）と、\n部品にあれば value / text / checked / row_count を返す。パスワード欄は値を返さない\n（masked）。見つからない・複数に当たった理由と候補は diagnostics。\n状態が変わるのを待つなら qgis_wait_for。",
+    "description": "selector の部品を 1 つ探し、今の状態と値を 1 回だけ読む（待たない）。\n\nstatus は found / not_found / ambiguous（複数に当たった。親や窓の指定も） /\nelsewhere（前の窓には無いが、ほかの見えている窓にある。scope か root_object_name を\n足す）。count は当たった見えている部品の数。found なら visible / enabled /\nnot_covered（モーダルに隠れていないか）/ editable（読み取り専用でないか）/\nactionable（operation のツールが今それを受け付けるか。click は visible と enabled と\nnot_covered、値の操作は editable も、set_value は visible と not_covered を要らない）と、\n部品にあれば value / text / checked（一部だけのチェックは \"partial\"）/ row_count を\n返す。パスワード欄は値を返さない（masked）。見つからない・複数に当たった理由と候補は diagnostics。\n状態が変わるのを待つなら qgis_wait_for。",
     "input_schema": {
       "type": "object",
       "title": "qgis_inspect_widgetArguments",
@@ -2249,7 +2249,7 @@
             "popup_closed"
           ],
           "type": "string",
-          "description": "待つ条件。selector の widget が visible / hidden（見えない・無い）/ enabled / disabled（あって無効。無ければ満たさない）/ actionable（押せる）/ editable（値を入れられる）になる。count は見えている widget の数が expected になる（0 で全部閉じた。複数に当たる selector でよい）。text / text_contains は文字が expected と一致する / を含む。value は値が expected になる。checked / unchecked（チェックの状態が無い部品はどちらも満たさない）。row_count は表・ツリー・リストの行数が expected。text から row_count までは widget が無ければ満たさない（observed.found=false）。modal / modal_closed、popup / popup_closed はモーダルの窓・ポップアップのメニューが出る / 閉じる（selector は付けない）。",
+          "description": "待つ条件。selector の widget が visible / hidden（見えない・無い）/ enabled / disabled（あって無効。無ければ満たさない）/ actionable（押せる）/ editable（値を入れられる）になる。count は見えている widget の数が expected になる（0 で全部閉じた。複数に当たる selector でよい）。text / text_contains は文字が expected と一致する / を含む。value は値が expected になる。checked / unchecked（チェックの状態が無い部品と、一部だけチェックの部品（checked が \"partial\"）は、どちらも満たさない）。row_count は表・ツリー・リストの行数が expected。text から row_count までは widget が無ければ満たさない（observed.found=false）。modal / modal_closed、popup / popup_closed はモーダルの窓・ポップアップのメニューが出る / 閉じる（selector は付けない）。",
           "title": "Until"
         },
         "selector": {

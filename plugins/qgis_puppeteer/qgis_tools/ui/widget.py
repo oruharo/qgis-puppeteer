@@ -6,6 +6,7 @@ import logging
 from collections.abc import Iterator
 from typing import Any
 
+from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
@@ -175,7 +176,7 @@ def is_qgis_widget(widget: Any, name: str) -> bool:
 
 
 def is_file_widget(widget: Any) -> bool:
-    """QGIS のファイル・フォルダ選択の部品 ``QgsFileWidget`` か（#25）。"""
+    """QGIS のファイル・フォルダ選択の部品 ``QgsFileWidget`` か。"""
     return is_qgis_widget(widget, "QgsFileWidget")
 
 
@@ -210,6 +211,16 @@ def storage_mode(widget: Any) -> str:
     return _STORAGE_MODES.get(mode, str(mode))
 
 
+def check_state(widget: Any) -> bool | str:
+    """チェックの状態。三状態のチェックボックスの「一部チェック」は ``"partial"``。
+
+    ``isChecked()`` は「一部」でも True を返すので、そのままでは付いたチェックと分けられない。
+    """
+    if isinstance(widget, QCheckBox) and widget.checkState() == Qt.CheckState.PartiallyChecked:
+        return "partial"
+    return widget.isChecked()
+
+
 NO_VALUE: Any = object()
 """値の無い部品（空の値の None と分ける）。"""
 
@@ -229,7 +240,7 @@ def value_fields(widget: Any) -> dict[str, Any]:
     if text is not None:
         fields["text"] = text
     if isinstance(widget, (QAbstractButton, QGroupBox, QAction)) and widget.isCheckable():
-        fields["checked"] = widget.isChecked()
+        fields["checked"] = check_state(widget)
     value = read_value(widget, NO_VALUE)
     if value is NO_VALUE:
         value = fields.get("checked", fields.get("text", NO_VALUE))
@@ -253,7 +264,7 @@ def read_value(widget: Any, otherwise: Any = None) -> Any:
     if isinstance(widget, QComboBox):
         return widget.currentText()
     if isinstance(widget, (QCheckBox, QRadioButton)) or is_checkable_group(widget):
-        return widget.isChecked()
+        return check_state(widget)
     if isinstance(widget, (QSpinBox, QDoubleSpinBox)):
         return widget.value()
     if isinstance(widget, QDateTimeEdit):
@@ -272,7 +283,7 @@ def read_value(widget: Any, otherwise: Any = None) -> Any:
     if isinstance(widget, QTreeView):
         current = widget.currentIndex()
         path = row_path(widget, current) if current.isValid() else []
-        # 一番上の段の行は番号（今まで通り）、子の行は上の段からの番号の list（#30）
+        # 一番上の段の行は番号、子の行は上の段からの番号の list
         return path if len(path) > 1 else current.row()
     if isinstance(widget, (QListView, QTableView)):
         return widget.currentIndex().row()
@@ -280,7 +291,7 @@ def read_value(widget: Any, otherwise: Any = None) -> Any:
 
 
 def title_of(widget: Any) -> str | None:
-    """人に見えている題名（selector の ``title`` と snapshot の ``title``、#37）。
+    """人に見えている題名（selector の ``title`` と snapshot の ``title``）。
 
     - 窓（``isWindow()``）、ドック（``QDockWidget``。ドックしていても題名の帯に出る）、
       ``QMdiSubWindow`` は ``windowTitle()``

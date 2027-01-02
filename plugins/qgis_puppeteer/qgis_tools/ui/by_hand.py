@@ -40,6 +40,7 @@ from qgis_puppeteer.qgis_tools.ui.set_api import (
 )
 from qgis_puppeteer.qgis_tools.ui.state import covered_point, item_refused, visible_cell
 from qgis_puppeteer.qgis_tools.ui.widget import (
+    check_state,
     date_time_kind,
     is_checkable_group,
     is_file_widget,
@@ -53,7 +54,7 @@ from qgis_puppeteer.qgis_tools.ui.window import acting_as_a_person, focus_like_a
 
 
 def prepare_fill(widget: Any, value: Any, *, commit: bool) -> dict:
-    """``fill`` の人の道（ADR-0007 D3・D4）。``{"apply", "expected"}`` か失敗の dict。
+    """``fill`` の人の道。``{"apply", "expected"}`` か失敗の dict。
 
     打つ文字と、読み直して比べる値を部品ごとに決める（:func:`_typing_plan`）。``apply`` は
     :func:`acting_as_a_person` の中で、人と同じく欄を押し、全体を選んで打ち、``commit`` なら
@@ -285,7 +286,7 @@ def window_keys(info: dict) -> dict:
 
 
 def _no_user_path(widget: Any, message: str) -> dict:
-    """人の道が無い（ADR-0007 D3）。待っても直らない。前提を入れるなら set_value。"""
+    """人の道が無い。待っても直らない。前提を入れるなら set_value。"""
     return failure(
         "no_user_path",
         message,
@@ -295,7 +296,7 @@ def _no_user_path(widget: Any, message: str) -> dict:
 
 
 def prepare_select(widget: Any, value: Any) -> dict:
-    """``select`` の人の道（ADR-0007 D3）。``{"apply", "expected"}`` か失敗の dict。
+    """``select`` の人の道。``{"apply", "expected"}`` か失敗の dict。
 
     選ぶ項目・タブ・行と読み直しは setter の道（:func:`prepare_widget_value`）と同じに決め、
     ``apply`` だけ人の道にする。人が選べない項目（無効・隠れている）は入れる前に断る。
@@ -316,7 +317,7 @@ def prepare_select(widget: Any, value: Any) -> dict:
     else:
         apply = _row_by_hand(widget, prepared["target"])
         if widget.selectionMode() == QAbstractItemView.SelectionMode.MultiSelection:
-            # 選ばれている行は押さないので、今の行でなく「その行が選ばれているか」で比べる（D2.7）
+            # 選ばれている行は押さないので、今の行でなく「その行が選ばれているか」で比べる
             prepared["same"] = lambda _after, _expected: _row_selected(widget, prepared["target"])
     if isinstance(apply, dict):
         return apply
@@ -333,8 +334,9 @@ def _row_selected(view: QAbstractItemView, target: Any) -> bool:
 
 
 def _by_hand(widget: Any, steps: Callable[[], dict | None]) -> Callable[[], dict]:
-    """人の道の ``apply``：窓をアクティブにして ``steps`` を走らせ、あとで戻す（D8）。
+    """人の道の ``apply``：窓をアクティブにして ``steps`` を走らせ、あとで戻す。
 
+    戻すのは、QGIS を使っている人の入力の行き先を変えないため。
     ``steps`` は道の途中で合わなかったとき失敗の dict を返す。
     """
 
@@ -349,7 +351,7 @@ def _by_hand(widget: Any, steps: Callable[[], dict | None]) -> Callable[[], dict
 
 
 def _combo_by_hand(widget: QComboBox, idx: int) -> Callable[[], dict] | dict:
-    """コンボ：一覧を開き、今の項目を狙いの項目にして、一覧に Return（D3）。
+    """コンボ：一覧を開き、今の項目を狙いの項目にして、一覧に Return。
 
     開くアニメーション（``UI_AnimateCombo``）があると、Windows 系のスタイルでは約 150ms
     後に一覧が現れて開いたまま残るので、``showPopup()`` の間だけ止めて、すぐ戻す。
@@ -389,7 +391,7 @@ def _combo_by_hand(widget: QComboBox, idx: int) -> Callable[[], dict] | dict:
 
 
 def _tab_by_hand(widget: QTabWidget, idx: int) -> Callable[[], dict] | dict:
-    """タブ：タブバーのそのタブの位置にマウス（D3）。"""
+    """タブ：タブバーのそのタブの位置にマウス。"""
     refused = _tab_unreachable(widget, idx)
     if refused is not None:
         return refused
@@ -425,13 +427,13 @@ def _tab_unreachable(widget: QTabWidget, idx: int) -> dict | None:
 
 
 def _row_by_hand(widget: QAbstractItemView, target: Any) -> Callable[[], dict] | dict:
-    """行：行のセルにマウス（``click(cell=)`` と同じ道、D3）。押したあと選ばれたかも確かめる。
+    """行：行のセルにマウス（``click(cell=)`` と同じ道）。押したあと選ばれたかも確かめる。
 
     押すのは、文字で当てた列のセル。既定の設定の表（``SelectItems``）では押したセルだけが
     選ばれるので、確かめる :func:`_row_selected` と同じセルを押す。
 
     複数選択（``MultiSelection``）では選ばれている行を押すと外れるので、もう選ばれて
-    いれば押さない（D2.8）。
+    いれば押さない。
     """
     current = widget.model().index(target.row(), target.column(), target.parent())
     path = row_path(widget, current)
@@ -462,23 +464,17 @@ def _row_by_hand(widget: QAbstractItemView, target: Any) -> Callable[[], dict] |
 
 
 def prepare_toggle(widget: Any, value: Any) -> dict:
-    """チェックボックス・ラジオ：``checkState()`` が望む状態になるまで ``click()``（D3）。
+    """チェックボックス・ラジオ：``checkState()`` が望む状態になるまで ``click()``。
 
     チェックの付く枠（``QGroupBox``）は ``click()`` を持たないので、印の位置を押す。
-    三状態なら最大 2 回。すでに望む状態なら何もしない（D2.8）。ならなければ読み直しで
-    ``value_not_applied``（グループの中で排他のラジオは外せない）。三状態のチェックは
-    「一部チェック」を ``"partial"`` と読む（``isChecked()`` は一部でも True）。
+    三状態なら最大 2 回。すでに望む状態なら何もしない。ならなければ読み直しで
+    ``value_not_applied``（グループの中で排他のラジオは外せない）。
     """
     prepared = prepare_widget_value(widget, value)
     if is_failure(prepared):
         return prepared
     wanted = prepared["expected"]
     tristate = isinstance(widget, QCheckBox) and widget.isTristate()
-
-    def state() -> Any:
-        if tristate and widget.checkState() == Qt.CheckState.PartiallyChecked:
-            return "partial"
-        return widget.isChecked()
 
     def steps() -> dict | None:
         if is_checkable_group(widget):
@@ -487,23 +483,23 @@ def prepare_toggle(widget: Any, value: Any) -> dict:
         focus_like_a_click(widget)
         for _ in range(2 if tristate else 1):
             widget.click()
-            if state() == wanted:
+            if check_state(widget) == wanted:
                 break
         return None
 
     by_hand = _by_hand(widget, steps)
 
     def apply() -> dict:
-        return {} if state() == wanted else by_hand()
+        return {} if check_state(widget) == wanted else by_hand()
 
-    return {**prepared, "apply": apply, "read": state}
+    return {**prepared, "apply": apply, "read": lambda: check_state(widget)}
 
 
 def row_check_by_hand(widget: QAbstractItemView, prepared: dict) -> Callable[[], dict]:
-    """行のチェック：チェックの印の位置にマウス（D3）。
+    """行のチェック：チェックの印の位置にマウス。
 
     delegate が人のクリックと同じ道でモデルの ``setData`` を呼び、``clicked`` も出る。
-    すでに望む状態なら何もしない（D2.8）。状態が変わらなければ読み直しで
+    すでに望む状態なら何もしない。状態が変わらなければ読み直しで
     ``value_not_applied``。
     """
     target, read, wanted = prepared["target"], prepared["read"], prepared["expected"]
@@ -566,7 +562,7 @@ def _check_indicator_center(view: QAbstractItemView, index: Any) -> Any:
 
 
 def _user_path_failed(widget: Any, message: str) -> dict:
-    """人の道のあとの状態が合わない（下位クラスの作りの違いなど、D3）。setter には切り替えない。"""
+    """人の道のあとの状態が合わない（下位クラスの作りの違いなど）。setter には切り替えない。"""
     return failure(
         "user_path_failed",
         message,

@@ -36,6 +36,7 @@ from qgis_puppeteer.qgis_tools.qt_objects import children, real
 from qgis_puppeteer.qgis_tools.ui.convert import display_header, display_value
 from qgis_puppeteer.qgis_tools.ui.widget import (
     cell_summary,
+    check_state,
     is_file_widget,
     is_secret_widget,
     read_value,
@@ -54,7 +55,7 @@ DEFAULT_MAX_DEPTH = 8
 
 _DEFAULT_MAX_CHILDREN = 200
 
-# リスト・表の中身の上限（#12）。属性テーブルのように大きな表で応答が膨らまないように
+# リスト・表の中身の上限。属性テーブルのように大きな表で応答が膨らまないように
 MAX_ITEM_ROWS = 100
 
 _MAX_ITEM_COLUMNS = 50
@@ -158,7 +159,7 @@ def live_record(widget: QWidget) -> dict:
 
 
 def qt_record(obj: Any) -> dict:
-    """selector の ``window`` / ``class_inherits`` を判定する record（#38）。
+    """selector の ``window`` / ``class_inherits`` を判定する record。
 
     ``class_lineage`` は Qt のメタオブジェクトのクラス名を、自分から基底へたどった
     もの。``QObject.inherits()`` と同じ判定で、sip が基底の型で包んだ C++ の
@@ -205,7 +206,7 @@ def describe_widget(
         "enabled": widget.isEnabled(),
         "visible": widget.isVisible(),
     }
-    title = title_of(widget)  # 人に見えている題名だけ（#37）
+    title = title_of(widget)  # 人に見えている題名だけ
     if title:
         info["title"] = title
 
@@ -215,14 +216,14 @@ def describe_widget(
     if text is not None:
         info["text"] = text
 
-    # buddy 経由で対応するラベル文字列を持っていれば付ける（D: getByLabel）。
+    # buddy 経由で対応するラベル文字列を持っていれば付ける（selector の ``label``）。
     # placeholder は _fill_line_edit が既に populate 済み。
     if buddy_map is not None:
         label_text = buddy_label(buddy_map, widget)
         if label_text:
             info["label"] = label_text
 
-    # アクセシビリティの役割（ADR-0002 §8.4 getByRole。例: "Button" / "ComboBox"）
+    # アクセシビリティの役割（selector の ``role``。例: "Button" / "ComboBox"）
     role = widget_role(widget)
     if role is not None:
         info["role"] = role
@@ -293,16 +294,16 @@ def _fill_button(widget: QAbstractButton, info: dict) -> None:
 def _fill_checked(widget: QAbstractButton | QGroupBox, info: dict) -> None:
     """チェックできる部品だけ ``checked`` を出す（``to_be_checked`` が見る）。"""
     if widget.isCheckable():
-        info["checked"] = widget.isChecked()
+        info["checked"] = check_state(widget)
 
 
 def _fill_checkable(widget: QAbstractButton, info: dict) -> None:
     info["text"] = widget.text()
-    info["checked"] = widget.isChecked()
+    info["checked"] = check_state(widget)
 
 
 def _fill_line_edit(widget: QLineEdit, info: dict) -> None:
-    # パスワード欄は文字も長さも出さない（#10）。読む必要があるテストは
+    # パスワード欄は文字も長さも出さない。読む必要があるテストは
     # execute_python で明示的に読む
     if is_secret_widget(widget):
         info["masked"] = True
@@ -350,7 +351,7 @@ def _fill_text_edit(widget: QTextEdit, info: dict) -> None:
 
 
 def _fill_item_view(widget: QAbstractItemView, info: dict) -> None:
-    """リスト・表・ツリーの中身を、モデルの DisplayRole から読む（#12）。
+    """リスト・表・ツリーの中身を、モデルの DisplayRole から読む。
 
     - リスト（``QListView`` / ``QListWidget``）：``items``（文字列の list）と ``current_row``
     - 表・ツリー（``QTableView`` / ``QTableWidget`` / ``QTreeView`` / ``QTreeWidget``）：
@@ -359,7 +360,7 @@ def _fill_item_view(widget: QAbstractItemView, info: dict) -> None:
       ツリーの一番上の段だけ
     - ツリーは、開いている段の子の行を ``child_rows``（``[{"path", "rows",
       "row_count"}]``、上から順）に、子があって畳まれている行を ``collapsed_rows``
-      （``path`` の list）に出す（#30）。widget の子
+      （``path`` の list）に出す。widget の子
       （``children``）と取り違えないよう別の名前にしている
     - 隠した行（``setRowHidden``）も中身に入る。その番号を ``hidden_rows`` に出す
       （``child_rows`` の中も同じ）
