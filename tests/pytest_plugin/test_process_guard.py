@@ -160,9 +160,9 @@ class TestGuard:
         found = guard(mine)
         other_pid, mine_pid = sleepers.pid("other"), sleepers.pid("mine")
         found.kill()
+        mine.wait(timeout=10)  # posix では、回収するまで pid が残る
         assert _wait_for(lambda: _gone(mine_pid))
         assert spawn._pid_alive(other_pid)
-        mine.wait(timeout=10)
         spawn._force_kill_pid(other_pid)
         other.wait(timeout=10)
 
@@ -209,9 +209,13 @@ class TestCtrlCWhileClosing:
     def _not_dev(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(plugin.ENV_DEV_MODE, raising=False)
 
+    @pytest.mark.parametrize("job", [True, False])
     def test_spawn_qgis_kills_at_once(
-        self, sleepers: _Sleepers, monkeypatch: pytest.MonkeyPatch
+        self, sleepers: _Sleepers, monkeypatch: pytest.MonkeyPatch, job: bool
     ) -> None:
+        if not job:  # Windows でも、Job に入れられなかったときと同じにする
+            monkeypatch.setattr(_process_guard, "_job_with", lambda _proc: None)
+
         def _interrupt(*_args: Any, **_kwargs: Any) -> None:
             raise KeyboardInterrupt
 
@@ -227,6 +231,7 @@ class TestCtrlCWhileClosing:
             pid = sleepers.pid("qgis")
             raise KeyboardInterrupt
         assert _wait_for(lambda: _gone(pid))
+        assert not _process_guard._active
 
     def test_a_registered_qgis_is_killed_at_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         killed: list[int] = []
@@ -283,8 +288,8 @@ class TestCtrlCWhileClosing:
         with pytest.raises(KeyboardInterrupt):
             plugin._stop_hub_now_if_interrupted(proc, guard(proc), hub_port=1, hub_pid=2)
         assert calls == [(1, 2), (None, None)]
-        assert _wait_for(lambda: _gone(pid))
         proc.wait(timeout=10)
+        assert _wait_for(lambda: _gone(pid))
 
 
 def test_spawn_qgis_leaves_no_guard_and_no_target_behind(

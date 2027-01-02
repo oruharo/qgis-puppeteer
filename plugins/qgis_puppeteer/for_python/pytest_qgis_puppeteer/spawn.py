@@ -716,8 +716,11 @@ def _kill_now(
     process_guard: ProcessGuard | None,
 ) -> None:
     """起こした QGIS と起動に使ったプロセスを、閉じるのを待たずに止める。"""
-    if process_guard is not None and process_guard.survives_a_kill:
-        process_guard.kill()  # Job の中のもの全部（ランチャーから起きた QGIS も）
+    if process_guard is not None:
+        # Job の中のもの全部（ランチャーから起きた QGIS も）。Job が無ければ、プロセスの木か
+        # グループ。見張りもここで外れる：残すと、pytest の終わりに同じ pid をもう一度止め、
+        # その間に使い回されていれば無関係のプロセスに当たる
+        process_guard.kill()
     _kill_unregistered_qgis(
         proc, launch_token=launch_token, launched_at=launched_at, gave_up_at=time.time()
     )
