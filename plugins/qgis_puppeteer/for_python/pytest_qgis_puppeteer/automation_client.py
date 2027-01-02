@@ -950,7 +950,8 @@ class E2EAutomationClient:
 
         Returns:
             ``{"columns": [...], "rows": [[...]], "row_count": n, "start": start}``
-            （リストは ``columns`` 無し）。
+            （リストは ``columns`` 無し）。``max_rows`` で止めて、モデルがまだ読んでいない
+            行が残っていれば ``more_rows: True``（``row_count`` は読んだ分だけ）。
 
         Raises:
             WidgetOperationError: 読めなかった（見つからない・表でない・path が無いなど）。
@@ -969,12 +970,15 @@ class E2EAutomationClient:
             chunk = result.get("rows") or []
             rows.extend(chunk)
             position += len(chunk)
-            done = position >= int(result.get("row_count") or 0)
+            # more_rows なら、続きを頼むとモデルが次の行を読む
+            done = position >= int(result.get("row_count") or 0) and not result.get("more_rows")
             if done or not chunk or (max_rows is not None and len(rows) >= max_rows):
                 break
         out = {"rows": rows, "row_count": result.get("row_count"), "start": start}
         if "columns" in result:
             out["columns"] = result["columns"]
+        if result.get("more_rows"):
+            out["more_rows"] = True
         return out
 
     def read_cell(

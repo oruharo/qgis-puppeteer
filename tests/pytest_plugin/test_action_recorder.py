@@ -546,3 +546,18 @@ class TestActionRecordToDict:
         )
         d = rec.to_dict()
         assert d["screenshot_path"] == "screenshots/0007.png"
+
+
+def test_dropped_records_take_their_screenshots_with_them(tmp_path: Path) -> None:
+    """上限を超えても番号が重ならず、残った記録の画像が上書きされない。"""
+    r = ActionRecorder(max_actions=2)
+    r.set_screenshot_dir(tmp_path)
+    for name in "abcd":
+        image = r.next_screenshot_path()
+        image.write_text(name)
+        r.record(command=name, params={}, screenshot_path=f"screenshots/{image.name}")
+    shown = {
+        a.command: (tmp_path / Path(a.screenshot_path or "").name).read_text() for a in r.actions()
+    }
+    assert shown == {"c": "c", "d": "d"}
+    assert len(list(tmp_path.iterdir())) == 2

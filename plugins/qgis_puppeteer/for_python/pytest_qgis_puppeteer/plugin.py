@@ -43,7 +43,10 @@ spawn を全 skip する。書き始めや UI 操作系のデバッグ用途を�
 """
 
 # pytest は、このモジュールにある hook と fixture を使う。中身は _plugin/ にある
-from pytest_qgis_puppeteer._plugin.checks import QgisCheckSkippedWarning
+from pytest_qgis_puppeteer._plugin.checks import (
+    QgisCheckSkippedWarning,
+    QgisExceptionOutsideTestWarning,
+)
 from pytest_qgis_puppeteer._plugin.fixtures_client import (
     _per_test_action_recorder,
     _qgis_routing,
@@ -79,6 +82,7 @@ from pytest_qgis_puppeteer._plugin.version_check import QgisPluginMismatchWarnin
 
 __all__ = [
     "QgisCheckSkippedWarning",
+    "QgisExceptionOutsideTestWarning",
     "QgisPluginMismatchWarning",
     "_per_test_action_recorder",
     "_qgis_leftover_check",

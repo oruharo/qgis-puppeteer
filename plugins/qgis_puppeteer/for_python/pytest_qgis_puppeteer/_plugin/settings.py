@@ -104,14 +104,18 @@ def resolve_qgis_command_with_env(
 def resolve_qgis_args_with_env(
     config: pytest.Config, active_env: EnvironmentSpec | None
 ) -> list[str]:
-    """`qgis_args` を CLI > env > env_spec > ini で解決（ADR-0003）。"""
+    """`qgis_args` を CLI > env > env_spec > ini で解決（ADR-0003）。
+
+    ``--qgis-args=""`` と env の ``qgis_args = []`` は、「引数なしで起こす」（ini の値を
+    使わない）。空の環境変数は、設定していないのと同じ。
+    """
     cli_val = config.getoption("qgis_args", default=None)
-    if cli_val:
+    if cli_val is not None:
         return _split_setting("--qgis-args", cli_val)
     env_val = os.environ.get(ENV_QGIS_ARGS)
     if env_val:
         return _split_setting(ENV_QGIS_ARGS, env_val)
-    if active_env is not None and active_env.qgis_args:
+    if active_env is not None and active_env.qgis_args is not None:
         return list(active_env.qgis_args)
     ini_val = config.getini("qgis_args")
     if isinstance(ini_val, list):

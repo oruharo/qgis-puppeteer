@@ -252,6 +252,11 @@ def _placeholder_suite(env_name: str, kind: str, message: str) -> ET.Element:
     return suite
 
 
+def forget_child_stats(config: pytest.Config, env_name: str) -> None:
+    """前の回の ``_env_stats.json`` を消す。子が書く前に止まったとき、取り違えないように。"""
+    (_env_output_dir(config, env_name) / "_env_stats.json").unlink(missing_ok=True)
+
+
 def read_child_stats(config: pytest.Config, env_name: str) -> dict[str, Any] | None:
     """meta-parent が child の ``_env_stats.json`` を読む（無ければ None）。"""
     path = _env_output_dir(config, env_name) / "_env_stats.json"

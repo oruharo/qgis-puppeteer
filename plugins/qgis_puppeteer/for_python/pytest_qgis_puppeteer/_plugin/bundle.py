@@ -55,7 +55,7 @@ def resolve_diag_capture_screenshots(config: pytest.Config) -> bool:
 
 
 def pending_screenshot_dir(config: pytest.Config, node: pytest.Item) -> Path:
-    """B5b: per-action screenshot の pending dir パス。
+    """B5b: per-action screenshot の pending dir を作る。
 
     ``<diag_root>/_pending/<safe_nodeid>_<ts>``。失敗時は同じ disk volume に置かれる
     ``<diag_root>/<bundle_dir>/screenshots`` へ rename される（atomic）。
@@ -69,7 +69,23 @@ def pending_screenshot_dir(config: pytest.Config, node: pytest.Item) -> Path:
         diag_root = diag_root.parent / active_env.name / diag_root.name
     safe_name = _safe_filename(node.nodeid)
     timestamp = time.strftime("%Y%m%d-%H%M%S")
-    return diag_root / "_pending" / f"{safe_name}_{timestamp}"
+    return _new_folder(diag_root / "_pending" / f"{safe_name}_{timestamp}")
+
+
+def _new_folder(path: Path) -> Path:
+    """``path`` を作る。もうあれば ``-2`` などを足す。
+
+    名前は置き換えと切り詰めで縮めるので、別のテストが同じ秒に落ちると重なる。
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    found, n = path, 1
+    while True:
+        try:
+            found.mkdir()
+            return found
+        except FileExistsError:
+            n += 1
+            found = path.with_name(f"{path.name}-{n}")
 
 
 def _build_diag_meta(
@@ -233,11 +249,10 @@ def dump_diagnostic_bundle(
         diag_root = diag_root.parent / active_env.name / diag_root.name
     timestamp = time.strftime("%Y%m%d-%H%M%S")
     safe_name = _safe_filename(item.nodeid)
-    bundle_dir = diag_root / f"{safe_name}_{timestamp}"
     try:
-        bundle_dir.mkdir(parents=True, exist_ok=True)
+        bundle_dir = _new_folder(diag_root / f"{safe_name}_{timestamp}")
     except OSError:
-        logger.warning("Could not create diagnostic dir %s", bundle_dir, exc_info=True)
+        logger.warning("Could not create a diagnostic dir in %s", diag_root, exc_info=True)
         return
 
     # list_instances（meta.json でも使うので一度だけ取って共有）

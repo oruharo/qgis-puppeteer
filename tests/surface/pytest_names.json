@@ -9,6 +9,7 @@
   "NonSerializableResultError",
   "QgisCheckSkippedWarning",
   "QgisCommandError",
+  "QgisExceptionOutsideTestWarning",
   "QgisLeftoverWarning",
   "QgisNotAnsweringError",
   "QgisPluginMismatchWarning",

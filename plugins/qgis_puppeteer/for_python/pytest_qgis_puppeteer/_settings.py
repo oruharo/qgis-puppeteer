@@ -49,9 +49,17 @@ def parse_seconds(name: str, raw: Any, *, default: float) -> float:
 
 
 def split_command_line(name: str, text: str) -> list[str]:
-    """shell と同じ書き方の 1 つの文字列を、引数の list にする。"""
+    """shell と同じ書き方の 1 つの文字列を、引数の list にする。
+
+    Windows では ``\\`` をそのままの字として読む（``C:\\data`` が ``C:data`` にならないように）。
+    """
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=False)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    if sys.platform == "win32":
+        lexer.escape = ""
     try:
-        return shlex.split(text)
+        return list(lexer)
     except ValueError as exc:  # 引用符が閉じていない、など
         raise ValueError(f"{name}: cannot split {text!r} into arguments: {exc}") from None
 

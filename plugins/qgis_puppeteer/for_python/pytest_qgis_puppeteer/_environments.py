@@ -65,7 +65,8 @@ class EnvironmentSpec:
     name: str
     description: str = ""
     qgis_bin: str | None = None
-    qgis_args: tuple[str, ...] = ()
+    # None は「書いていない」（ini の値を使う）。空は「引数なし」
+    qgis_args: tuple[str, ...] | None = None
     qgis_command: tuple[str, ...] = ()
     qgis_python: str | None = None
     env: Mapping[str, str] = field(default_factory=dict)
@@ -261,9 +262,10 @@ def _parse_environment_spec(
             field_name=f"environments[{index}].qgis_args",
             toml_path=toml_path,
         )
-        qgis_args = list(base.qgis_args) + own_args if base is not None else own_args
+        inherited = base.qgis_args if base is not None else None
+        qgis_args: tuple[str, ...] | None = (*(inherited or ()), *own_args)
     else:
-        qgis_args = list(base.qgis_args) if base is not None else []
+        qgis_args = base.qgis_args if base is not None else None
 
     if "qgis_command" in item:
         qgis_command = _parse_string_list(
@@ -295,7 +297,7 @@ def _parse_environment_spec(
         name=name,
         description=description,
         qgis_bin=qgis_bin,
-        qgis_args=tuple(qgis_args),
+        qgis_args=qgis_args,
         qgis_command=tuple(qgis_command),
         qgis_python=qgis_python,
         env=env,

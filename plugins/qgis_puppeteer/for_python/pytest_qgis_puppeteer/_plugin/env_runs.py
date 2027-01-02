@@ -23,6 +23,7 @@ from pytest_qgis_puppeteer._plugin.env_report import (
     EnvJunitEntry,
     child_junit_path,
     empty_env_stats,
+    forget_child_stats,
     merge_env_junit_reports,
     read_child_stats,
     requested_junit_path,
@@ -117,6 +118,7 @@ def run_envs_and_aggregate(config: pytest.Config, env_names: Sequence[str]) -> i
                 remaining = parent_maxfail - cumulative_fails
                 # remaining > 0 はループ先頭の guard で保証
                 child_argv = inject_maxfail(child_argv, remaining)
+            forget_child_stats(config, name)
             if junit_target is not None:
                 child_junit = child_junit_path(config, name)
                 with contextlib.suppress(FileNotFoundError):

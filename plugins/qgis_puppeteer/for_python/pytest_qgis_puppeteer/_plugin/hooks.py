@@ -37,6 +37,7 @@ from pytest_qgis_puppeteer._plugin.checks import (
     format_uncaught_exceptions,
     note_unanswered,
     release_kept_handlers,
+    warn_exceptions_outside_test,
 )
 from pytest_qgis_puppeteer._plugin.env_report import ensure_env_session_start, write_env_stats
 from pytest_qgis_puppeteer._plugin.env_runs import (
@@ -439,10 +440,12 @@ def pytest_runtest_call(item: pytest.Item) -> Generator[None, Any, None]:
         if client is not None and (clear_exceptions or clear_messages):
             targets = targets_of(item, client)
             with quick_calls(client, silent_of(item)):
-                if clear_exceptions:
-                    clear_exceptions_before_call(item, client, targets)
+                outside = (
+                    clear_exceptions_before_call(item, client, targets) if clear_exceptions else []
+                )
                 if clear_messages:
                     clear_messages_before_call(item, client, targets)
+            warn_exceptions_outside_test(item, outside, secrets_of(item).mask)
         if stash is not None and LEFTOVER_BASELINE_KEY not in stash:
             # qgis fixture を使わず qgis_client だけを使うテストは、ここで読む
             take_leftover_baseline(item, client)

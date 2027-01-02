@@ -82,7 +82,9 @@ class Client:
         return self._route()
 
     def raise_in_slot(self, name, message):
-        self.raised.setdefault(name, []).append({"type": "ValueError", "message": message})
+        records = self.raised.setdefault(name, [])
+        # 時計が粗く、続けて出たものは同じ時刻になる
+        records.append({"seq": len(records) + 1, "type": "ValueError", "message": message})
 
     def get_recent_exceptions(self, instance=None):
         return list(self.raised.get(self._route(instance), []))
@@ -353,3 +355,67 @@ def qgis_process(qgis_client):
             ini=self.INI,
         )
         result.assert_outcomes(passed=1, errors=1)
+
+
+def test_a_later_subtest_does_not_fail_for_an_earlier_exception(run: Any) -> None:
+    pytest.importorskip("pytest", minversion="9.0")
+    result = run(
+        """
+def test_steps(qgis, qgis_hub_ready, subtests):
+    with subtests.test("bad"):
+        qgis.raise_in_slot(qgis_hub_ready, "boom in slot")
+    for name in ("good", "also good"):
+        with subtests.test(name):
+            pass
+"""
+    )
+    summary = result.stdout.str().split("short test summary info")[1]
+    assert summary.count("SUBFAILED") == 1, summary
+    assert "SUBFAILED[bad]" in summary
+
+
+def test_the_same_exception_again_fails_the_next_subtest_too(run: Any) -> None:
+    pytest.importorskip("pytest", minversion="9.0")
+    result = run(
+        """
+def test_steps(qgis, qgis_hub_ready, subtests):
+    for name in ("one", "two"):
+        with subtests.test(name):
+            qgis.raise_in_slot(qgis_hub_ready, "boom in slot")
+"""
+    )
+    summary = result.stdout.str().split("short test summary info")[1]
+    assert summary.count("SUBFAILED") == 2, summary
+
+
+def test_an_exception_before_the_body_is_a_warning(run: Any) -> None:
+    """起動や fixture の間の例外は、落とすテストが決まらないので、警告で知らせる。"""
+    result = run(
+        """
+@pytest.fixture
+def broken(qgis, qgis_hub_ready):
+    qgis.raise_in_slot(qgis_hub_ready, "boom in setup")
+
+def test_body(qgis, broken): pass
+
+def test_next(qgis): pass
+"""
+    )
+    result.assert_outcomes(passed=2, warnings=1)
+    result.stdout.fnmatch_lines(["*QgisExceptionOutsideTestWarning*", "*boom in setup*"])
+
+
+def test_that_warning_can_be_made_a_failure(run: Any) -> None:
+    result = run(
+        """
+@pytest.fixture
+def broken(qgis, qgis_hub_ready):
+    qgis.raise_in_slot(qgis_hub_ready, "boom in setup")
+
+def test_body(qgis, broken): pass
+
+def test_next(qgis): pass
+""",
+        ini="filterwarnings = error::pytest_qgis_puppeteer.plugin.QgisExceptionOutsideTestWarning",
+    )
+    result.assert_outcomes(passed=1, failed=1)

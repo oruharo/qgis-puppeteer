@@ -797,3 +797,28 @@ class TestAggregateExitCodesStrict:
     def test_one_propagates_over_5_in_strict(self) -> None:
         # 1 と 5 と 0 混在 → 1（5 promotion より先に 1 が決まる）
         assert aggregate_exit_codes([("a", 1), ("b", 5), ("c", 0)], strict=True) == 1
+
+
+def test_an_empty_list_of_arguments_is_kept_apart_from_none(tmp_path: Path) -> None:
+    path = tmp_path / "qgis_environments.toml"
+    path.write_text(
+        """
+[default_environment]
+strategy = "named"
+default_name = "plain"
+
+[[environments]]
+name = "plain"
+
+[[environments]]
+name = "bare"
+qgis_args = []
+
+[[environments]]
+name = "child"
+extends = "bare"
+""",
+        encoding="utf-8",
+    )
+    config = load_environments(path)
+    assert [e.qgis_args for e in config.environments] == [None, (), ()]

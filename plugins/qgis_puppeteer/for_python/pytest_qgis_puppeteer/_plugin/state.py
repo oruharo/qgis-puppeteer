@@ -94,6 +94,8 @@ CALL_FAILED_KEY = pytest.StashKey[bool]()
 
 # テスト本体の直前に未捕捉例外の記録を消せた QGIS と、消せなかった（もう居ない）QGIS
 EXCEPTIONS_CLEARED_KEY = pytest.StashKey[set]()
+# 報告した例外とメッセージ（``_not_reported``）。config に置く
+CONFIG_ATTR_REPORTED = "_qgis_puppeteer_reported_records"
 
 EXCEPTIONS_UNREACHABLE_KEY = pytest.StashKey[set]()
 

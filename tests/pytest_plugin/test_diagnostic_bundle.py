@@ -397,6 +397,12 @@ class TestDumpDiagnosticBundle:
         dump_diagnostic_bundle(item)  # type: ignore[arg-type]
         assert not (tmp_path / "diag").exists()
 
+    def test_two_failures_in_one_second_do_not_share_a_folder(self, tmp_path: Path) -> None:
+        item, _, _ = self._make_setup(tmp_path)
+        for _ in range(3):
+            dump_diagnostic_bundle(item, report=_FakeReport())  # type: ignore[arg-type]
+        assert len(list((tmp_path / "diag").iterdir())) == 3
+
     def test_env_partition_directory(self, tmp_path: Path) -> None:
         """active env 設定下では outputs/<env_name>/diagnostics/... に分離される。"""
         env = EnvironmentSpec(name="auth", qgis_bin="env-qgis.exe")

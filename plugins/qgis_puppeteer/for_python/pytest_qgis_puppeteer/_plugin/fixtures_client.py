@@ -81,13 +81,11 @@ def _per_test_action_recorder(
     # B5b: per-action screenshot capture
     pending_dir: Path | None = None
     if resolve_diag_capture_screenshots(pytestconfig):
-        pending_dir = pending_screenshot_dir(pytestconfig, request.node)
         try:
-            pending_dir.mkdir(parents=True, exist_ok=True)
+            pending_dir = pending_screenshot_dir(pytestconfig, request.node)
             qgis_action_recorder.set_screenshot_dir(pending_dir)
         except OSError:
-            logger.warning("Could not create pending screenshot dir %s", pending_dir, exc_info=True)
-            pending_dir = None
+            logger.warning("Could not create a pending screenshot dir", exc_info=True)
             qgis_action_recorder.set_screenshot_dir(None)
 
     try:

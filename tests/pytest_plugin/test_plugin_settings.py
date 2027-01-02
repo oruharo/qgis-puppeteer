@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pytest_qgis_puppeteer._environments import EnvironmentSpec
 from pytest_qgis_puppeteer._plugin.bundle import (
     pending_screenshot_dir,
     resolve_diag_capture_screenshots,
@@ -22,6 +23,7 @@ from pytest_qgis_puppeteer._plugin.settings import (
     _resolve_setting,
     resolve_fail_on_uncaught_exception,
     resolve_qgis_args,
+    resolve_qgis_args_with_env,
     resolve_qgis_command,
 )
 from pytest_qgis_puppeteer._plugin.state import (
@@ -144,6 +146,22 @@ class TestResolveQgisArgs:
             "foo",
             "--noversioncheck",
         ]
+
+    @pytest.mark.parametrize(
+        ("cli", "env_args", "expected"),
+        [
+            (None, None, ["--ini"]),
+            (None, (), []),  # 環境の qgis_args = [] は「引数なし」
+            ("", ("--env",), []),
+            ("--cli", (), ["--cli"]),
+        ],
+    )
+    def test_an_empty_value_is_not_an_unset_one(
+        self, cli: str | None, env_args: tuple[str, ...] | None, expected: list[str]
+    ) -> None:
+        config = _FakeConfig(options={"qgis_args": cli}, ini={"qgis_args": ["--ini"]})
+        env = EnvironmentSpec(name="e", qgis_args=env_args)
+        assert resolve_qgis_args_with_env(config, env) == expected  # type: ignore[arg-type]
 
 
 class TestResolveSetting:

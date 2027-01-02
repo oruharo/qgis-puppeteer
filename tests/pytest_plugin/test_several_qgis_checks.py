@@ -498,7 +498,7 @@ def test_x(qgis_client):
 def test_next(qgis_client): pass
 """,
         )
-        assert sent == [("the_test", None), ("qgis_clear_recent_exceptions", 10)]
+        assert sent == [("the_test", None), ("qgis_get_recent_exceptions", 10)]
 
     def test_a_qgis_that_answers_again_is_checked(
         self, pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch

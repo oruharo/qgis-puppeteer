@@ -23,6 +23,7 @@ from pytest_qgis_puppeteer._plugin.env_report import (
     child_junit_path,
     empty_env_stats,
     ensure_env_session_start,
+    forget_child_stats,
     merge_env_junit_reports,
     read_child_stats,
     requested_junit_path,
@@ -433,3 +434,14 @@ class TestPrintEnvsAndExit:
         # description ありは tab 区切り、無しは name のみ
         assert "smoke\tquick run" in captured.out
         assert "\nauth\n" in captured.out or captured.out.endswith("auth\n")
+
+
+def test_the_stats_of_an_earlier_run_are_not_read_again(tmp_path: Path) -> None:
+    """子が書く前に止まったとき、前の回の結果を今回のものにしない。"""
+    config = _FakeConfig(diag_dir=str(tmp_path / "outputs" / "diagnostics"))
+    folder = tmp_path / "outputs" / "smoke"
+    folder.mkdir(parents=True)
+    (folder / "_env_stats.json").write_text("{}", encoding="utf-8")
+    forget_child_stats(config, "smoke")  # type: ignore[arg-type]
+    assert read_child_stats(config, "smoke") is None  # type: ignore[arg-type]
+    forget_child_stats(config, "smoke")  # type: ignore[arg-type]

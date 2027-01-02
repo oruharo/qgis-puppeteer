@@ -14,6 +14,7 @@ Public API:
     - ``QgisLeftoverWarning`` — ``qgis_leftover_warn`` の項目で、テストのあとに
       状態が残っていたときの警告
     - ``QgisCheckSkippedWarning`` — 例外とメッセージの検査が、QGIS に聞けずにできなかった
+    - ``QgisExceptionOutsideTestWarning`` — テスト本体の外（起動、fixture）で未捕捉例外が出た
     - ``QgisUnusedDialogHandlerWarning`` — ``once`` の dialog handler が、一度も
       確認に答えずに外された
     - ``E2EAutomationClient`` — 同期版 AutomationClient ラッパ
@@ -64,7 +65,11 @@ from pytest_qgis_puppeteer.locator import (
     Locator,
     WidgetNotActionableError,
 )
-from pytest_qgis_puppeteer.plugin import QgisCheckSkippedWarning, QgisPluginMismatchWarning
+from pytest_qgis_puppeteer.plugin import (
+    QgisCheckSkippedWarning,
+    QgisExceptionOutsideTestWarning,
+    QgisPluginMismatchWarning,
+)
 from pytest_qgis_puppeteer.spawn import (
     SpawnedWorker,
     WorkerLaunchFailed,
@@ -84,6 +89,7 @@ __all__ = [
     "ModalBlockedError",
     "NonSerializableResultError",
     "QgisCheckSkippedWarning",
+    "QgisExceptionOutsideTestWarning",
     "QgisCommandError",
     "QgisLeftoverWarning",
     "QgisNotAnsweringError",

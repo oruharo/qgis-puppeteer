@@ -20,6 +20,7 @@ from pytest_qgis_puppeteer._settings import (
     locate_program,
     parse_bool,
     parse_seconds,
+    split_command_line,
 )
 
 from .test_lost_qgis import run  # noqa: F401 - fixture
@@ -384,3 +385,46 @@ def test_a_warning_pushed_out_by_light_messages_fails_at_level_info(run: Any) ->
     )
     result.assert_outcomes(failed=1)
     result.stdout.fnmatch_lines(["*layer is broken*"])
+
+
+class TestCommandLinesOnWindows:
+    def test_backslashes_are_kept(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(sys, "platform", "win32")
+        text = r"""--project C:\data\a.qgz "C:\My Files\b.qgz" # 'x y' """
+        assert split_command_line("x", text) == [
+            "--project",
+            r"C:\data\a.qgz",
+            r"C:\My Files\b.qgz",
+            "#",
+            "x y",
+        ]
+
+    def test_an_open_quote_is_an_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(sys, "platform", "win32")
+        with pytest.raises(ValueError, match="cannot split"):
+            split_command_line("x", "--profile 'open")
+
+    def test_elsewhere_a_backslash_escapes(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(sys, "platform", "linux")
+        assert split_command_line("x", r"a\ b") == ["a b"]
+
+
+class TestBatchFiles:
+    """``.bat`` は cmd が動かすので、``&`` などの後ろが別のコマンドになる。"""
+
+    @pytest.mark.parametrize("value", [r"C:\R&D\x.qgz", "a|b", "100%", "a b%", 'say "x"', "a^b"])
+    @pytest.mark.parametrize("launcher", ["qgis.bat", "QGIS.CMD"])
+    def test_a_special_character_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch, launcher: str, value: str
+    ) -> None:
+        monkeypatch.setattr(sys, "platform", "win32")
+        with pytest.raises(ValueError, match="another meaning"):
+            spawn._refuse_cmd_syntax([launcher, "--nologo", value])
+
+    def test_what_is_safe_passes(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(sys, "platform", "win32")
+        # 空白があれば引用符が付き、その中の & は字のまま
+        spawn._refuse_cmd_syntax(["qgis.bat", "--profile", "test", r"C:\R & D\x.qgz"])
+        spawn._refuse_cmd_syntax(["qgis.exe", r"C:\R&D\x.qgz", "100%"])
+        monkeypatch.setattr(sys, "platform", "linux")
+        spawn._refuse_cmd_syntax(["qgis.bat", "a&b"])

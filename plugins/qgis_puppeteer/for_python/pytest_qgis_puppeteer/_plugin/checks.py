@@ -14,6 +14,7 @@ from qgis_puppeteer.protocol import error_code_value
 from pytest_qgis_puppeteer import _message_check
 from pytest_qgis_puppeteer._plugin.state import (
     CALL_FAILED_KEY,
+    CONFIG_ATTR_REPORTED,
     EXCEPTIONS_CLEARED_KEY,
     EXCEPTIONS_UNREACHABLE_KEY,
     UNCHECKED_KEY,
@@ -96,9 +97,11 @@ def _unexpected_messages(
     return _message_check.unexpected(messages, rules)
 
 
-def format_uncaught_exceptions(excs: list[dict[str, Any]]) -> str:
+def format_uncaught_exceptions(
+    excs: list[dict[str, Any]], *, when: str = "during the call phase"
+) -> str:
     """Worker 由来の例外レコード列を pytest の longrepr 用テキストに整形する。"""
-    lines = [f"Worker recorded {len(excs)} uncaught exception(s) during the call phase:"]
+    lines = [f"Worker recorded {len(excs)} uncaught exception(s) {when}:"]
     for i, e in enumerate(excs, 1):
         ts = e.get("ts", "<no-ts>")
         thread = e.get("thread", "<no-thread>")
@@ -188,13 +191,58 @@ def add_unchecked(item: pytest.Item, setting: str, reason: str) -> None:
         stash[UNCHECKED_KEY].append((setting, reason))
 
 
-def clear_exceptions_before_call(item: pytest.Item, client: Any, targets: Targets) -> None:
-    """未捕捉例外の記録を消し、消せた QGIS を覚える（終わりに居なければ落ちたと分かる）。"""
+class QgisExceptionOutsideTestWarning(UserWarning):
+    """テスト本体の外（QGIS の起動、fixture の準備と後片付け）で、未捕捉例外が記録された。
+
+    どのテストのせいかを決められないので、テストは落とさない。``-W
+    error::pytest_qgis_puppeteer.plugin.QgisExceptionOutsideTestWarning`` で失敗にもできる。
+    """
+
+
+def _reported(config: pytest.Config) -> set[tuple[Any, ...]]:
+    found = getattr(config, CONFIG_ATTR_REPORTED, None)
+    if found is None:
+        found = set()
+        setattr(config, CONFIG_ATTR_REPORTED, found)
+    return found
+
+
+def _not_reported(item: pytest.Item, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """前に報告していない記録。返したものは、報告したことにする。
+
+    pytest の ``subtests`` では、1 つのテストの本体の間に何度も調べる。QGIS の記録は
+    次のテストまで残るので、そのままだと同じ 1 件で後の subtest が全部落ちる。
+    """
+    seen = _reported(item.config)
+    fresh = []
+    for record in records:
+        # 通し番号は QGIS ごとで、起こし直すと 1 に戻るので、時刻なども見る
+        key = tuple(record.get(k) for k in ("seq", "ts", "type", "message", "thread"))
+        if key not in seen:
+            seen.add(key)
+            fresh.append(record)
+    return fresh
+
+
+def clear_exceptions_before_call(
+    item: pytest.Item, client: Any, targets: Targets
+) -> list[dict[str, Any]]:
+    """未捕捉例外の記録を消し、消せた QGIS を覚える（終わりに居なければ落ちたと分かる）。
+
+    Returns:
+        消した記録のうち、まだどこにも報告していないもの（起動や fixture の間に出た）。
+    """
     cleared: set[str] = set()
     unreachable: set[str] = set()
+    outside: list[dict[str, Any]] = []
+    several = len(targets.ask) > 1
     for target in targets.ask:
         try:
-            client.clear_recent_exceptions(**target.options())
+            left = client.get_recent_exceptions(**target.options())
+            if left:
+                client.clear_recent_exceptions(**target.options())
+                fresh = _not_reported(item, left)
+                outside += [{**e, "instance": target.instance} for e in fresh] if several else fresh
         except Exception as exc:  # noqa: BLE001 - 通信失敗で test を落とすのは過剰
             logger.debug(
                 "clear_recent_exceptions() failed before %s call", item.nodeid, exc_info=True
@@ -207,6 +255,15 @@ def clear_exceptions_before_call(item: pytest.Item, client: Any, targets: Target
     if stash is not None:
         stash[EXCEPTIONS_CLEARED_KEY] = cleared
         stash[EXCEPTIONS_UNREACHABLE_KEY] = unreachable
+    return outside
+
+
+def warn_exceptions_outside_test(item: pytest.Item, excs: list[dict[str, Any]], mask: Any) -> None:
+    """本体の外で出た例外を、pytest の最後の警告のまとめに出す。"""
+    if excs:
+        when = "before this test's body: while QGIS started, or in fixtures"
+        text = mask(format_uncaught_exceptions(excs, when=when))
+        warnings.warn(QgisExceptionOutsideTestWarning(f"{item.nodeid}: {text}"), stacklevel=1)
 
 
 def clear_messages_before_call(item: pytest.Item, client: Any, targets: Targets) -> None:
@@ -276,6 +333,7 @@ def check_uncaught_exceptions(item: pytest.Item, client: Any, targets: Targets) 
             result.problems.append(f"{type(exc).__name__}: {exc}")
             checked |= target.names
         else:
+            excs = _not_reported(item, excs)
             result.exceptions += (
                 [{**e, "instance": target.instance} for e in excs] if several else excs
             )
@@ -333,6 +391,7 @@ def check_messages(
             logger.debug("qgis_fail_on_message_level check failed", exc_info=True)
             add_unchecked(item, "qgis_fail_on_message_level", f"{type(exc).__name__}: {exc}")
             continue
+        found = _not_reported(item, found)
         bad += [{**m, "instance": target.instance} for m in found] if several else found
     for name in sorted(targets.unresponsive):
         add_unchecked(item, "qgis_fail_on_message_level", f"QGIS {name} is not responding")

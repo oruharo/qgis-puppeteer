@@ -41,7 +41,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +72,8 @@ class ActionRecorder:
     def __init__(self, *, max_actions: int = DEFAULT_MAX_ACTIONS) -> None:
         self._max_actions = max(1, int(max_actions))
         self._actions: list[ActionRecord] = []
+        # 捨てた分も入れた件数（画像の番号）
+        self._total = 0
         self._lock = threading.Lock()
         # 伏せて記録した値。テストの報告（トレースバック）からも消すために覚える
         self._hidden = Secrets()
@@ -107,7 +109,7 @@ class ActionRecorder:
     def next_screenshot_path(self) -> Path:
         """次の record に紐づく screenshot ファイル path を返す。
 
-        seq 番号は **次に append される record の index**（= 現在の actions 件数）。
+        seq 番号は、これまでに記録した件数（上限を超えて捨てた分も数える）。
         client 側が record() の **前に** screenshot を撮って path を取得し、
         record() 引数の ``screenshot_path`` に渡すフローを想定。
 
@@ -116,9 +118,7 @@ class ActionRecorder:
         if self._screenshot_dir is None:
             raise RuntimeError("screenshot_dir is not set")
         with self._lock:
-            seq = len(self._actions)
-        # 4 桁ゼロ埋め: 通常 200 actions / test なので 0000〜0199 で並ぶ。
-        # max_actions=5000 を超えても 4 桁で足りる（drop-oldest なので桁あふれは無い）。
+            seq = self._total
         return self._screenshot_dir / f"{seq:04d}.png"
 
     # ------------------------------------------------------------
@@ -223,10 +223,17 @@ class ActionRecorder:
         with self._lock:
             if len(self._actions) >= self._max_actions:
                 # drop-oldest。N=5000 なら test 末まで保つはずだが、保険として。
-                del self._actions[0]
+                self._forget_screenshot(self._actions.pop(0))
             self._actions.append(record)
+            self._total += 1
             self._hidden.add(hidden)
         return record
+
+    def _forget_screenshot(self, dropped: ActionRecord) -> None:
+        """捨てた記録の画像も消す。"""
+        if self._screenshot_dir is not None and dropped.screenshot_path is not None:
+            with suppress(OSError):
+                (self._screenshot_dir / Path(dropped.screenshot_path).name).unlink()
 
     def hidden_values(self) -> Secrets:
         """このテストの記録で伏せた値（パスワード欄に入れたもの）。"""
@@ -251,6 +258,7 @@ class ActionRecorder:
         """
         with self._lock:
             self._actions.clear()
+            self._total = 0
             self._hidden = Secrets()
             self._password_fields.clear()
 
