@@ -113,7 +113,12 @@ the Worker disconnects without `bye` (`instance_disconnected` with
 
 ## Code style
 
-- Python ≥ 3.10. Type hints are required on every parameter and return
+- Python ≥ 3.10 for development, the tests and `for_python/`. The rest of the
+  plugin also has to run on Python 3.9, which some QGIS 3.34+ builds come
+  with: no `match`, no `zip(strict=)`, and `Optional` / `Union` instead of
+  `X | Y` wherever it is evaluated (`tests/core/test_python39.py` finds
+  these).
+- Type hints are required on every parameter and return
   value, private functions and tests included (ruff's `ANN` rules). `Any` is
   allowed, for JSON values and for QGIS objects, which have no type
   information.
@@ -183,8 +188,8 @@ non-obvious. Keep summary lines under ~72 characters.
 - Target the `dev` branch. `main` tracks released versions.
 - One logical change per PR. Squash before merge if the PR has commit
   noise.
-- All CI jobs must be green (Ubuntu + Windows × Python 3.10/3.11/3.12, TLS
-  tests, lint).
+- All CI jobs must be green (Ubuntu + Windows × Python 3.10/3.11/3.12, the
+  plugin on Python 3.9, TLS tests, lint).
 - For new features, include tests. For bug fixes, include a regression
   test that fails before the fix.
 - Update `CHANGELOG.md` under `[Unreleased]` if the change is

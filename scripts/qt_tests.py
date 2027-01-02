@@ -47,6 +47,7 @@ QT_TEST_FILES = [
     "tests/core/test_ui_tools_item_views.py",
     "tests/core/test_ui_tools_selector_index.py",
     "tests/core/test_ui_tools_selector_keys.py",
+    "tests/core/test_ui_tools_strict_targets.py",
     "tests/core/test_queued_operations.py",
     "tests/core/test_popup_operations.py",
     "tests/core/test_ui_tools_set_value.py",
@@ -71,6 +72,14 @@ QT_TEST_FILES = [
     "tests/core/test_message_recorder_integration.py",
     "tests/core/test_python_executor_integration.py",
     "tests/core/test_app_tools_integration.py",
+    "tests/core/test_cancel_integration.py",
+    "tests/core/test_dialog_handler_buttons.py",
+    "tests/core/test_key_state_integration.py",
+    "tests/core/test_ui_tools_front_window.py",
+    "tests/core/test_ui_tools_item_choice.py",
+    "tests/core/test_ui_tools_press_points.py",
+    "tests/core/test_ui_tools_secret_fields.py",
+    "tests/core/test_qt_objects_integration.py",
 ]
 # `qgis_puppeteer` と pytest 用の部品の両方が、ここから見える（ADR-0008 D7）
 FOR_PYTHON = REPO / "plugins" / "qgis_puppeteer" / "for_python"
