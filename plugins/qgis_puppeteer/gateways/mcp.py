@@ -977,7 +977,8 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
         いない状態。起動直後のプロジェクト読み込み中は普通にこうなる。呼び出しは
         受け付けられ、GUI スレッドが空き次第処理される。disconnected は接続が切れて
         Hub が再接続を待っている状態で、grace_expires_in 秒後に登録が消える。
-        last_seen_ago は最後に応答を確認してからの秒数。
+        last_seen_ago は最後に応答を確認してからの秒数。package_version はその QGIS の
+        プラグインの版。この MCP サーバと版が違うときだけ version_note が付く。
         """
         gateway = _gateway_of(ctx)
 
@@ -2183,7 +2184,8 @@ def _register_tools(mcp: MCPServer) -> None:  # noqa: C901 - ツール定義の�
 
 def _instance_info_to_dict(info: Any) -> dict[str, Any]:
     """`InstanceInfo` dataclass を dict に変換（JSON シリアライズ用）。"""
-    return {
+    plugin_version = getattr(info, "package_version", None)
+    d: dict[str, Any] = {
         "instance_id": info.instance_id,
         "label": info.label,
         "pid": info.pid,
@@ -2194,7 +2196,16 @@ def _instance_info_to_dict(info: Any) -> dict[str, Any]:
         # #17: QGIS のプラグインのライブラリの指紋。gateway 自身の指紋は serverInfo
         # と同じく gateway.log に出る。旧プラグインでは null
         "source_fingerprint": getattr(info, "source_fingerprint", None),
+        # その QGIS のプラグインの版
+        "package_version": plugin_version,
     }
+    if plugin_version is not None and plugin_version != __version__:
+        d["version_note"] = (
+            f"The plugin in this QGIS is qgis-puppeteer {plugin_version}, but this MCP server is "
+            f"{__version__}. Tools and parameters that only one of them has will fail. "
+            "To fix it, install the same version in every QGIS profile and restart."
+        )
+    return d
 
 
 def _resolve_selector(selector: str, instances: list[Any]) -> Any | None:

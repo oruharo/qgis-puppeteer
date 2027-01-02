@@ -432,9 +432,9 @@ def register_failure_reason(error: Error | None) -> str:
     """``register_failed`` に載せる理由。``details["reason"]`` があれば添える。
 
     例: ``label_conflict`` / ``label_conflict: too_long`` / ``launch_abandoned``（#16）。
-    版が合わなければ、Hub の版を添えて「版を合わせて」と言う。古い Hub は、QGIS が
-    無くなってからも 1 分半あまり（切れた Worker を待つ 60 秒 + 30 秒。実測 92 秒）残るので、
-    すぐに起動し直すとまた断られる。それも伝える。
+    版が合わなければ、Hub の版を添えて「版を合わせて」と言う。古い Hub は、QGIS を
+    全部閉じてから 30 秒残る（落ちた QGIS があれば 90 秒）ので、すぐに起動し直すと
+    また断られる。それも伝える。
     """
     if error is None:
         return "unknown"
@@ -445,7 +445,7 @@ def register_failure_reason(error: Error | None) -> str:
         return (
             f"{code}: the Hub runs qgis-puppeteer {hub_version or '(unknown)'} and this "
             f"plugin is {__version__}; install the same version, close every QGIS, "
-            "wait 2 minutes, then start again"
+            "wait 1 minute, then start again"
         )
     detail = error.details.get("reason") if isinstance(error.details, dict) else None
     return f"{code}: {detail}" if detail else code

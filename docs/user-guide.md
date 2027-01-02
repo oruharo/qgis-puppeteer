@@ -2603,8 +2603,9 @@ def test_cross_instance(automation_client):
   直せば、`qgis_use_instance` を呼び直さなくても新しい QGIS に届く。launch helper で
   起こした QGIS（起動のたびに `launch_token` が変わる）と、label を付けずに起こした
   QGIS（`instance_id` を覚える）は、起動し直したら `qgis_use_instance` を呼び直す
-- 前の QGIS が切れてから次が登録されるまでの間は `instance_disconnected`。60 秒の
-  grace を過ぎても次が来なければ `instance_not_found`
+- 前の QGIS を普通に閉じたあと、次が登録されるまでの間は `instance_not_found`。落ちたり
+  強制終了したりしたときは `instance_disconnected` で、60 秒の grace を過ぎても次が
+  来なければ `instance_not_found`
 - `instance_id` は再起動で必ず変わる（中身に意味のない ID）。コードに書き込まないこと。
 - selector 解決順: `launch_token` > `@label` > `label` > `instance_id` >
   project basename（`pid` では選べない）。
@@ -3251,7 +3252,7 @@ accept the proof. ...)`。MCP ツールなら `hub_unreachable` で、`details.r
 Hub speaks protocol 2..2 (qgis-puppeteer 0.1.0), but the client asked for protocol 3
 ...)`。QGIS ならメッセージバーに「QGIS Puppeteer: register failed
 (protocol_version_mismatch: the Hub runs qgis-puppeteer … and this plugin is …; install
-the same version, close every QGIS, wait 2 minutes, then start again)」。MCP ツールなら
+the same version, close every QGIS, wait 1 minute, then start again)」。MCP ツールなら
 `hub_unreachable` で、`details.reason` が同じ文。
 
 **原因**: Hub とつなぐ側で qgis-puppeteer の版が違い、話すプロトコルの版が重ならない。
@@ -3262,8 +3263,9 @@ QGIS のプラグインの版で動く。後から起動した QGIS は、プロ
 （先の QGIS はそのまま使える）。`package_version` が違っても、プロトコルが合えば
 一緒に使える。
 
-**対処**: 全部を同じ版にそろえ、QGIS をすべて閉じて、2 分待ってから起動し直す。すぐに
-起動すると、古い版の Hub がまだ残っていて、また断られる。
+**対処**: 全部を同じ版にそろえ、QGIS をすべて閉じて、1 分待ってから起動し直す。すぐに
+起動すると、古い版の Hub がまだ残っていて、また断られる（落ちた QGIS や強制終了した QGIS が
+あるときは、Hub が残る時間が延びるので 2 分待つ）。
 
 - QGIS が読むプラグインのフォルダ、pytest の環境が[つないだ](#connect-python)プラグインの
   フォルダ、MCP gateway（[起動ファイル](#mcp-launcher)の指すフォルダ）。1 つのフォルダに
@@ -3271,7 +3273,7 @@ QGIS のプラグインの版で動く。後から起動した QGIS は、プロ
 - Hub は、それを起こしたものの版で動く。QGIS のプラグインが起こした Hub はプラグインの
   フォルダの版、pytest が起こした Hub は pytest の環境の版、`--listen` の Hub は
   `_hub_bootstrap.py` を走らせたフォルダの版。古い版の Hub が残っていれば止める
-  （プラグインが起こした Hub は、QGIS を全部閉じれば 2 分以内に
+  （プラグインが起こした Hub は、QGIS を全部閉じれば 30 秒、落ちた QGIS があれば 90 秒で
   止まる。`--listen` の Hub はそのウィンドウで Ctrl+C）
 - 版が同じでも中身が違うことがある（dev を追いかけているとき）。
   [版の食い違い](#qgis-のプラグインと-pytest-側の版の食い違い) を参照
@@ -3627,8 +3629,8 @@ Claude Code 自身のログ（`%LOCALAPPDATA%\claude-cli-nodejs\Cache\<project>\
 **症状**: `error: "instance_disconnected"` が返る。`grace_expires_in` が付く。
 
 **原因**: selector に一致する Worker は居たが、接続が切れて Hub が再接続を
-待っている（grace 60 秒）。QGIS を閉じた直後、プラグイン再読込でプロセスが
-落ちた直後、または 5 分以上 unresponsive だったので Hub 側から閉じた直後。
+待っている（grace 60 秒）。QGIS が落ちた直後や強制終了した直後（普通に閉じた
+ときは、すぐ一覧から消える）、または 5 分以上 unresponsive だったので Hub 側から閉じた直後。
 `instance_not_found` とは違い、**selector は合っている**。
 
 **対処**:
@@ -3885,6 +3887,11 @@ INFO Gateway qgis-puppeteer 0.1.0, not installed with pip (QGIS plugin or source
 ```
 
 ### QGIS のプラグインと pytest 側の版の食い違い
+
+QGIS のプラグインの版（`package_version`）は、`list_instances` / MCP の `qgis_list_instances`
+に出る。MCP では、サーバと版が違う QGIS に `version_note` も付く。古いプラグインに無い引数を
+渡すと、実行せずに `worker_execution_error`（`… does not know the parameter(s) …`）になる。
+その QGIS のプラグインを、呼ぶ側と同じ版にする。
 
 pytest 側と QGIS が、別の場所や別の時点のプラグインのフォルダを読んでいることがある。
 フォルダは commit の情報を持たないので、両方が、共通で使うコードの中身から**指紋**

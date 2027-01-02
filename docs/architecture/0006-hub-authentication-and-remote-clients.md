@@ -121,7 +121,12 @@ Hub:          register_ack {…, protocol_version, package_version, hub_proof}
   版が違うと、新旧のどちらが Hub にもなる。重なる版で話せば、そろえなくても一緒に使える。
   新しい版でしかできないことは、重なる版が古いあいだは使えない。
 - `register` / `register_ack` / `InstanceInfo` に `package_version` を載せる。pytest は
-  Hub や QGIS の `package_version` が自分と違えば警告する（失敗にはしない）。
+  Hub や QGIS の `package_version` が自分と違えば警告する（失敗にはしない）。MCP の
+  `qgis_list_instances` は、違う QGIS に `version_note` を付ける。
+- **Worker は、知らない引数が来たら実行せずに断る**（`handlers.py` の `PARAMETERS`）。プロトコルが
+  同じでも、古いプラグインに新しい引数が届くことがある。無視して実行すると、頼まれたのと違う動きを
+  「成功」と返してしまう。だから引数を足すときは、呼ぶ側は**指定されたときだけ送る**（いつも
+  送ると、古いプラグインではそのコマンドが全部断られる）。
 
 ### D4. 寛容な復号
 

@@ -10,9 +10,11 @@ params dict からの引数分解 / iface の合流 / 結果の透過返却を�
 
 from __future__ import annotations
 
+import ast
 import sys
 import types
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -185,11 +187,11 @@ def _import_build_handlers() -> Any:
 
 
 class TestLayerHandlers:
-    def test_list_layers_ignores_params_and_passes_iface(self, fake_tools: dict[str, Any]) -> None:
+    def test_list_layers_passes_iface(self, fake_tools: dict[str, Any]) -> None:
         build_handlers = _import_build_handlers()
         iface = object()
         handlers = build_handlers(iface)
-        result = handlers["qgis_list_layers"]({"ignored": "x"})
+        result = handlers["qgis_list_layers"]({})
         assert result == {"layers": []}
         calls = fake_tools["layer"].list_layers.calls
         assert calls == [((iface,), {})]
@@ -621,6 +623,80 @@ class TestMessageRecorderHandlers:
         handlers = _import_build_handlers()(None)
         assert handlers["qgis_clear_recent_messages"]({}) == {"ok": True, "last_seq": 3}
         assert fake_tools["msg"].clear.calls == [((), {})]
+
+
+# ==============================================================
+# 知らない引数（呼ぶ側のほうが新しい版のとき）
+# ==============================================================
+
+
+class TestUnknownParameters:
+    def test_an_unknown_parameter_is_refused_before_anything_runs(
+        self, fake_tools: dict[str, Any]
+    ) -> None:
+        handlers = _import_build_handlers()(None)
+        with pytest.raises(ValueError, match="does not know the parameter.s. from_the_future"):
+            handlers["qgis_get_layer_info"]({"layer_name": "roads", "from_the_future": 1})
+        assert fake_tools["layer"].get_layer_info.calls == []
+
+    def test_every_command_lists_its_parameters(self, fake_tools: dict[str, Any]) -> None:
+        from qgis_puppeteer.qgis_plugin.handlers import PARAMETERS
+
+        core = {name for name in PARAMETERS if name.startswith("qgis_")}
+        assert set(_import_build_handlers()(None)) == core
+
+    def test_the_list_matches_what_the_handlers_read(self) -> None:
+        """`PARAMETERS` と、コードが `params` から読む名前が同じ（足し忘れを見つける）。"""
+        from qgis_puppeteer.qgis_plugin.handlers import PARAMETERS
+
+        assert _parameters_read_by_handlers() == {k: set(v) for k, v in PARAMETERS.items()}
+
+
+def _parameters_read_by_handlers() -> dict[str, set[str]]:
+    """handlers.py を読み、コマンドごとに、引数の dict から読む名前を集める。
+
+    dict を丸ごと渡しているコマンドは、渡した先の関数（qgis_tools）の中も見る。
+    """
+    plugin = Path(__file__).parents[2] / "plugins" / "qgis_puppeteer"
+    tree = ast.parse((plugin / "qgis_plugin" / "handlers.py").read_text("utf-8"))
+    functions = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+
+    def names_read(node: ast.AST) -> set[str]:
+        names: set[str] = set()
+        for n in ast.walk(node):
+            key: ast.expr | None = None
+            if isinstance(n, ast.Subscript) and ast.unparse(n.value) in ("params", "p"):
+                key = n.slice
+            elif (
+                isinstance(n, ast.Call)
+                and ast.unparse(n.func) in ("params.get", "p.get")
+                and n.args
+            ):
+                key = n.args[0]
+            elif (
+                isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Attribute)
+                and any(ast.unparse(a) == "params" for a in n.args)
+                and ast.unparse(n.func.value).endswith("_tools")
+            ):
+                source = plugin / "qgis_tools" / f"{ast.unparse(n.func.value)}.py"
+                for f in ast.parse(source.read_text("utf-8")).body:
+                    if isinstance(f, ast.FunctionDef) and f.name == n.func.attr:
+                        names |= names_read(f)
+            if isinstance(key, ast.Constant):
+                names.add(str(key.value))
+        return names
+
+    found: dict[str, set[str]] = {}
+    for n in ast.walk(tree):
+        if not (isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Subscript)):
+            continue
+        if ast.unparse(n.targets[0].value) != "handlers":
+            continue
+        command = ast.literal_eval(n.targets[0].slice)
+        body = functions[n.value.id] if isinstance(n.value, ast.Name) else n.value
+        found[command] = names_read(body)
+    return found
 
 
 # ==============================================================

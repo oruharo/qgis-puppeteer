@@ -57,7 +57,7 @@ MCP で AI が人の代わりに QGIS を操作するときも同じで、アプ
   Worker は値と部品の種類から道を決めるので、`check()` を `QLineEdit` に呼ぶと `str(True)`、
   つまり "True" が入って成功する。Playwright は、合わない要素への `fill` / `select_option` /
   `check` を例外にする。
-- Worker のハンドラは知らない引数を無視する（`params.get` だけ）。引数を足して振る舞いを分けると、
+- Worker のハンドラは知らない引数を無視する（`params.get` だけ。今は断る。ADR-0006 D3）。引数を足して振る舞いを分けると、
   古い QGIS プラグインと組み合わせたときに黙って古い振る舞いになる。
 
 ### ほかの道具の分け方

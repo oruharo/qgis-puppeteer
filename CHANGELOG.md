@@ -979,6 +979,16 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The Hub stops 30 seconds after the last QGIS closes again.** Since the Hub
+  asks for its token, it dropped the goodbye of a QGIS that closed normally and
+  waited 60 more seconds for it to come back.
+
+- **A parameter that the plugin does not know is refused.** An older plugin in
+  QGIS ignored what a newer client asked for and still reported success. It now
+  fails with a message that names the parameter and the plugin's version, and
+  does nothing. `qgis_list_instances` shows each QGIS's `package_version`, with a
+  `version_note` when it is not the MCP server's.
+
 - **A plugin of another protocol version no longer starts a second Hub.** When
   two QGIS had plugins whose protocol versions do not overlap, the later one
   took the refusal for "no Hub", started its own and overwrote the Hub file, so

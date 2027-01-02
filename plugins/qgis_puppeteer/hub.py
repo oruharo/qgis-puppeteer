@@ -222,6 +222,8 @@ class Hub(QObject):
         self._state = HubState()
         # ネットワーク側（TLS）から来た接続。token が違い、Worker は受けない
         self._remote_conns: set[str] = set()
+        # 切れた Worker の接続。切断より後に渡ってくる bye を受け取るために覚えておく
+        self._gone_workers: set[str] = set()
 
         # 挨拶：hello を送ったが、まだ proof の通った register が来ていない接続 → hub の nonce
         self._hello_nonces: dict[str, str] = {}
@@ -477,6 +479,7 @@ class Hub(QObject):
             conn_id = str(id(ws))
             self._sockets[conn_id] = ws
             # conn_id は使い回されうるので、毎回入れ直す
+            self._gone_workers.discard(conn_id)
             if remote:
                 self._remote_conns.add(conn_id)
             else:
@@ -602,6 +605,9 @@ class Hub(QObject):
         )
 
     def _on_text_message(self, conn_id: str, text: str) -> None:
+        if conn_id not in self._sockets:
+            self._on_message_after_disconnect(conn_id, text)
+            return
         if conn_id not in self._sessions:
             self._on_unauthenticated_message(conn_id, text)
             return
@@ -615,6 +621,24 @@ class Hub(QObject):
             self._dispatch(conn_id, msg)
         except Exception:
             logger.exception("Dispatch error for conn=%s type=%s", conn_id, msg.type)
+
+    def _on_message_after_disconnect(self, conn_id: str, text: str) -> None:
+        """切断より後に渡されたメッセージ。Worker の bye だけを受け取る。
+
+        QWebSocket は届いたメッセージを後回し（queued）で渡すので、bye のすぐあとに
+        閉じた接続では、切断が先に来る。ここで捨てると、普通に閉じた QGIS が
+        「急に切れた Worker」として grace に残り、Hub もその間止まらない。
+        挨拶の済んだ Worker だった接続に限る。
+        """
+        if conn_id not in self._gone_workers:
+            return
+        try:
+            msg = decode_message(text)
+        except ProtocolDecodeError:
+            return
+        if isinstance(msg, Bye):
+            self._gone_workers.discard(conn_id)
+            self._handle_bye(conn_id, msg)
 
     def _reply_to_undecodable(self, conn_id: str, e: ProtocolDecodeError) -> None:
         """読めなかったメッセージに、送り主が待ち続けずに済むよう答える（id が分かれば）。"""
@@ -895,6 +919,7 @@ class Hub(QObject):
         kind = self._kinds.pop(conn_id, None)
         if kind == _ConnectionKind.WORKER:
             self._state.disconnect_worker(conn_id)
+            self._gone_workers.add(conn_id)
             # この Worker に転送済みの未完了 request を洗い出し、それぞれの
             # 発信元 Client へ「Worker が落ちた」旨の失敗 response を返して
             # `_inflight` から除去する。こうしないと Client 側は timeout まで
@@ -987,6 +1012,8 @@ class Hub(QObject):
                 removed,
             )
             self._reassess_idle_shutdown()
+        # bye は切断の直後に渡ってくる。ここまで来なければ、もう来ない
+        self._gone_workers.clear()
 
     # ------------------------------------------------------------
     # idle 自動終了判定

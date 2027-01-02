@@ -219,6 +219,20 @@ class TestProjectAndDisconnect:
                 worker.disconnect_from_hub()
                 _spin_until(app, lambda: not worker.is_registered, timeout=3.0)
 
+    def test_a_worker_that_said_bye_is_forgotten_at_once(self) -> None:
+        """Hub の Qt は bye を切断より後に渡す。それでも grace に入れない。
+
+        grace に入れると、QGIS を普通に閉じても Hub が 60 秒長く残る。
+        """
+        with _hub_subprocess(_get_free_port()):
+            app = _qapp()
+            worker = Worker(pid=9105, label="e2e-bye")
+            worker.connect_to_hub()
+            assert _spin_until(app, lambda: worker.is_registered, timeout=5.0)
+            worker.disconnect_from_hub(send_bye=True)
+            assert _spin_until(app, lambda: not worker.is_registered, timeout=3.0)
+            assert _client_result(app, _list(include_disconnected=True)) == []
+
     def test_dropped_worker_is_reported_disconnected_with_grace(self) -> None:
         """検証 1 #3: bye 無しで切れた Worker は not_found ではなく disconnected。"""
         port = _get_free_port()

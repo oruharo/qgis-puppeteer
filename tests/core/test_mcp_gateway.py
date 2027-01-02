@@ -22,13 +22,16 @@ from typing import Any
 
 import pytest
 from mcp.types import CallToolResult
+from qgis_puppeteer._version import __version__
 from qgis_puppeteer.client import AutomationClient, RegisterError
 from qgis_puppeteer.gateways.mcp import (
     DEFAULT_ORIGIN,
     GatewayContext,
+    _instance_info_to_dict,
     build_gateway,
 )
 from qgis_puppeteer.hub_file import ENV_HUB_FILE, HubFileInfo, write_hub_file
+from qgis_puppeteer.protocol import InstanceInfo
 
 from tests.core._mcp_helpers import sdk_client
 from tests.core.test_client import _FakeWorker, fake_hub_server
@@ -110,6 +113,20 @@ class TestMcpGatewayListInstances:
         assert instances[0]["instance_id"] == "worker-alpha-1111"
         # #17: プラグインの指紋の欄がある（この偽の Hub は返さないので null）
         assert "source_fingerprint" in instances[0]
+
+    def test_a_plugin_of_another_version_is_pointed_out(self) -> None:
+        def entry(version: str | None) -> dict[str, Any]:
+            return _instance_info_to_dict(
+                InstanceInfo(instance_id="w", label="a", pid=1, package_version=version)
+            )
+
+        same, other, unknown = entry(__version__), entry("0.0.1"), entry(None)
+        assert same["package_version"] == __version__
+        assert "version_note" not in same
+        assert "version_note" not in unknown
+        assert other["package_version"] == "0.0.1"
+        assert "0.0.1" in other["version_note"]
+        assert __version__ in other["version_note"]
 
     def test_discovery_tools_reconnect_after_the_hub_connection_went_stale(self) -> None:
         """Hub を入れ替えた直後でも list_instances / use_instance が張り直して通る。
