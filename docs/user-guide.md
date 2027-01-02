@@ -382,6 +382,11 @@ pytest は起こす QGIS の env に `QPUPPETEER_HUB_FILE`（pytest の Hub の 
 入れるので、launcher 側でそれを QGIS に渡せばよい。pytest を起こしたシェルにある
 ほかの `QPUPPETEER_HUB_*` は、QGIS の env から外す。
 
+`.bat` / `.cmd` は cmd が動かすので、引数の中の `&` `|` `<` `>` `^` `%` `"` は別の意味になり、
+後ろが別のコマンドとして走ることがある。これらを含む引数は、起こす前に `ValueError` で断る
+（空白も含む引数は引用符で囲まれるので、`&` などがあっても渡せる。`%` と `"` は渡せない）。
+必要なら env で渡す。
+
 `qgis_bin` / `qgis_python` と `qgis_command` の先頭には、相対パスも書ける。ini と
 `qgis_environments.toml` に書いたものは pytest の rootdir から、CLI 引数と環境変数は pytest を
 起動したフォルダから数える（そこに無ければ、もう一方も探す）。どこにも無ければ、QGIS を
@@ -479,7 +484,8 @@ env = { MYAPP_AUTH_ENABLED = "1" }     # base の env と shallow merge（同キ
 
 - `extends` は **既出の env name** だけ参照可（前方参照禁止 / 自己参照禁止）。違反は TOML load 時に `ValueError`。
 - `qgis_bin` / `qgis_python` / `qgis_command` は scalar 継承（子で上書き可）。
-- `qgis_args` は **append**（base の後ろに子）。
+- `qgis_args` は **append**（base の後ろに子）。`qgis_args = []` は「引数なし」で、書かない
+  （ini の値を使う）のとは違う。
 - `env` table は **shallow merge**（同 key は子優先）。
 - 多段（`a → b → c`）は宣言順に解決されるので OK。
 
@@ -550,6 +556,10 @@ meta-parent モードで `--junit-xml=report.xml` を付けると、全 env の�
   1 件持つ testsuite として入る。
 - 回したのに結果のファイルが残らなかった env は、error のテストを 1 件持つ testsuite
   として入る。どちらも黙って抜け落ちない。
+
+まとめるのは JUnit XML だけ。ほかのプラグインが書くファイル（pytest-html の `--html`、
+pytest-cov の `--cov-report` など）は、env ごとの pytest が同じ場所に順に書くので、最後の env の
+分だけが残る。全部残すなら、env を 1 つずつ `--qgis-env=<name>` で、出力先を変えて回す。
 
 子の pytest は `outputs/<env_name>/junit.xml` に書き、全 env が終わった後で親がまとめる。
 `--qgis-env=smoke` のように env を 1 つだけ選んだときは、pytest の普通の JUnit XML のまま
@@ -1012,7 +1022,7 @@ state = qgis.inspect_widget({"object_name": "ok_btn"})
 
 | `status` | 意味 |
 |---|---|
-| `found` | 1 つに決まった。`visible` / `enabled` / `not_covered` / `editable` / `actionable` と、部品にあれば `value` / `text` / `checked` / `row_count` |
+| `found` | 1 つに決まった。`visible` / `enabled` / `not_covered` / `editable` / `actionable` と、部品にあれば `value` / `text` / `checked` / `row_count` / `visible_row_count` / `more_rows` |
 | `not_found` | どこにも無い（`diagnostics.reason` に理由） |
 | `ambiguous` | 複数に当たった。親や窓の指定が複数に当たったときも（`diagnostics.candidates` に候補） |
 | `elsewhere` | 前に出ている窓には無いが、ほかの見えている窓にある（`diagnostics.elsewhere` に窓） |
@@ -1064,7 +1074,7 @@ timeout まで試し直す（待てば直る理由、`qgis_puppeteer.errors.RETR
 | `input_not_acceptable` | `fill` / `blur` | 欄を離れるとき、validator が「途中」と見る文字が入っている（確定の合図が出ない） | `WidgetOperationError` |
 | `widget_not_clickable` | click のみ | `QWidget` でも `QAction` でもない、または `QAction` に `kind` が `"left"` 以外 | `WidgetOperationError` |
 | `invalid_argument` | click のみ | `kind` が `"left"` / `"double"` / `"right"` のどれでもない | `WidgetOperationError` |
-| `widget_not_closable` | close のみ | 窓の中の widget でない、または QGIS のメインウィンドウ（閉じると QGIS が終わる） | `WidgetOperationError` |
+| `widget_not_closable` | close のみ | 窓の中の widget でない、QGIS のメインウィンドウ（閉じると QGIS が終わる）、または × の無いパネル（`DockWidgetClosable` が off） | `WidgetOperationError` |
 | `combo_item_not_found` | set のみ | `QComboBox` に該当テキストが無い（`available` に候補） | `WidgetOperationError` |
 | `tab_not_found` | set のみ | `QTabWidget` に該当タブが無い | `WidgetOperationError` |
 | `item_ambiguous` | set のみ | `QComboBox` / `QTabWidget` に同じ文字の項目が 2 つ以上ある（`candidates` に番号と文字）。番号で指す | `WidgetOperationError` |
@@ -1405,6 +1415,8 @@ name.press("Enter")                       # Enter で確定する
   `["ctrl", "shift"]` など。`press_sequentially(text)` は 1 文字ずつ押す
 - 人と同じく、まずこの部品を押して窓をアクティブにし、フォーカスを移してから、
   フォーカスのある部品（この部品の中）にキーを送る。押したあともフォーカスは残る
+- 自分ではフォーカスを受けない複合部品（`QgsFileWidget` など）を指すと、中の入力欄に送る。
+  入力欄が 2 つ以上あれば、どれか分からないので `no_focus_widget` で断る（`candidates` に候補）
 - `press_sequentially` の途中で打てなくなったら（打った文字がモーダルを開いた など）、時間が
   残っていても打ち直さず、すぐ失敗にする（打ち直すと文字が重なる）。打ち終えた数は
   `WidgetOperationError` の `result["keys_sent"]`
@@ -1454,7 +1466,11 @@ qgis.locator({"scope": "any", "title": "編集"}).close(wait=False)  # 閉じる
   `reject()` 相当）
 - `closeEvent` で閉じるのを断った窓（未保存の確認で「キャンセル」されたときなど）は、
   戻り値が `closed: False`（失敗ではない）
-- QGIS のメインウィンドウは閉じない（`widget_not_closable`。アプリケーションが終わるため）
+- ドッキングしたパネル（`QDockWidget`）と、`QMdiArea` の中の窓（`QMdiSubWindow`）を指すと、
+  それ自身を閉じる（人がその × を押したのと同じ）。中の部品を指したときは、それが入っている
+  窓が対象なので、メインウィンドウになって断る
+- QGIS のメインウィンドウは閉じない（`widget_not_closable`。アプリケーションが終わるため）。
+  × の無いパネルも同じ
 - MCP は `qgis_close_widget`
 
 #### ダブルクリック・右クリック・セルのクリック
@@ -1588,6 +1604,8 @@ expect(forms).to_have_count(0)
 | `QTableWidget` / `QTableView` / `QTreeWidget` / `QTreeView` | `columns`（見出し）、`rows`（セルの 2 次元 list）、`current`（`{"row", "column"}` か `null`。ツリーの子の行なら `path` も） |
 | `QTreeWidget` / `QTreeView` | `child_rows`（開いている段の子の行）、`collapsed_rows`（子があって畳まれた行） |
 | どれも | `row_count`（全体の行数。ツリーは一番上の段の行数） |
+| 隠した行があるとき | `hidden_rows`（`rows` の中で隠れている行の番号。`child_rows` の中も同じ）、`visible_row_count`（隠れていない行の数） |
+| まだ読んでいない行があるとき | `more_rows: true`（下まで送ると続きを読む表。`row_count` は今読んである分） |
 
 - 返すのは先頭 **100 行・50 列**まで。超えた分は返さず `"truncated": true` を付ける
   （表は `column_count` も）。属性テーブルのような大きな表で応答が膨らまないように。
@@ -1629,6 +1647,9 @@ expect(table).to_have_row_count(2500)            # 行の数を待つ
   `{"cell": {...}, "value": 値}` を返す。`start` / `max_rows` / `path` とは一緒に使わない
 - リストは表示している列の 1 列で、`columns` は無い
 - データとして読むので、隠した行も読む。見えるまで待つが、無効な（灰色の）表も読める
+- 下まで送ると続きを読む表（`QSqlTableModel` など）は、読ませてから返す。1 回で読み切れない
+  大きな表では `more_rows: true` が付く。Python では続けて読む。MCP では同じ呼び出しを
+  繰り返すと先へ進む
 - Worker は 1 回に 1000 行までを返す。`Locator` / `E2EAutomationClient` は分けて読んで
   つなぐ。MCP では `start` を進めて読む
 - QGIS の `QgsAttributeTableView` などは、QGIS が Python に公開しているクラス名
@@ -1758,7 +1779,7 @@ expect(qgis.locator({"object_name": "status"})).to_have_text("Done", timeout_s=1
 | `to_have_value(v)` | `get_value()` 一致 |
 | `to_be_checked()` | チェックが付いている。`cell=` で表・ツリーの行のチェック（上の「行のチェックを付け外す」） |
 | `to_have_count(n)` | selector に当たる見えている widget の数 |
-| `to_have_row_count(n)` | 表・ツリー・リストの行の数（全体の数。ツリーは一番上の段の数） |
+| `to_have_row_count(n)` | 表・ツリー・リストの行の数（全体の数。ツリーは一番上の段の数）。隠した行も数える。見えている行だけなら `inspect_widget()` の `visible_row_count` |
 
 `to_be_hidden()` / `not_.to_be_visible()` は、widget が無くても満たす。ほかは、否定形も含めて、
 widget があることと、その値があることを要る。たとえば `not_.to_have_text("x")` や
@@ -2266,7 +2287,8 @@ qgis.locator({"title": form["title"], "scope": "any"}).locator(
 どちらも、`output_path` は `.png` で終わる絶対パス（QGIS から見たパス。それ以外は
 `invalid_argument`）。既にファイルがあると `file_exists` で断り、`overwrite=true` を付けると
 置き換える。新しい画像ができるまで、元のファイルは消さない。`qgis_screenshot` は地図の
-位置のファイル（`.pgw`）も隣に書くので、それが既にあるときも断る。
+位置のファイル（`.pgw`）も隣に書く。QGIS は画像の隣にある `.pgw` で場所を決めるので、どちらの
+ツールも、それが既にあるときも断り、`overwrite=true` なら古いものを消す。
 
 `qgis_screenshot` は、地図が描き終わるまで最大 10 秒待ってから撮る。それでも終わらなければ、
 その時点の画像を保存して、結果の `complete` を `false` にし、`warning` を付ける。
@@ -2372,7 +2394,7 @@ stderr 出力されるだけになる。これだと「QGIS 内部が壊れて�
 ### 仕組み
 
 - Worker 側が `sys.excepthook` を chain して、発生した例外を直近 200 件まで
-  `{type, message, traceback, ts, thread}` で記録する。Python のスレッドの中の例外
+  `{seq, type, message, traceback, ts, thread}` で記録する。Python のスレッドの中の例外
   （`threading.excepthook`）と、`__del__` などの中の例外（`sys.unraisablehook`）も記録する。
 - `message` と `traceback` の中のパスワードと API キーは `***` にする
   （ソースから引いた行は、引用符の中だけ）。
@@ -2394,6 +2416,13 @@ stderr 出力されるだけになる。これだと「QGIS 内部が壊れて�
   それだけではテストを落とさず、警告 `QgisCheckSkippedWarning`（pytest の最後の
   warnings summary に出る）と、報告の `Worker uncaught exceptions` の節で知らせる。落とし
   たいときは `-W error::pytest_qgis_puppeteer.plugin.QgisCheckSkippedWarning` を付ける。
+- テスト本体の外（QGIS の起動中、fixture の準備と後片付け）で記録された例外は、どのテストの
+  せいか決められないので、テストを落とさず、警告 `QgisExceptionOutsideTestWarning` で
+  知らせる。落としたいときは
+  `-W error::pytest_qgis_puppeteer.plugin.QgisExceptionOutsideTestWarning` を付ける（次に
+  本体を始めるテストが失敗する）。
+- subtest（pytest 9 の `subtests` など）の間の例外は、その subtest の失敗にする。後の
+  subtest を同じ例外で落とすことはない。
 - 呼び出しが時間切れになった QGIS には、そのテストの残りの検査では聞かない。検査と
   診断バンドルの問い合わせで応答を待つのは、1 つのテストで合わせて 30 秒まで。それを
   使い切ったあとと、前のテストから応答していない QGIS は、1 つ 10 秒で諦める（診断
@@ -2417,7 +2446,7 @@ handler を直接呼びたい場合:
 
 ```python
 recent = await client.call("qgis_get_recent_exceptions", {"limit": 50})
-# {exceptions: [{type, message, traceback, ts, thread}, ...]}
+# {exceptions: [{seq, type, message, traceback, ts, thread}, ...], dropped: False}
 
 await client.call("qgis_clear_recent_exceptions", {})
 ```
@@ -2426,11 +2455,14 @@ pytest の `qgis` fixture では同期のメソッドで呼べる。`get_recent_
 記録の list（古い順）を返す:
 
 ```python
-excs = qgis.get_recent_exceptions(limit=50)  # [{type, message, traceback, ts, thread}, ...]
+excs = qgis.get_recent_exceptions(limit=50)  # [{seq, type, message, traceback, ts, thread}, ...]
 qgis.clear_recent_exceptions()
 ```
 
 MCP からも `qgis_get_recent_exceptions` / `qgis_clear_recent_exceptions` で呼べる。
+
+残すのは新しい 200 件まで。古いものを捨てていれば、結果の `dropped` が `true` になる
+（記録を消すと戻る）。
 
 ---
 
@@ -2587,7 +2619,8 @@ MCP からは `qgis_get_recent_messages` / `qgis_clear_recent_messages`。未捕
 例外も `qgis_get_recent_exceptions` / `qgis_clear_recent_exceptions` で見られる。
 エージェントは操作の後にこの 2 つで「画面に出ない失敗」を確かめられる。
 `qgis_get_recent_messages` の結果の `last_seq` を次の呼び出しの `after_seq` に
-渡すと、増えた分だけが返る。
+渡すと、増えた分だけが返る。その範囲のものを 1000 件の上限で捨てていれば、`dropped` が
+`true` になる。
 
 ---
 
@@ -2710,7 +2743,8 @@ qgis_record_stop()                          → {"recording": false, "path": "..
 - 取り消した呼び出し（Claude Code の Esc など）も、`error.message` の `code` が `cancelled` の
   行で残る。QGIS で実行されたかもしれない
 - `instance` は明示の `instance` 引数、無ければ `qgis_use_instance` で選んだもの
-- 1 行ずつ追記するので、gateway が落ちてもそこまでの記録は残る
+- 1 行ずつ追記するので、gateway が落ちてもそこまでの記録は残る。書けなかった行があれば、
+  `qgis_record_stop` の結果の `not_written` に数が入る
 
 **保存先はエージェントには選ばせない。** `QPUPPETEER_MCP_RECORD_DIR`（既定
 `<TEMP>/qgis_puppeteer/recordings`）の下に `<日時>_<name>.jsonl` で作る。名前の
@@ -3015,6 +3049,10 @@ QGIS を起こす前に（動いていれば全部閉じてから）、QGIS 付�
 つながらなくなる（指紋が合わない）。token・証明書・鍵・`hub.json` の置き場所を
 変えるときは `--remote-dir <フォルダ>`。
 
+token・証明書・鍵のどれかが読めない・壊れているときは、Hub は作り直さずに起動をやめる
+（黙って作り直すと、写した `hub.json` が全部使えなくなるため）。ファイルを戻すか、`--rotate` を
+付けて作り直す。
+
 ### WSL から
 
 WSL の中の pytest・スクリプト・MCP gateway から Windows の QGIS を操作するときも、
@@ -3177,7 +3215,7 @@ pytest-qgis-puppeteer の設定は `pyproject.toml` の `[tool.pytest.ini_option
 | ini | CLI 引数 | 環境変数 | 用途 |
 |---|---|---|---|
 | `qgis_bin` | `--qgis-bin` | `QPUPPETEER_QGIS_BIN` | QGIS の実行ファイル（`qgis-ltr-bin.exe` / `qgis-bin.exe`） |
-| `qgis_args` | `--qgis-args` | `QPUPPETEER_QGIS_ARGS` | QGIS に渡す追加の引数。`pyproject.toml` ではリスト、`pytest.ini`・CLI 引数・環境変数は shell と同じ書き方の 1 つの文字列（`--profile test`） |
+| `qgis_args` | `--qgis-args` | `QPUPPETEER_QGIS_ARGS` | QGIS に渡す追加の引数。`pyproject.toml` ではリスト、`pytest.ini`・CLI 引数・環境変数は shell と同じ書き方の 1 つの文字列（`--profile test`）。Windows では `\` はそのままの字（`C:\data\a.qgz` と書ける。空白を含むなら `"` で囲む）。`--qgis-args=""` は「引数なし」で、ini の値を消す |
 | `qgis_command` | `--qgis-command` | `QPUPPETEER_QGIS_COMMAND` | QGIS を起動するコマンド全体。あれば `qgis_bin` と `qgis_args` の代わりに使う（[独自の launcher](#1-ホストアプリ独自の-launcher-を使いたい場合)） |
 | `qgis_python` | `--qgis-python` | `QPUPPETEER_QGIS_PYTHON` | Hub を起こす QGIS 付属の Python launcher（`python-qgis-ltr.bat` / `python-qgis.bat`）。未指定なら `qgis_bin` の隣、次に `OSGEO4W_ROOT/bin` から探す（[見つからないとき](#qgis_python-が見つからないpytest)） |
 

@@ -1324,6 +1324,81 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a full-width colon are masked, also in the message bar, handler errors and
   logs.
 
+- **Closing QGIS at the end of a run no longer stops at a question** about temporary
+  layers that hold features, or about running tasks. Before, such a QGIS was
+  killed after a timeout.
+
+- A password field stays masked after the application shows its text ("show
+  password" buttons and check boxes).
+
+- `qgis_close_widget` closes a docked panel or an MDI sub-window itself. Before, it
+  refused, because it took the main window for the target. A panel without a close
+  button is refused with `widget_not_closable`.
+
+- `qgis_press_key` with a selector no longer reports success when nothing received
+  the keys: compound widgets such as `QgsFileWidget` get them in their input field,
+  and menu or toolbar actions are refused (`unsupported_widget_type`).
+
+- Clicking a tool button that only opens a menu no longer also runs its default
+  action when the menu closes.
+
+- A menu or toolbar action behind a modal dialog is refused also when it belongs to
+  an action group or to no widget.
+
+- A widget that is deleted when it takes the focus gives `widget_gone` instead of a
+  crash or a wrong success.
+
+- Searching for widgets no longer fails while a `QMdiArea` is open.
+
+- `text`, `text_contains`, `text_re` and the snapshot use the same text for every
+  widget, and `label` also finds labels outside the parent locator.
+
+- `fill` and `set_value` accept text with `\r\n` or non-breaking spaces, and numbers
+  with a floating-point error such as `0.1 + 0.2`.
+
+- Tables that load their rows while you scroll are loaded before a row is searched,
+  clicked or read; `more_rows: true` tells that rows are still missing. Hidden rows
+  are listed in `hidden_rows`, and `visible_row_count` counts the others.
+
+- `qgis_render_map` and `qgis_screenshot` no longer leave an old `.pgw` next to a new
+  image, which placed it at the old position.
+
+- Results of `qgis_get_recent_exceptions` and `qgis_get_recent_messages` have
+  `dropped`, which tells that older records were discarded. `limit=0` returns none.
+
+- A Hub that listens on the network no longer replaces its token and TLS key when it
+  cannot read them, which locked out every other machine. It stops with an error;
+  `--rotate` makes new ones.
+
+- Starting a recording that fails no longer ends the running one, lines that could
+  not be written are counted (`not_written`), and a recorded call names the QGIS it
+  was sent to, also when `qgis_use_instance` ran at the same time.
+
+- Long MCP calls send progress notifications to clients that ask for them, so they
+  do not give up after their own timeout.
+
+- The log file of the MCP gateway keeps working when several gateways write to it on
+  Windows.
+
+- On Windows, backslashes in `--qgis-args` and `--qgis-command` are kept.
+
+- Arguments for a `.bat` or `.cmd` launcher that `cmd` would read as commands (`&`,
+  `|`, `%`, ...) are refused with `ValueError`.
+
+- `--qgis-args=""` and `qgis_args = []` mean "no arguments" instead of "not set".
+
+- With several environments, the results of an earlier run are no longer counted when
+  a child pytest stops before it writes its own.
+
+- Two tests with the same name that fail in the same second no longer share one
+  diagnostic bundle, and screenshots no longer overwrite each other when the action
+  log is full.
+
+- An exception in one subtest no longer fails the following subtests too.
+
+- Exceptions recorded while QGIS starts or in fixtures are no longer dropped
+  silently: the warning `QgisExceptionOutsideTestWarning` shows them.
+
 - Passwords typed into a field no longer appear in tracebacks, JUnit XML or the
   bundle, also with `--showlocals`, after Ctrl+C, and when a QGIS exception or
   message repeats them.

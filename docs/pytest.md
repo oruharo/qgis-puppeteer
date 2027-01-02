@@ -257,7 +257,8 @@ See [User Guide §Selector reference](user-guide.md#selector-リファレンス)
 ## Diagnostic bundles
 
 On test failure, the plugin writes a diagnostic bundle to
-`outputs/diagnostics/{test_name}_{timestamp}/`:
+`outputs/diagnostics/{test_name}_{timestamp}/` (with `-2`, `-3`, ... if that folder
+already exists):
 
 ```
 screenshot.png            - image of the map canvas (not the main window or dialogs)

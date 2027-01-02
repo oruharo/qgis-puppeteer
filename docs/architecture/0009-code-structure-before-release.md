@@ -1,6 +1,6 @@
 # ADR-0009: 公開前に、部品の探し方・命令の定義・公開する名前を 1 つずつにそろえる
 
-- **Status**: Accepted（実装済み。本物の QGIS の画面での確かめはこれから）
+- **Status**: Accepted（実装済み）
 - **Date**: 2027-01-02
 - **Deciders**: qgis-puppeteer maintainers
 - **Related**:
