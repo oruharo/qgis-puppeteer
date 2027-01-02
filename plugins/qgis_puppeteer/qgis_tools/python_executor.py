@@ -7,6 +7,8 @@ This module provides safe Python code execution with:
 - Level 2: Confirmation required (ask before execution)
 """
 
+from __future__ import annotations
+
 import io
 import logging
 import traceback
@@ -104,7 +106,9 @@ def execute_with_permission(
         iface: QGIS interface instance (optional)
 
     Returns:
-        Dictionary with execution results
+        Dictionary with execution results. ``"always"`` を whitelist のファイルに残せ
+        なかったときは、実行はして（許可はこの QGIS が動いている間だけ有効）、
+        ``whitelist_error`` に理由を入れる。
     """
     if permission_choice == "cancel":
         return {
@@ -117,9 +121,13 @@ def execute_with_permission(
     pm = get_permission_manager()
 
     # Apply permission choice
+    whitelist_error = None
     if permission_choice == "always":
-        pm.add_to_whitelist(code)
+        whitelist_error = pm.add_to_whitelist(code)
         permission_level = "whitelist"
+        if whitelist_error is not None:
+            pm.add_to_session(code)
+            permission_level = "session"
     elif permission_choice == "session":
         pm.add_to_session(code)
         permission_level = "session"
@@ -133,7 +141,12 @@ def execute_with_permission(
 
     # Analyze and execute
     analysis = CodeAnalyzer.analyze(code)
-    return _execute_code_internal(code, iface, permission_level, analysis)
+    result = _execute_code_internal(code, iface, permission_level, analysis)
+    if whitelist_error is not None:
+        result["whitelist_error"] = (
+            f"the permission was not saved and ends with this QGIS: {whitelist_error}"
+        )
+    return result
 
 
 def _execute_code_internal(
@@ -189,16 +202,27 @@ def _run_in_context(
         out.update(result_fields)
         return out
 
-    except Exception as e:
+    except BaseException as e:
+        # SystemExit（sys.exit()）や KeyboardInterrupt も、そのコードの失敗にする。外へ
+        # 抜けると、QGIS が終わるか、呼び出し側が答えの無いまま時間切れまで待つ
         return {
             "success": False,
-            "error": str(e),
+            "error": _error_text(e),
             "traceback": traceback.format_exc(),
             "stdout": stdout_buffer.getvalue(),
             "stderr": stderr_buffer.getvalue(),
             "permission_level": permission_level,
             "risk_level": analysis["risk_level"],
         }
+
+
+def _error_text(error: BaseException) -> str:
+    if isinstance(error, SystemExit):
+        return f"the code called sys.exit() (SystemExit: {error}); QGIS keeps running"
+    if isinstance(error, Exception):
+        return str(error)
+    # KeyboardInterrupt などは文を持たないので、型の名前が無いと何が起きたか分からない
+    return f"{type(error).__name__}: {error}"
 
 
 def _log_trusted_exec(code: str) -> None:
